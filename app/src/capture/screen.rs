@@ -1,0 +1,561 @@
+//! Grab pixels from the screen with the operating system's own tools.
+//! When that fails, the caller is told. Nothing here invents a successful capture.
+
+use image::RgbaImage;
+use std::path::PathBuf;
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+fn temp_png(tag: &str) -> PathBuf {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    std::env::temp_dir().join(format!("snapwise-{tag}-{}-{nonce}.png", std::process::id()))
+}
+
+fn load_png(path: &PathBuf) -> Result<RgbaImage, String> {
+    let img = image::open(path)
+        .map_err(|e| format!("could not read the captured picture: {e}"))?
+        .to_rgba8();
+    let _ = std::fs::remove_file(path);
+    Ok(img)
+}
+
+pub fn capture_screen(cursor: bool) -> Result<RgbaImage, String> {
+    let path = temp_png("screen");
+    let flag = if cursor { vec!["-C".to_string()] } else { Vec::new() };
+    let args: Vec<&str> = flag.iter().map(|s| s.as_str()).collect();
+    let run = capture_command(&path, &args);
+    match run {
+        Ok(out) if out.status.success() && path.exists() => load_png(&path),
+        Ok(out) => {
+            let _ = std::fs::remove_file(&path);
+            let err = String::from_utf8_lossy(&out.stderr);
+            let msg = err.trim();
+            if msg.is_empty() {
+                Err("the screen capture tool did not produce a picture".to_string())
+            } else {
+                Err(format!("screen capture failed: {msg}"))
+            }
+        }
+        Err(e) => Err(format!("screen capture tool is not available: {e}")),
+    }
+}
+
+fn capture_command(path: &PathBuf, extra: &[&str]) -> std::io::Result<std::process::Output> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut cmd = Command::new("/usr/sbin/screencapture");
+        cmd.args(["-x", "-t", "png"]);
+        cmd.args(extra);
+        cmd.arg(path);
+        return cmd.output();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let _ = extra;
+        return Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp=New-Object System.Drawing.Bitmap($b.Width,$b.Height); $g=[System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); $bmp.Save($args[0],[System.Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $bmp.Dispose();",
+            ])
+            .arg(path)
+            .output();
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let cursor = extra.iter().any(|flag| *flag == "-C");
+        match linux_capture_to(path, cursor) {
+            Ok(()) => Ok(std::process::Output {
+                status: std::os::unix::process::ExitStatusExt::from_raw(0),
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            }),
+            Err(err) => Err(std::io::Error::other(err)),
+        }
+    }
+}
+
+/// Ask the desktop for screenshot permission while this window is still focused.
+/// The picture taken here is thrown away; the real one is taken after the editor hides.
+#[cfg(all(target_os = "linux", not(test)))]
+pub fn prime_screenshot_access() -> Result<(), String> {
+    if screenshot_allowed() {
+        return Ok(());
+    }
+    let path = temp_png("permit");
+    let result = portal_capture(&path, std::time::Duration::from_secs(60));
+    let _ = std::fs::remove_file(&path);
+    result
+}
+
+#[cfg(target_os = "linux")]
+fn linux_capture_to(path: &PathBuf, cursor: bool) -> Result<(), String> {
+    // The desktop portal does not take a pointer flag. gnome-screenshot does.
+    match portal_capture(path, std::time::Duration::from_secs(15)) {
+        Ok(()) => Ok(()),
+        Err(err) if err.starts_with("portal:") => tool_capture(path, cursor).map_err(|tool| format!("{err} {tool}")),
+        Err(err) => Err(err),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn tool_capture(path: &PathBuf, cursor: bool) -> Result<(), String> {
+    let mut cmd = Command::new("gnome-screenshot");
+    cmd.arg("-f").arg(path);
+    if cursor {
+        cmd.arg("-p");
+    }
+    match cmd.output() {
+        Ok(out) if out.status.success() && path.exists() => Ok(()),
+        Ok(out) => {
+            let err = String::from_utf8_lossy(&out.stderr);
+            let err = err.trim();
+            if err.is_empty() {
+                Err("gnome-screenshot did not write a picture.".into())
+            } else {
+                Err(format!("gnome-screenshot failed: {err}"))
+            }
+        }
+        Err(err) => Err(format!("gnome-screenshot is not available ({err}).")),
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[cfg_attr(test, allow(dead_code))]
+fn screenshot_allowed() -> bool {
+    let Ok(conn) = zbus::blocking::Connection::session() else {
+        return false;
+    };
+    let Ok(proxy) = zbus::blocking::Proxy::new(
+        &conn,
+        "org.freedesktop.impl.portal.PermissionStore",
+        "/org/freedesktop/impl/portal/PermissionStore",
+        "org.freedesktop.impl.portal.PermissionStore",
+    ) else {
+        return false;
+    };
+    permission_yes(&proxy, "") || host_app_id().is_some_and(|id| permission_yes(&proxy, &id))
+}
+
+#[cfg(target_os = "linux")]
+fn permission_yes(proxy: &zbus::blocking::Proxy, app: &str) -> bool {
+    let Ok(perms): Result<Vec<String>, zbus::Error> = proxy.call("GetPermission", &("screenshot", "screenshot", app)) else {
+        return false;
+    };
+    perms.iter().any(|perm| perm == "yes")
+}
+
+/// Desktop id the portal uses for this process, taken from its systemd app scope.
+#[cfg(target_os = "linux")]
+fn host_app_id() -> Option<String> {
+    let text = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+    for line in text.lines() {
+        let path = line.rsplit(':').next().unwrap_or(line);
+        for part in path.split('/') {
+            if let Some(id) = app_id_from_unit(part) {
+                return Some(id);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn app_id_from_unit(unit: &str) -> Option<String> {
+    let rest = unit.strip_prefix("app-")?;
+    let rest = rest.strip_suffix(".scope").or_else(|| rest.strip_suffix(".slice"))?;
+    let (body, random) = rest.rsplit_once('-')?;
+    if random.is_empty() || !random.chars().all(|ch| ch.is_ascii_alphanumeric()) {
+        return None;
+    }
+    if body.is_empty() {
+        None
+    } else {
+        Some(body.to_string())
+    }
+}
+
+/// Take one full-screen picture through xdg-desktop-portal and store it at `path`.
+#[cfg(target_os = "linux")]
+fn portal_capture(path: &PathBuf, timeout: std::time::Duration) -> Result<(), String> {
+    let path = path.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(portal_capture_blocking(&path));
+    });
+    match rx.recv_timeout(timeout) {
+        Ok(result) => result,
+        Err(_) => Err("The screenshot prompt did not finish. Try Capture again and allow the system dialog.".into()),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn portal_capture_blocking(path: &std::path::Path) -> Result<(), String> {
+    use std::collections::HashMap;
+    use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+
+    let conn = zbus::blocking::Connection::session().map_err(|err| format!("portal: {err}"))?;
+    let unique = conn
+        .unique_name()
+        .map(|name| name.trim_start_matches(':').replace('.', "_"))
+        .ok_or_else(|| "portal: this process has no bus name".to_string())?;
+    let token = format!(
+        "snapwise{}",
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos()
+    );
+    let request_path = format!("/org/freedesktop/portal/desktop/request/{unique}/{token}");
+    let request = zbus::blocking::Proxy::new(
+        &conn,
+        "org.freedesktop.portal.Desktop",
+        request_path.as_str(),
+        "org.freedesktop.portal.Request",
+    )
+    .map_err(|err| format!("portal: {err}"))?;
+    let mut signals = request.receive_signal("Response").map_err(|err| format!("portal: {err}"))?;
+
+    let portal = zbus::blocking::Proxy::new(
+        &conn,
+        "org.freedesktop.portal.Desktop",
+        "/org/freedesktop/portal/desktop",
+        "org.freedesktop.portal.Screenshot",
+    )
+    .map_err(|err| format!("portal: {err}"))?;
+    let options: HashMap<&str, Value> = HashMap::from([
+        ("handle_token", Value::from(token)),
+        ("interactive", Value::from(false)),
+        ("modal", Value::from(false)),
+    ]);
+    let returned: OwnedObjectPath = portal
+        .call("Screenshot", &("", options))
+        .map_err(|err| format!("portal: {err}"))?;
+    if returned.as_str() != request_path {
+        return Err(format!("portal: unexpected request {returned}"));
+    }
+    let Some(message) = signals.next() else {
+        return Err("portal: the screenshot request ended without a result".into());
+    };
+    let (response, results): (u32, HashMap<String, OwnedValue>) = message
+        .body()
+        .deserialize()
+        .map_err(|err| format!("portal: {err}"))?;
+    if response == 1 {
+        return Err("Screen capture was cancelled.".into());
+    }
+    if response != 0 {
+        return Err("The system did not allow a screenshot. Allow it when prompted, then try Capture again.".into());
+    }
+    let uri = results
+        .get("uri")
+        .and_then(owned_string)
+        .ok_or_else(|| "portal: the screenshot had no file".to_string())?;
+    place_screenshot(&uri, path)
+}
+
+#[cfg(target_os = "linux")]
+fn owned_string(value: &zbus::zvariant::OwnedValue) -> Option<String> {
+    String::try_from(value.clone()).ok()
+}
+
+#[cfg(target_os = "linux")]
+fn place_screenshot(uri: &str, dest: &std::path::Path) -> Result<(), String> {
+    let rest = uri
+        .strip_prefix("file://")
+        .ok_or_else(|| format!("unexpected screenshot location {uri}"))?;
+    let src = std::path::PathBuf::from(percent_decode(rest));
+    if src != dest {
+        std::fs::copy(&src, dest).map_err(|err| format!("could not read the screenshot: {err}"))?;
+        let _ = std::fs::remove_file(&src);
+    }
+    if dest.is_file() {
+        Ok(())
+    } else {
+        Err("the screenshot file was empty".into())
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(byte) = u8::from_str_radix(std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or(""), 16) {
+                out.push(byte);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Best-effort list of on-screen windows as x, y, w, h in the capture's pixels.
+/// Returns an empty list, never a made-up window, when the platform cannot answer.
+pub fn window_rects(image_w: u32, image_h: u32) -> Vec<([f32; 4], String)> {
+    #[cfg(target_os = "macos")]
+    {
+        let script = r#"
+import json
+try:
+    import Quartz
+except Exception:
+    print("[]")
+    raise SystemExit
+wins = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID) or []
+out = []
+for w in wins:
+    if w.get("kCGWindowLayer", 1) != 0:
+        continue
+    b = w.get("kCGWindowBounds") or {}
+    name = w.get("kCGWindowOwnerName") or ""
+    if name in ("Window Server", "Dock", "Snapwise", "snapwise"):
+        continue
+    try:
+        x, y, ww, hh = float(b["X"]), float(b["Y"]), float(b["Width"]), float(b["Height"])
+    except Exception:
+        continue
+    if ww < 40 or hh < 40:
+        continue
+    out.append([x, y, ww, hh, name])
+print(json.dumps(out))
+"#;
+        let Ok(out) = Command::new("python3").arg("-c").arg(script).output() else {
+            return Vec::new();
+        };
+        if !out.status.success() {
+            return Vec::new();
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        let Ok(rows) = serde_json::from_str::<Vec<(f32, f32, f32, f32, String)>>(&text) else {
+            return Vec::new();
+        };
+        if rows.is_empty() {
+            return Vec::new();
+        }
+        let max_r = rows.iter().map(|r| r.0 + r.2).fold(1.0_f32, f32::max);
+        let max_b = rows.iter().map(|r| r.1 + r.3).fold(1.0_f32, f32::max);
+        let sx = image_w as f32 / max_r;
+        let sy = image_h as f32 / max_b;
+        // Quartz reports points. A retina capture is about twice as wide.
+        let scale = if sx > 1.4 && sy > 1.4 { sx.min(sy) } else { 1.0 };
+        return rows
+            .into_iter()
+            .map(|(x, y, w, h, name)| ([x * scale, y * scale, w * scale, h * scale], name))
+            .collect();
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (image_w, image_h);
+        Vec::new()
+    }
+}
+
+/// Record a screen rectangle to a movie until the process is interrupted.
+pub fn start_movie(x: f32, y: f32, w: f32, h: f32, path: &std::path::Path, cursor: bool) -> Result<std::process::Child, String> {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let rect = format!("{x:.0},{y:.0},{w:.0},{h:.0}");
+        let mut args = vec!["-v".to_string()];
+        if cursor {
+            args.push("-C".into());
+        }
+        args.push("-R".into());
+        args.push(rect);
+        args.push(path.to_string_lossy().to_string());
+        Command::new("/usr/sbin/screencapture")
+            .args(&args)
+            .stdin(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| format!("could not start the video recorder: {e}"))
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux_start_movie(x, y, w, h, path, cursor)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = (x, y, w, h, path, cursor);
+        Err("Video needs ffmpeg, which is not installed. Nothing was recorded.".into())
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn linux_start_movie(x: f32, y: f32, w: f32, h: f32, path: &std::path::Path, cursor: bool) -> Result<std::process::Child, String> {
+    let mut child = Command::new("/usr/bin/python3")
+        .arg("-c")
+        .arg(include_str!("../../record.py"))
+        .arg(format!("{x:.0}"))
+        .arg(format!("{y:.0}"))
+        .arg(format!("{w:.0}"))
+        .arg(format!("{h:.0}"))
+        .arg(if cursor { "1" } else { "0" })
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|err| format!("could not start the video recorder: {err}"))?;
+    let stdout = child.stdout.take().ok_or_else(|| "the video recorder has no status pipe".to_string())?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let _ = std::io::BufRead::read_line(&mut std::io::BufReader::new(stdout), &mut line);
+        let _ = tx.send(line);
+    });
+    match rx.recv_timeout(std::time::Duration::from_secs(12)) {
+        Ok(line) if line.starts_with("ready") => Ok(child),
+        Ok(line) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            let msg = line.trim().strip_prefix("error ").unwrap_or(line.trim());
+            if msg.is_empty() {
+                Err("the video recorder stopped before it was ready".into())
+            } else {
+                Err(msg.to_string())
+            }
+        }
+        Err(_) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            Err("the video recorder did not start".into())
+        }
+    }
+}
+
+pub fn finish_movie(child: &mut std::process::Child) {
+    let _ = Command::new("kill").args(["-INT", &child.id().to_string()]).status();
+    let _ = child.wait();
+    // The recorder closes the file after it exits. A resume that starts the
+    // next piece immediately can otherwise join a movie that is not finished.
+    std::thread::sleep(std::time::Duration::from_millis(250));
+}
+
+#[allow(dead_code)]
+pub fn ffmpeg_path() -> Option<PathBuf> {
+    let names = if cfg!(target_os = "windows") {
+        vec!["ffmpeg.exe", "ffmpeg"]
+    } else {
+        vec!["ffmpeg"]
+    };
+    for name in names {
+        if let Ok(out) = Command::new(name).arg("-version").output() {
+            if out.status.success() {
+                return Some(PathBuf::from(name));
+            }
+        }
+    }
+    None
+}
+
+/// One display's pixels, taken before any of our windows cover it.
+#[derive(Clone)]
+pub struct DisplayGrab {
+    pub index: u32,
+    pub origin: [f32; 2],
+    pub size_pts: [f32; 2],
+    pub image: std::sync::Arc<RgbaImage>,
+}
+
+/// Capture every active display. The editor must already be off the screen.
+pub fn capture_displays(cursor: bool, pixels_per_point: f32) -> Result<Vec<DisplayGrab>, String> {
+    let list = display_list();
+    if list.is_empty() {
+        let image = capture_screen(cursor)?;
+        let w = image.width() as f32;
+        let h = image.height() as f32;
+        let scale = if pixels_per_point.is_finite() && pixels_per_point >= 1.0 {
+            pixels_per_point
+        } else {
+            1.0
+        };
+        return Ok(vec![DisplayGrab {
+            index: 1,
+            origin: [0.0, 0.0],
+            size_pts: [w / scale, h / scale],
+            image: std::sync::Arc::new(image),
+        }]);
+    }
+    let mut out = Vec::new();
+    for (index, origin, size_pts, _pw, _ph) in list {
+        let path = temp_png(&format!("d{index}"));
+        let idx = index.to_string();
+        let mut args = vec!["-D".to_string(), idx];
+        if cursor {
+            args.insert(0, "-C".to_string());
+        }
+        let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+        let run = capture_command(&path, &arg_refs);
+        let image = match run {
+            Ok(result) if result.status.success() && path.exists() => load_png(&path)?,
+            _ => {
+                let _ = std::fs::remove_file(&path);
+                continue;
+            }
+        };
+        out.push(DisplayGrab {
+            index,
+            origin,
+            size_pts,
+            image: std::sync::Arc::new(image),
+        });
+    }
+    if out.is_empty() {
+        Err("no display could be captured".into())
+    } else {
+        Ok(out)
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn display_list() -> Vec<(u32, [f32; 2], [f32; 2], u32, u32)> {
+    let Ok(out) = Command::new(env!("SNAPWISE_DISPLAYS")).output() else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut rows = Vec::new();
+    for line in text.lines() {
+        let p: Vec<&str> = line.split_whitespace().collect();
+        if p.len() != 7 {
+            continue;
+        }
+        let Ok(index) = p[0].parse::<u32>() else { continue };
+        let Ok(x) = p[1].parse::<f32>() else { continue };
+        let Ok(y) = p[2].parse::<f32>() else { continue };
+        let Ok(w) = p[3].parse::<f32>() else { continue };
+        let Ok(h) = p[4].parse::<f32>() else { continue };
+        let Ok(pw) = p[5].parse::<u32>() else { continue };
+        let Ok(ph) = p[6].parse::<u32>() else { continue };
+        if w < 2.0 || h < 2.0 {
+            continue;
+        }
+        rows.push((index, [x, y], [w, h], pw, ph));
+    }
+    rows
+}
+
+#[cfg(not(target_os = "macos"))]
+fn display_list() -> Vec<(u32, [f32; 2], [f32; 2], u32, u32)> {
+    Vec::new()
+}
+
+pub fn permission_hint() -> String {
+    if cfg!(target_os = "macos") {
+        "The picture came back blank. On macOS, open System Settings → Privacy & Security → Screen Recording, turn Snapwise on, then capture again.".to_string()
+    } else if cfg!(target_os = "windows") {
+        "The picture came back blank. Check that this app is allowed to capture the screen.".to_string()
+    } else {
+        "The picture came back blank. The capture tool may be missing a permission or a running session.".to_string()
+    }
+}

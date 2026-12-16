@@ -1,0 +1,656 @@
+//! Snapwise's document, history and the actions the window can take.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use egui::{Pos2, Rect, TextureHandle, Vec2};
+use image::RgbaImage;
+
+use crate::capture::{ScrollJob, VideoJob};
+use crate::library::{self, Item, Library};
+use crate::model::*;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Popup {
+    None,
+    More,
+    Export,
+    Create,
+    Shape,
+    Stamp,
+    Color,
+    Shadow,
+    Zoom,
+    Effects,
+    Theme,
+    Help,
+    Context,
+}
+
+#[derive(Clone)]
+pub enum Drag {
+    Create { origin: [f32; 2] },
+    Move { origin: [f32; 2], snapshot: Vec<Mark> },
+    ResizeImage { handle: usize, w: u32, h: u32 },
+    ResizeMark { id: u64, handle: u8, origin: [f32; 4] },
+    Marquee { origin: [f32; 2] },
+    Pan { origin: Pos2, pan: Vec2 },
+    Pen,
+}
+
+pub struct Overlay {
+    pub open: bool,
+    pub countdown: f32,
+    pub selection: Option<[f32; 4]>,
+    pub drag_from: Option<[f32; 2]>,
+    pub moving: bool,
+    pub move_last: Option<[f32; 2]>,
+    pub hover_window: Option<[f32; 4]>,
+    pub windows: Vec<([f32; 4], String)>,
+    pub error: String,
+    pub mode: CaptureMode,
+    pub preset: Option<[f32; 2]>,
+    pub result: Option<OverlayDone>,
+    pub grabs: Vec<crate::capture::screen::DisplayGrab>,
+    pub texs: Vec<Option<TextureHandle>>,
+    pub active: usize,
+    pub resize: Option<u8>,
+    pub shot_scale: u32,
+    pub hints: bool,
+    pub guides: bool,
+    pub loupe_on: bool,
+}
+
+impl Default for Overlay {
+    fn default() -> Self {
+        Self {
+            open: false,
+            countdown: 0.0,
+            selection: None,
+            drag_from: None,
+            moving: false,
+            move_last: None,
+            hover_window: None,
+            windows: Vec::new(),
+            error: String::new(),
+            mode: CaptureMode::Image,
+            preset: None,
+            result: None,
+            grabs: Vec::new(),
+            texs: Vec::new(),
+            active: 0,
+            resize: None,
+            shot_scale: 0,
+            hints: true,
+            guides: true,
+            loupe_on: true,
+        }
+    }
+}
+
+pub enum OverlayDone {
+    Image(RgbaImage),
+    Scroll([f32; 4], RgbaImage),
+    Video([f32; 4], bool),
+}
+
+pub struct App {
+    pub doc_name: String,
+    pub image: Arc<RgbaImage>,
+    pub scale: u32,
+    pub marks: Vec<Mark>,
+    pub next_id: u64,
+    pub step_n: u32,
+    pub selected: Vec<u64>,
+    pub history: History,
+    pub tool: Tool,
+    pub shape_kind: ShapeKind,
+    pub stamp_kind: StampKind,
+    pub style: Style,
+    pub quick: Vec<QuickStyle>,
+    pub quick_index: usize,
+    pub zoom: f32,
+    pub pan: Vec2,
+    /// The next editor frame scales a new capture to the canvas.
+    pub fit_pending: bool,
+    pub tab: Tab,
+    pub tray: TrayTab,
+    pub show_panel: bool,
+    pub panel_w: f32,
+    pub popup: Popup,
+    pub popup_rect: Option<Rect>,
+    pub anchor: Option<Rect>,
+    pub opened_popup: bool,
+    pub drag: Option<Drag>,
+    pub preview: Option<Mark>,
+    pub editing: Option<u64>,
+    pub edit_text: String,
+    pub poly: Vec<[f32; 2]>,
+    pub marquee: Option<[f32; 4]>,
+    pub message: String,
+    pub screenshot: Option<PathBuf>,
+    pub frames: u32,
+    pub shot_done: bool,
+    pub tex: Option<TextureHandle>,
+    pub tex_gen: u64,
+    pub content_gen: u64,
+    pub library: Library,
+    pub current_id: String,
+    pub persist: bool,
+    pub thumbs: HashMap<String, TextureHandle>,
+    pub capture_open: bool,
+    pub capture_mode: CaptureMode,
+    pub delay_secs: u32,
+    pub copy_after: bool,
+    pub cursor_mark: bool,
+    pub preset: Option<[f32; 2]>,
+    pub overlay: Overlay,
+    pub scroll_job: Option<ScrollJob>,
+    pub video_job: Option<VideoJob>,
+    pub movie: Option<std::path::PathBuf>,
+    pub player: crate::video_edit::Player,
+    pub search: String,
+    pub tag_draft: String,
+    pub jpeg_quality: u8,
+    pub clip_marks: Vec<Mark>,
+    pub theme_name: &'static str,
+    /// 0 follows the system, 1 dark, 2 light.
+    pub theme_mode: u8,
+    pub maximized: bool,
+    pub tool_locked: bool,
+    pub image_gen: u64,
+    pub tex_nearest: bool,
+    pub editor_hidden: bool,
+    pub screen: Rect,
+    pub shift_key: bool,
+    pub alt_key: bool,
+    pub fill_tolerance: u8,
+    pub effect_cache: HashMap<u64, (u64, TextureHandle)>,
+    pub dirty: bool,
+    pub close_prompt: bool,
+    pub docs: Vec<crate::state::DocBuf>,
+    pub doc_index: usize,
+    pub recent_colors: Vec<[u8; 4]>,
+    pub hotkey_note: String,
+    pub picking: bool,
+    pub prefs_open: bool,
+    pub crop_rect: Option<[f32; 4]>,
+    pub hex_draft: String,
+    pub toast_left: f32,
+    pub arm_capture: bool,
+    pub shoot_wait: u32,
+    pub editor_home: Option<Pos2>,
+    pub capture_pos: Option<Pos2>,
+    pub capture_pin: bool,
+    pub caps: crate::capture_prefs::CapturePrefs,
+    pub cap_menu: u8,
+    pub cap_more: bool,
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>, screenshot: Option<PathBuf>) -> Self {
+        // Screenshot mode renders a fixed 2× framebuffer. A live window keeps
+        // the display's own scale: forcing 2× on a 1× monitor doubled the UI.
+        // A fractional desktop (1.5× on GNOME) would squeeze a forced 2× into
+        // fewer points than the window has, so only macOS pins it.
+        if screenshot.is_some() && cfg!(target_os = "macos") {
+            cc.egui_ctx.set_pixels_per_point(2.0);
+        }
+        crate::ui::icons::install(&cc.egui_ctx);
+
+        let mut app = Self {
+            doc_name: "2026-11-25_18-36-35".into(),
+            image: Arc::new(RgbaImage::new(750, 600)),
+            scale: 2,
+            marks: Vec::new(),
+            next_id: 1,
+            step_n: 1,
+            selected: Vec::new(),
+            history: History::new(),
+            tool: Tool::Arrow,
+            shape_kind: ShapeKind::Rect,
+            stamp_kind: StampKind::Check,
+            style: Style::default(),
+            quick: vec![QuickStyle {
+                tool: Tool::Arrow,
+                style: Style::default(),
+            }],
+            quick_index: 0,
+            zoom: 0.72,
+            pan: Vec2::ZERO,
+            fit_pending: false,
+            tab: Tab::Editor,
+            tray: TrayTab::Recent,
+            show_panel: true,
+            panel_w: 269.0,
+            popup: Popup::None,
+            popup_rect: None,
+            anchor: None,
+            opened_popup: false,
+            drag: None,
+            preview: None,
+            editing: None,
+            edit_text: String::new(),
+            poly: Vec::new(),
+            marquee: None,
+            message: String::new(),
+            screenshot: screenshot.clone(),
+            frames: 0,
+            shot_done: false,
+            tex: None,
+            tex_gen: 0,
+            content_gen: 1,
+            library: if screenshot.is_some() {
+                Library::memory()
+            } else {
+                Library::open()
+            },
+            current_id: String::new(),
+            persist: screenshot.is_none(),
+            thumbs: HashMap::new(),
+            capture_open: false,
+            capture_mode: CaptureMode::AllInOne,
+            delay_secs: 0,
+            copy_after: false,
+            cursor_mark: false,
+            preset: None,
+            overlay: Overlay::default(),
+            scroll_job: None,
+            video_job: None,
+            movie: None,
+            player: crate::video_edit::Player::idle(),
+            search: String::new(),
+            tag_draft: String::new(),
+            jpeg_quality: 90,
+            clip_marks: Vec::new(),
+            theme_name: "System",
+            theme_mode: 0,
+            maximized: false,
+            tool_locked: false,
+            image_gen: 1,
+            tex_nearest: false,
+            editor_hidden: false,
+            screen: Rect::from_min_size(Pos2::ZERO, Vec2::new(1165.0, 699.0)),
+            shift_key: false,
+            alt_key: false,
+            fill_tolerance: 18,
+            effect_cache: HashMap::new(),
+            dirty: false,
+            close_prompt: false,
+            docs: Vec::new(),
+            doc_index: 0,
+            recent_colors: Vec::new(),
+            hotkey_note: String::new(),
+            picking: false,
+            prefs_open: false,
+            crop_rect: None,
+            hex_draft: "E71010".into(),
+            toast_left: 0.0,
+            arm_capture: false,
+            shoot_wait: 0,
+            editor_home: None,
+            capture_pos: None,
+            capture_pin: true,
+            caps: crate::capture_prefs::CapturePrefs::default(),
+            cap_menu: 0,
+            cap_more: false,
+        };
+        if screenshot.is_some() {
+            app.current_id = "current".into();
+            app.library.items.push(Item {
+                id: "current".into(),
+                name: app.doc_name.clone(),
+                created: library::now_secs(),
+                tags: Vec::new(),
+                width: 750,
+                height: 600,
+                scale: 2,
+                duration: 0.0,
+                video: String::new(),
+            });
+        } else {
+            // A normal launch opens the blank reference picture, not whichever
+            // capture was saved last. Older pictures stay in the library.
+            app.doc_name = "2026-11-25_18-36-35".into();
+            app.image = Arc::new(RgbaImage::new(750, 600));
+            app.scale = 2;
+            app.marks.clear();
+            app.zoom = 0.72;
+            app.pan = Vec2::ZERO;
+            app.tool = Tool::Arrow;
+            app.capture_open = false;
+            if let Some(existing) = app
+                .library
+                .items
+                .iter()
+                .find(|it| it.name == app.doc_name && it.width == 750 && it.height == 600)
+            {
+                app.current_id = existing.id.clone();
+            } else {
+                // Do not write the blank reference into the person's library.
+                app.current_id = "current".into();
+            }
+        }
+        if app.persist {
+            app.load_quicks();
+            app.caps = crate::capture_prefs::CapturePrefs::load();
+            if let Ok(text) = std::fs::read_to_string(crate::library::data_dir().join("theme.txt")) {
+                let (mode, name) = match text.trim() {
+                    "dark" => (1, "Dark"),
+                    "light" => (2, "Light"),
+                    _ => (0, "System"),
+                };
+                app.theme_mode = mode;
+                app.theme_name = name;
+            }
+        }
+        crate::menu_bar::install(&mut app);
+        if let Some(steps) = std::env::var_os("SNAPWISE_SCRIPT") {
+            if let Ok(text) = std::fs::read_to_string(steps) {
+                if let Ok(steps) = crate::harness::parse_script(&text) {
+                    crate::harness::replay(&mut app, &steps);
+                }
+            }
+        }
+        app
+    }
+
+    pub fn set_theme(&mut self, mode: u8, name: &'static str) {
+        self.theme_mode = mode;
+        self.theme_name = name;
+        if self.persist {
+            let word = match mode {
+                1 => "dark",
+                2 => "light",
+                _ => "plain",
+            };
+            let _ = std::fs::write(crate::library::data_dir().join("theme.txt"), word);
+        }
+    }
+
+    /// A windowless document for the interaction tests and the bench. Nothing is written to disk.
+    pub fn for_test() -> Self {
+        let mut app = Self::new_detached();
+        app.persist = false;
+        app.library = Library::memory();
+        app.screenshot = None;
+        app
+    }
+
+    fn new_detached() -> Self {
+        Self {
+            doc_name: "2026-11-25_18-36-35".into(),
+            image: Arc::new(RgbaImage::new(750, 600)),
+            scale: 2,
+            marks: Vec::new(),
+            next_id: 1,
+            step_n: 1,
+            selected: Vec::new(),
+            history: History::new(),
+            tool: Tool::Arrow,
+            shape_kind: ShapeKind::Rect,
+            stamp_kind: StampKind::Check,
+            style: Style::default(),
+            quick: vec![QuickStyle {
+                tool: Tool::Arrow,
+                style: Style::default(),
+            }],
+            quick_index: 0,
+            zoom: 0.72,
+            pan: Vec2::ZERO,
+            fit_pending: false,
+            tab: Tab::Editor,
+            tray: TrayTab::Recent,
+            show_panel: true,
+            panel_w: 269.0,
+            popup: Popup::None,
+            popup_rect: None,
+            anchor: None,
+            opened_popup: false,
+            drag: None,
+            preview: None,
+            editing: None,
+            edit_text: String::new(),
+            poly: Vec::new(),
+            marquee: None,
+            message: String::new(),
+            screenshot: None,
+            frames: 0,
+            shot_done: false,
+            tex: None,
+            tex_gen: 0,
+            content_gen: 1,
+            library: Library::memory(),
+            current_id: "current".into(),
+            persist: false,
+            thumbs: HashMap::new(),
+            capture_open: false,
+            capture_mode: CaptureMode::AllInOne,
+            delay_secs: 0,
+            copy_after: false,
+            cursor_mark: false,
+            preset: None,
+            overlay: Overlay::default(),
+            scroll_job: None,
+            video_job: None,
+            movie: None,
+            player: crate::video_edit::Player::idle(),
+            search: String::new(),
+            tag_draft: String::new(),
+            jpeg_quality: 90,
+            clip_marks: Vec::new(),
+            theme_name: "System",
+            theme_mode: 0,
+            maximized: false,
+            tool_locked: false,
+            image_gen: 1,
+            tex_nearest: false,
+            editor_hidden: false,
+            screen: Rect::from_min_size(Pos2::ZERO, Vec2::new(1165.0, 699.0)),
+            shift_key: false,
+            alt_key: false,
+            fill_tolerance: 18,
+            effect_cache: HashMap::new(),
+            dirty: false,
+            close_prompt: false,
+            docs: Vec::new(),
+            doc_index: 0,
+            recent_colors: Vec::new(),
+            hotkey_note: String::new(),
+            picking: false,
+            prefs_open: false,
+            crop_rect: None,
+            hex_draft: "E71010".into(),
+            toast_left: 0.0,
+            arm_capture: false,
+            shoot_wait: 0,
+            editor_home: None,
+            capture_pos: None,
+            capture_pin: true,
+            caps: crate::capture_prefs::CapturePrefs::default(),
+            cap_menu: 0,
+            cap_more: false,
+        }
+    }
+
+    pub fn toast(&mut self, text: impl AsRef<str>) {
+        self.message = text.as_ref().to_string();
+        self.toast_left = 2.5;
+    }
+
+    /// Commit the words being typed. An empty box is thrown away.
+    pub fn finish_editing(&mut self) {
+        let Some(id) = self.editing.take() else {
+            return;
+        };
+        let empty = self
+            .marks
+            .iter()
+            .find(|m| m.id == id)
+            .map(|m| match &m.kind {
+                MarkKind::Text { text, .. } | MarkKind::Callout { text, .. } => text.trim().is_empty(),
+                _ => false,
+            })
+            .unwrap_or(false);
+        if empty {
+            self.marks.retain(|m| m.id != id);
+            self.selected.retain(|i| *i != id);
+            self.bump();
+        }
+    }
+
+    /// Timers, the caret and a capture that is waiting to shoot all live here,
+    /// because this is the function the real window and the harness both call.
+    pub fn tick_live(&mut self, ctx: &egui::Context) {
+        let dt = ctx.input(|i| i.stable_dt) as f32;
+        if self.toast_left > 0.0 {
+            self.toast_left = (self.toast_left - dt).max(0.0);
+            if self.toast_left <= 0.0 {
+                if self.message.starts_with("Deleted") {
+                    if let Some(item) = self.library.trashed.clone() {
+                        self.library.purge_trash(&item.id);
+                    }
+                }
+                self.message.clear();
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f32(self.toast_left.min(0.2)));
+            }
+        }
+        if self.editing.is_some() || self.overlay.countdown > 0.0 {
+            ctx.request_repaint_after(std::time::Duration::from_millis(400));
+        }
+        self.tick_armed_capture(ctx, dt);
+    }
+
+    pub fn bump(&mut self) {
+        self.content_gen = self.content_gen.wrapping_add(1);
+        self.dirty = true;
+    }
+
+    pub fn snap(&self) -> Snap {
+        Snap {
+            image: Arc::clone(&self.image),
+            marks: self.marks.clone(),
+            selected: self.selected.clone(),
+            step_n: self.step_n,
+        }
+    }
+
+    pub fn restore(&mut self, snap: Snap) {
+        self.image = snap.image;
+        self.marks = snap.marks;
+        self.selected = snap.selected;
+        self.step_n = snap.step_n;
+        self.bump();
+    }
+
+    pub fn push_undo(&mut self) {
+        self.history.push(self.snap());
+    }
+
+    pub fn undo(&mut self) {
+        if self.undo_delete() {
+            return;
+        }
+        let current = self.snap();
+        if let Some(prev) = self.history.undo(current) {
+            self.restore(prev);
+            self.toast("Undid the last change.");
+        }
+    }
+
+    pub fn redo(&mut self) {
+        let current = self.snap();
+        if let Some(next) = self.history.redo(current) {
+            self.restore(next);
+            self.toast("Redid the change.");
+        }
+    }
+
+    pub fn alloc_id(&mut self) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
+    }
+
+    pub fn flat(&self) -> RgbaImage {
+        crate::render::flatten(&self.image, &self.marks)
+    }
+
+    pub fn note_image(&mut self) {
+        self.image_gen = self.image_gen.wrapping_add(1);
+    }
+}
+
+mod doc;
+mod capture;
+mod arrange;
+mod frame;
+
+pub use arrange::DocBuf;
+
+fn pick_save_path(name: &str) -> Option<PathBuf> {
+    let safe = name.replace('"', "");
+    #[cfg(target_os = "macos")]
+    {
+        let script = format!("POSIX path of (choose file name with prompt \"Export\" default name \"{safe}\")");
+        let out = std::process::Command::new("osascript").arg("-e").arg(script).output().ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        return if path.is_empty() { None } else { Some(PathBuf::from(path)) };
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let script = format!(
+            "Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.SaveFileDialog; $d.FileName='{safe}'; if($d.ShowDialog() -eq 'OK'){{ $d.FileName }}"
+        );
+        let out = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", &script])
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        return if path.is_empty() { None } else { Some(PathBuf::from(path)) };
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let out = std::process::Command::new("zenity")
+            .args(["--file-selection", "--save", "--confirm-overwrite", "--filename", &safe])
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if path.is_empty() { None } else { Some(PathBuf::from(path)) }
+    }
+}
+
+pub fn local_name() -> String {
+    if let Ok(out) = std::process::Command::new("date").arg("+%Y-%m-%d_%H-%M-%S").output() {
+        if out.status.success() {
+            let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !text.is_empty() {
+                return text;
+            }
+        }
+    }
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    format!("capture-{secs}")
+}
+
+fn guess_scale() -> u32 {
+    2
+}
+
+pub fn crop_region(image: &RgbaImage, region: [f32; 4]) -> RgbaImage {
+    crate::tools::crop(image, region)
+}

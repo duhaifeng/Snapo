@@ -1,0 +1,506 @@
+fn interact(app: &mut App, ui: &mut egui::Ui, canvas: Rect, view: &View) {
+    app.shift_key = ui.input(|i| i.modifiers.shift);
+    app.alt_key = ui.input(|i| i.modifiers.alt);
+    let response = ui.interact(canvas, Id::unique("canvas"), Sense::click_and_drag());
+    let space = ui.input(|i| i.key_down(egui::Key::Space));
+    if response.hovered() {
+        let scroll = ui.input(|i| i.smooth_scroll_delta);
+        let mut zoom_delta = ui.input(|i| i.zoom_delta());
+        let wheel_zoom = ui.input(|i| {
+            i.events.iter().fold(0.0, |acc, event| match event {
+                egui::Event::MouseWheel { delta, modifiers, .. } if modifiers.command => acc + delta.y,
+                _ => acc,
+            })
+        });
+        if wheel_zoom.abs() > 0.0 && (zoom_delta - 1.0).abs() < 0.001 {
+            zoom_delta = (1.0 + wheel_zoom * 0.002).clamp(0.5, 2.0);
+        }
+        if (zoom_delta - 1.0).abs() > 0.001 {
+            if let Some(cursor) = ui.input(|i| i.pointer.hover_pos()) {
+                let before = view.to_image(cursor);
+                app.zoom = (app.zoom * zoom_delta).clamp(0.1, 8.0);
+                let after = View::new(canvas, app.image.width() as f32, app.image.height() as f32, app.zoom, app.pan);
+                let now = after.to_screen(before);
+                app.pan += cursor - now;
+            }
+        } else if scroll.length() > 0.0 {
+            app.pan += scroll;
+        }
+        ui.ctx().set_cursor_icon(if space {
+            egui::CursorIcon::Grab
+        } else if app.tool == Tool::Move {
+            egui::CursorIcon::Move
+        } else {
+            egui::CursorIcon::Crosshair
+        });
+    }
+
+    let Some(pointer) = response.interact_pointer_pos().or_else(|| ui.input(|i| i.pointer.hover_pos())) else {
+        return;
+    };
+    if !canvas.contains(pointer) && app.drag.is_none() {
+        return;
+    }
+    let image_pt = view.to_image(pointer);
+    if let Some((start, end, _)) = same_frame_stroke(ui) {
+        let a = view.to_image(start);
+        let b = view.to_image(end);
+        if dist(a, b) >= 3.0 && app.drag.is_none() && !space && stroke_tool(app.tool) {
+            commit_new(app, a, b);
+            return;
+        }
+    }
+
+    if space && response.drag_started() {
+        app.drag = Some(Drag::Pan {
+            origin: pointer,
+            pan: app.pan,
+        });
+    }
+    if let Some(Drag::Pan { origin, pan }) = app.drag.clone() {
+        if response.dragged() {
+            app.pan = pan + (pointer - origin);
+        }
+        if response.drag_stopped() {
+            app.drag = None;
+        }
+        return;
+    }
+
+    if response.drag_started() {
+        app.popup = crate::state::Popup::None;
+        if let Some((id, handle, origin)) = mark_handle_hit(app, view, pointer) {
+            app.push_undo();
+            app.drag = Some(Drag::ResizeMark { id, handle, origin });
+            return;
+        }
+        if let Some(handle) = image_handle(view, pointer) {
+            app.push_undo();
+            app.drag = Some(Drag::ResizeImage {
+                handle,
+                w: app.image.width(),
+                h: app.image.height(),
+            });
+            return;
+        }
+        match app.tool {
+            Tool::Move => begin_move(app, image_pt),
+            Tool::Selection => {
+                if hit_selected(app, image_pt) {
+                    begin_move(app, image_pt);
+                } else {
+                    app.drag = Some(Drag::Marquee { origin: image_pt });
+                }
+            }
+            Tool::Eraser => erase_at(app, image_pt),
+            Tool::Pen => {
+                app.push_undo();
+                let id = app.alloc_id();
+                let origin = press_image(ui, view, image_pt);
+                app.marks.push(Mark::make(id, MarkKind::Pen { pts: vec![origin] }, app.style.clone()));
+                app.selected = vec![id];
+                app.drag = Some(Drag::Pen);
+                app.bump();
+            }
+            Tool::Fill => {
+                app.push_undo();
+                let img = std::sync::Arc::make_mut(&mut app.image);
+                crate::tools::flood_fill(img, image_pt[0] as i32, image_pt[1] as i32, app.style.rgba, app.fill_tolerance);
+                app.note_image();
+                app.bump();
+            }
+            Tool::Text | Tool::Step | Tool::Stamp => {}
+            Tool::Shape if app.shape_kind == ShapeKind::Polygon => {
+                app.poly.push(image_pt);
+            }
+            Tool::Favorites => app.apply_quick(app.quick_index),
+            _ => {
+                let origin = press_image(ui, view, image_pt);
+                app.drag = Some(Drag::Create { origin });
+                app.preview = Some(draft(app, origin, origin));
+            }
+        }
+    }
+
+    if response.dragged() {
+        match app.drag.clone() {
+            Some(Drag::Create { origin }) => {
+                app.preview = Some(draft(app, origin, image_pt));
+            }
+            Some(Drag::Move { origin, snapshot }) => {
+                let dx = image_pt[0] - origin[0];
+                let dy = image_pt[1] - origin[1];
+                for (mark, snap) in app.marks.iter_mut().zip(snapshot.into_iter()) {
+                    *mark = snap;
+                    if app.selected.contains(&mark.id) && !mark.locked {
+                        mark.translate(dx, dy);
+                    }
+                }
+                app.bump();
+            }
+            Some(Drag::Marquee { origin }) => {
+                app.marquee = Some(norm_rect(origin, image_pt));
+            }
+            Some(Drag::Pen) => {
+                let mut samples: Vec<[f32; 2]> = ui.input(|i| {
+                    i.events
+                        .iter()
+                        .filter_map(|event| match event {
+                            egui::Event::PointerMoved(pos) => Some(view.to_image(*pos)),
+                            _ => None,
+                        })
+                        .collect()
+                });
+                if samples.is_empty() {
+                    samples.push(image_pt);
+                }
+                if let Some(mark) = app.marks.last_mut() {
+                    if let MarkKind::Pen { pts } = &mut mark.kind {
+                        for p in samples {
+                            if pts.last().map(|q| dist(*q, p) > 1.5).unwrap_or(true) {
+                                pts.push(p);
+                            }
+                        }
+                    }
+                }
+                app.bump();
+            }
+            Some(Drag::ResizeImage { handle, w, h }) => {
+                resize_canvas(app, view, handle, w, h, image_pt);
+            }
+            Some(Drag::ResizeMark { id, handle, origin }) => {
+                if let Some(mark) = app.marks.iter_mut().find(|m| m.id == id) {
+                    if !move_endpoint(mark, handle, image_pt) {
+                        mark.set_edit_rect(resized_rect(origin, handle, image_pt));
+                    }
+                }
+            }
+            Some(Drag::Pan { .. }) | None => {}
+        }
+    }
+
+    if response.drag_stopped() {
+        match app.drag.take() {
+            Some(Drag::Create { origin }) => {
+                if dist(origin, image_pt) >= 3.0 {
+                    if matches!(app.tool, Tool::Crop | Tool::CutOut) {
+                        app.crop_rect = Some(norm_rect(origin, image_pt));
+                        app.toast("Press Enter to crop. The thirds lines stay until then.");
+                    } else {
+                        commit_new(app, origin, image_pt);
+                    }
+                }
+                app.preview = None;
+            }
+            Some(Drag::Marquee { origin }) => {
+                let rect = norm_rect(origin, image_pt);
+                let shift = ui.input(|i| i.modifiers.shift);
+                if !shift {
+                    app.selected.clear();
+                }
+                for mark in &app.marks {
+                    if rects_intersect(mark.bounds(), rect) {
+                        app.selected.push(mark.id);
+                    }
+                }
+                app.marquee = None;
+            }
+            Some(Drag::Pen) => {
+                if let Some(mark) = app.marks.last_mut() {
+                    if let MarkKind::Pen { pts } = &mut mark.kind {
+                        *pts = smooth_stroke(pts);
+                    }
+                }
+            }
+            _ => app.preview = None,
+        }
+        if app.tool == Tool::Eraser {
+            // drag path already erased on start; continue below
+        }
+    }
+
+    if app.tool == Tool::Eraser && response.dragged() {
+        erase_at(app, image_pt);
+    }
+
+    if response.clicked() && app.tool == Tool::Fill {
+        app.push_undo();
+        let img = std::sync::Arc::make_mut(&mut app.image);
+        crate::tools::flood_fill(img, image_pt[0] as i32, image_pt[1] as i32, app.style.rgba, app.fill_tolerance);
+        app.note_image();
+        app.bump();
+    }
+
+    if response.clicked() && matches!(app.tool, Tool::Text | Tool::Step | Tool::Stamp) {
+        match app.tool {
+            Tool::Text => place_text(app, image_pt),
+            Tool::Step => place_step(app, image_pt),
+            Tool::Stamp => place_stamp(app, image_pt),
+            _ => {}
+        }
+    }
+
+    if response.secondary_clicked() {
+        let pos = response.interact_pointer_pos().unwrap_or(view.to_screen(image_pt));
+        app.anchor = Some(egui::Rect::from_min_size(pos, egui::Vec2::ZERO));
+        app.popup = crate::state::Popup::Context;
+        app.tool = Tool::Move;
+    }
+
+    if app.picking && response.clicked() {
+        app.sample_pixel(image_pt[0] as i32, image_pt[1] as i32);
+        return;
+    }
+
+    if response.clicked() && app.editing.is_some() {
+        let inside = app
+            .marks
+            .iter()
+            .find(|m| app.editing == Some(m.id))
+            .map(|m| rect_contains(m.bounds(), image_pt))
+            .unwrap_or(false);
+        if !inside {
+            app.finish_editing();
+        }
+    }
+
+    if response.clicked() && app.tool == Tool::Selection {
+        if let Some(id) = top_hit(app, image_pt) {
+            let shift = ui.input(|i| i.modifiers.shift);
+            if shift {
+                if let Some(pos) = app.selected.iter().position(|x| *x == id) {
+                    app.selected.remove(pos);
+                } else {
+                    app.selected.push(id);
+                }
+            } else {
+                app.selected = vec![id];
+            }
+        }
+    }
+
+    if response.double_clicked() {
+        if let Some(id) = top_hit(app, image_pt) {
+            if let Some(mark) = app.marks.iter().find(|m| m.id == id) {
+                let text = match &mark.kind {
+                    MarkKind::Text { text, .. } | MarkKind::Callout { text, .. } => Some(text.clone()),
+                    _ => None,
+                };
+                if let Some(text) = text {
+                    app.editing = Some(id);
+                    app.edit_text = text;
+                    app.push_undo();
+                }
+            }
+        }
+    }
+}
+
+fn smooth_stroke(pts: &[[f32; 2]]) -> Vec<[f32; 2]> {
+    if pts.len() < 3 {
+        return pts.to_vec();
+    }
+    let mut out = Vec::with_capacity(pts.len());
+    out.push(pts[0]);
+    for i in 1..pts.len() - 1 {
+        let p = pts[i - 1];
+        let c = pts[i];
+        let n = pts[i + 1];
+        out.push([(p[0] + c[0] + n[0]) / 3.0, (p[1] + c[1] + n[1]) / 3.0]);
+    }
+    out.push(pts[pts.len() - 1]);
+    out
+}
+
+fn begin_move(app: &mut App, image_pt: [f32; 2]) {
+    app.expand_groups();
+    if app.selected.is_empty() {
+        if let Some(id) = top_hit(app, image_pt) {
+            app.selected = vec![id];
+        } else {
+            return;
+        }
+    }
+    if app.marks.iter().any(|m| app.selected.contains(&m.id) && m.locked) && app.selected.iter().all(|id| app.marks.iter().any(|m| m.id == *id && m.locked)) {
+        return;
+    }
+    app.push_undo();
+    app.drag = Some(Drag::Move {
+        origin: image_pt,
+        snapshot: app.marks.clone(),
+    });
+}
+
+fn hit_selected(app: &App, p: [f32; 2]) -> bool {
+    app.marks.iter().rev().any(|m| app.selected.contains(&m.id) && rect_contains(m.bounds(), p))
+}
+
+fn top_hit(app: &App, p: [f32; 2]) -> Option<u64> {
+    app.marks.iter().rev().find(|m| rect_contains(pad(m.bounds(), 6.0), p)).map(|m| m.id)
+}
+
+fn pad(r: [f32; 4], n: f32) -> [f32; 4] {
+    [r[0] - n, r[1] - n, r[2] + n * 2.0, r[3] + n * 2.0]
+}
+
+fn dist(a: [f32; 2], b: [f32; 2]) -> f32 {
+    let dx = a[0] - b[0];
+    let dy = a[1] - b[1];
+    (dx * dx + dy * dy).sqrt()
+}
+
+fn image_handle(view: &View, pointer: Pos2) -> Option<usize> {
+    let r = view.image;
+    let pts = [
+        r.left_top(),
+        r.center_top(),
+        r.right_top(),
+        r.right_center(),
+        r.right_bottom(),
+        r.center_bottom(),
+        r.left_bottom(),
+        r.left_center(),
+    ];
+    pts.iter().position(|p| p.distance(pointer) <= 8.0)
+}
+
+fn resize_canvas(app: &mut App, view: &View, handle: usize, w: u32, h: u32, image_pt: [f32; 2]) {
+    let mut nw = w as i32;
+    let mut nh = h as i32;
+    let mut ax = 0i32;
+    let mut ay = 0i32;
+    match handle {
+        0 | 6 | 7 => {
+            nw = (w as f32 - image_pt[0]).round() as i32;
+            ax = w as i32 - nw;
+        }
+        2 | 3 | 4 => {
+            nw = image_pt[0].round() as i32;
+        }
+        _ => {}
+    }
+    match handle {
+        0 | 1 | 2 => {
+            nh = (h as f32 - image_pt[1]).round() as i32;
+            ay = h as i32 - nh;
+        }
+        4 | 5 | 6 => {
+            nh = image_pt[1].round() as i32;
+        }
+        _ => {}
+    }
+    nw = nw.clamp(16, 8000);
+    nh = nh.clamp(16, 8000);
+    let resized = crate::tools::resize_canvas(&app.image, nw as u32, nh as u32, ax, ay);
+    app.image = std::sync::Arc::new(resized);
+    app.note_image();
+    if ax != 0 || ay != 0 {
+        for mark in &mut app.marks {
+            mark.translate(ax as f32, ay as f32);
+        }
+    }
+    app.bump();
+    let _ = view;
+}
+
+fn erase_at(app: &mut App, p: [f32; 2]) {
+    let before = app.marks.len();
+    app.marks.retain(|m| {
+        if let MarkKind::Pen { pts } = &m.kind {
+            return pts.iter().all(|q| dist(*q, p) > 10.0) || !rect_contains(pad(m.bounds(), 4.0), p);
+        }
+        !rect_contains(m.bounds(), p)
+    });
+    if app.marks.len() != before {
+        app.selected.clear();
+        app.bump();
+    }
+}
+
+fn place_text(app: &mut App, p: [f32; 2]) {
+    app.push_undo();
+    let id = app.alloc_id();
+    app.marks.push(Mark::make(
+        id,
+        MarkKind::Text {
+            rect: [p[0], p[1], crate::paint::LABEL_AREA.0, crate::paint::LABEL_AREA.1],
+            text: String::new(),
+        },
+        app.style.clone(),
+    ));
+    app.selected = vec![id];
+    app.editing = Some(id);
+    app.edit_text.clear();
+    app.bump();
+}
+
+fn place_step(app: &mut App, p: [f32; 2]) {
+    app.push_undo();
+    let n = app.step_n;
+    app.step_n += 1;
+    let id = app.alloc_id();
+    app.marks.push(Mark::make(
+        id,
+        MarkKind::Step {
+            center: p,
+            n,
+            radius: 16.0 + app.style.width,
+        },
+        app.style.clone(),
+    ));
+    app.selected = vec![id];
+    app.bump();
+}
+
+fn place_stamp(app: &mut App, p: [f32; 2]) {
+    app.push_undo();
+    let id = app.alloc_id();
+    app.marks.push(Mark::make(
+        id,
+        MarkKind::Stamp {
+            kind: app.stamp_kind,
+            rect: [p[0] - 24.0, p[1] - 24.0, 48.0, 48.0],
+        },
+        app.style.clone(),
+    ));
+    app.selected = vec![id];
+    app.bump();
+}
+
+fn constrained(a: [f32; 2], b: [f32; 2], shift: bool, alt: bool) -> ([f32; 2], [f32; 2]) {
+    let mut a = a;
+    let mut b = b;
+    if alt {
+        let dx = b[0] - a[0];
+        let dy = b[1] - a[1];
+        a = [a[0] - dx, a[1] - dy];
+    }
+    if shift {
+        let dx = b[0] - a[0];
+        let dy = b[1] - a[1];
+        if dx.abs() > dy.abs() * 2.0 {
+            b[1] = a[1];
+        } else if dy.abs() > dx.abs() * 2.0 {
+            b[0] = a[0];
+        } else {
+            let side = dx.abs().max(dy.abs());
+            b[0] = a[0] + side.copysign(if dx == 0.0 { 1.0 } else { dx });
+            b[1] = a[1] + side.copysign(if dy == 0.0 { 1.0 } else { dy });
+        }
+    }
+    (a, b)
+}
+
+fn handle_points(rect: &[f32; 4]) -> [[f32; 2]; 8] {
+    let (x, y, w, h) = (rect[0], rect[1], rect[2], rect[3]);
+    [
+        [x, y],
+        [x + w * 0.5, y],
+        [x + w, y],
+        [x + w, y + h * 0.5],
+        [x + w, y + h],
+        [x + w * 0.5, y + h],
+        [x, y + h],
+        [x, y + h * 0.5],
+    ]
+}

@@ -1,0 +1,1441 @@
+{
+  "version": 6,
+  "name": "Snapwise",
+  "request": "Study this installed screen-capture application and build an original desktop app that does the same kind of job: capture a region of the screen, review the picture, draw a rectangle, an arrow and a short label, then save a PNG. Use Rust and egui. Do not copy the product name, logo, icons or its wording. Give the new app its own name.",
+  "target": {
+    "kind": "local",
+    "path": "/Applications/Snagit.app"
+  },
+  "stack": "Rust + egui (eframe)",
+  "status": "ready",
+  "note": "Ready: all 2 checks pass, 20 of 20 claims hold.",
+  "created_ms": 1795599840644,
+  "updated_ms": 1795625527250,
+  "checks": [
+    {
+      "round": 1,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1795601754639
+    },
+    {
+      "round": 1,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": null,
+      "note": "The program starts and draws (2360×1560).",
+      "artifacts": [
+        "checks/round-0/screenshot.png"
+      ],
+      "at_ms": 1795601757335
+    },
+    {
+      "round": 1,
+      "check": "mechanics",
+      "passed": true,
+      "similarity": null,
+      "note": "app/mechanics.json has 18 values (18 with a source, 1 estimated). The sheet is readable; its behavior is unverified. No runtime measurement was compared with these values. A source literal or a core-loop self-test alone cannot establish that the build uses them.",
+      "artifacts": [],
+      "at_ms": 1795601757342,
+      "unknowns": [
+        "Mechanics behavior has not been measured against app/mechanics.json."
+      ]
+    },
+    {
+      "round": 2,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1795605138925
+    },
+    {
+      "round": 2,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": null,
+      "note": "The program starts and draws (2330×1398). It looks about 86% like reference/snagit-window.png. Started normally, its window looks about 86% like the original's (capture/window.png). Its controls are 32% alike by their labels; the original also has \"Snagit\" (application), \"2026-11-25_18-36-35\" (window), \"Shadow\" (button), \"Capture\" (button), \"Create\" (button), \"Favorites\" (checkbox), \"Arrow\" (checkbox), \"Text\" (checkbox).",
+      "artifacts": [
+        "checks/round-2/screenshot.png",
+        "checks/round-2/window.png"
+      ],
+      "at_ms": 1795605209679,
+      "claims": [
+        {
+          "title": "It has the original's \"Shadow\" button",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Capture\" button",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Create\" button",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Favorites\" checkbox",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Arrow\" checkbox",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Text\" checkbox",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Callout\" checkbox",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Shape\" checkbox",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Stamp\" checkbox",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Fill\" checkbox",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Move\" checkbox",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Selection\" checkbox",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"More\" button",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Copy All\" button",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Apple\" menubaritem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"About This Mac\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"System Information\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"System Settings…\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"App Store\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Recent Items\" menuitem",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 3,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1795605490396
+    },
+    {
+      "round": 3,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": null,
+      "note": "The program starts and draws (2330×1398). It looks about 91% like reference/snagit-window.png. Started normally, its window looks about 92% like the original's (capture/window.png). Its controls are 32% alike by their labels; the original also has \"Snagit\" (application), \"Shadow\" (button), \"Capture\" (button), \"Create\" (button), \"Favorites\" (checkbox), \"Arrow\" (checkbox), \"Text\" (checkbox), \"Callout\" (checkbox).",
+      "artifacts": [
+        "checks/round-3/screenshot.png",
+        "checks/round-3/window.png"
+      ],
+      "at_ms": 1795605564442,
+      "claims": [
+        {
+          "title": "It has the original's \"Shadow\" button",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Capture\" button",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Create\" button",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Favorites\" checkbox",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Arrow\" checkbox",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Text\" checkbox",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Callout\" checkbox",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Shape\" checkbox",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Stamp\" checkbox",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Fill\" checkbox",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Move\" checkbox",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Selection\" checkbox",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"More\" button",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Copy All\" button",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Apple\" menubaritem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"About This Mac\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"System Information\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"System Settings…\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"App Store\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Recent Items\" menuitem",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 4,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1795605699419
+    },
+    {
+      "round": 4,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": null,
+      "note": "The program starts and draws (2330×1398). It looks about 91% like reference/snagit-window.png. Started normally, its window looks about 92% like the original's (capture/window.png). Its controls are 39% alike by their labels; the original also has \"Snagit\" (application), \"2026-11-25_18-36-35.snagx\" (menuitem), \"Force Quit Snagit\" (menuitem), \"Snagit\" (menubaritem), \"About Snagit\" (menuitem), \"Manage License...\" (menuitem), \"Check for Updates...\" (menuitem), \"Sign In...\" (menuitem).",
+      "artifacts": [
+        "checks/round-4/screenshot.png",
+        "checks/round-4/window.png"
+      ],
+      "at_ms": 1795605777752,
+      "claims": [
+        {
+          "title": "It has the original's \"Shadow\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Capture\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Create\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Favorites\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Arrow\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Text\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Callout\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Shape\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Stamp\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Fill\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Move\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Selection\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"More\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Copy All\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Apple\" menubaritem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"About This Mac\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"System Information\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"System Settings…\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"App Store\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Recent Items\" menuitem",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 5,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1795609008617
+    },
+    {
+      "round": 5,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": null,
+      "note": "The program starts and draws (2330×1398). It looks about 91% like reference/snagit-window.png. Started normally, its window looks about 53% like the original's (capture/window.png). Its controls are 32% alike by their labels; the original also has \"Snagit\" (application), \"2026-11-25_18-36-35\" (window), \"Shadow\" (button), \"Capture\" (button), \"Create\" (button), \"Favorites\" (checkbox), \"Arrow\" (checkbox), \"Text\" (checkbox).",
+      "artifacts": [
+        "checks/round-5/screenshot.png",
+        "checks/round-5/window.png"
+      ],
+      "at_ms": 1795609072725,
+      "claims": [
+        {
+          "title": "It has the original's \"Shadow\" button",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Capture\" button",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Create\" button",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Favorites\" checkbox",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Arrow\" checkbox",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Text\" checkbox",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Callout\" checkbox",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Shape\" checkbox",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Stamp\" checkbox",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Fill\" checkbox",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Move\" checkbox",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Selection\" checkbox",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"More\" button",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Copy All\" button",
+          "passed": false,
+          "detail": "no control with that label"
+        },
+        {
+          "title": "It has the original's \"Apple\" menubaritem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"About This Mac\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"System Information\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"System Settings…\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"App Store\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Recent Items\" menuitem",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 6,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1795609687800
+    },
+    {
+      "round": 6,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": null,
+      "note": "The program starts and draws (2330×1398). It looks about 91% like reference/snagit-window.png. Started normally, its window looks about 92% like the original's (capture/window.png). Its controls are 39% alike by their labels; the original also has \"Snagit\" (application), \"2026-11-25_18-36-35.snagx\" (menuitem), \"Force Quit Snagit\" (menuitem), \"Snagit\" (menubaritem), \"About Snagit\" (menuitem), \"Manage License...\" (menuitem), \"Check for Updates...\" (menuitem), \"Sign In...\" (menuitem).",
+      "artifacts": [
+        "checks/round-6/screenshot.png",
+        "checks/round-6/window.png"
+      ],
+      "at_ms": 1795609752138,
+      "claims": [
+        {
+          "title": "It has the original's \"Shadow\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Capture\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Create\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Favorites\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Arrow\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Text\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Callout\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Shape\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Stamp\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Fill\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Move\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Selection\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"More\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Copy All\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Apple\" menubaritem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"About This Mac\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"System Information\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"System Settings…\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"App Store\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Recent Items\" menuitem",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 7,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1795611204232
+    },
+    {
+      "round": 7,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": null,
+      "note": "The program starts and draws (2330×1398). It looks about 91% like reference/snagit-window.png. Started normally, its window looks about 92% like the original's (capture/window.png). Its controls are 47% alike by their labels; the original also has \"Snagit\" (application), \"Fork\" (menuitem), \"Show “Fork” in Finder\" (menuitem), \"2026-11-25_18-36-35.snagx\" (menuitem), \"Force Quit Snagit\" (menuitem), \"Snagit\" (menubaritem), \"About Snagit\" (menuitem), \"Manage License...\" (menuitem).",
+      "artifacts": [
+        "checks/round-7/screenshot.png",
+        "checks/round-7/window.png"
+      ],
+      "at_ms": 1795611274559,
+      "claims": [
+        {
+          "title": "It has the original's \"Shadow\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Capture\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Create\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Favorites\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Arrow\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Text\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Callout\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Shape\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Stamp\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Fill\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Move\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Selection\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"More\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Copy All\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Apple\" menubaritem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"About This Mac\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"System Information\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"System Settings…\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"App Store\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Recent Items\" menuitem",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 8,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1795613223042
+    },
+    {
+      "round": 8,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": null,
+      "note": "The program starts and draws (2330×1398). It looks about 91% like reference/snagit-window.png. Started normally, its window looks about 92% like the original's (capture/window.png). Its controls are 47% alike by their labels; the original also has \"Snagit\" (application), \"Fork\" (menuitem), \"Show “Fork” in Finder\" (menuitem), \"2026-11-25_18-36-35.snagx\" (menuitem), \"Force Quit Snagit\" (menuitem), \"Snagit\" (menubaritem), \"About Snagit\" (menuitem), \"Manage License...\" (menuitem).",
+      "artifacts": [
+        "checks/round-8/screenshot.png",
+        "checks/round-8/window.png"
+      ],
+      "at_ms": 1795613287428,
+      "claims": [
+        {
+          "title": "It has the original's \"Shadow\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Capture\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Create\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Favorites\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Arrow\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Text\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Callout\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Shape\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Stamp\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Fill\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Move\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Selection\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"More\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Copy All\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Apple\" menubaritem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"About This Mac\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"System Information\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"System Settings…\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"App Store\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Recent Items\" menuitem",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 9,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1795616219913
+    },
+    {
+      "round": 9,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": null,
+      "note": "The program starts and draws (2330×1398). It looks about 92% like reference/snagit-window.png. Started normally, its window looks about 92% like the original's (capture/window.png). Its controls are 44% alike by their labels; the original also has \"Finder\" (menuitem), \"Show “Finder” in Finder\" (menuitem), \"Fork\" (menuitem), \"Show “Fork” in Finder\" (menuitem), \"git-fork\" (menuitem), \"Show “git-fork” in Finder\" (menuitem), \"2026-11-25_18-36-35.snagx\" (menuitem), \"craft-anything\" (menuitem).",
+      "artifacts": [
+        "checks/round-9/screenshot.png",
+        "checks/round-9/window.png"
+      ],
+      "at_ms": 1795616291849,
+      "claims": [
+        {
+          "title": "It has the original's \"Shadow\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Capture\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Create\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Favorites\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Arrow\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Text\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Callout\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Shape\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Stamp\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Fill\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Move\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Selection\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"More\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Copy All\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Apple\" menubaritem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"About This Mac\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"System Information\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"System Settings…\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"App Store\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Recent Items\" menuitem",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 10,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1795617679724
+    },
+    {
+      "round": 10,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": null,
+      "note": "The program starts and draws (2330×1398). It looks about 92% like reference/snagit-window.png. Started normally, its window looks about 92% like the original's (capture/window.png). Its controls are 44% alike by their labels; the original also has \"Finder\" (menuitem), \"Show “Finder” in Finder\" (menuitem), \"Fork\" (menuitem), \"Show “Fork” in Finder\" (menuitem), \"git-fork\" (menuitem), \"Show “git-fork” in Finder\" (menuitem), \"2026-11-25_18-36-35.snagx\" (menuitem), \"craft-anything\" (menuitem).",
+      "artifacts": [
+        "checks/round-10/screenshot.png",
+        "checks/round-10/window.png"
+      ],
+      "at_ms": 1795617744481,
+      "claims": [
+        {
+          "title": "It has the original's \"Shadow\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Capture\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Create\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Favorites\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Arrow\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Text\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Callout\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Shape\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Stamp\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Fill\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Move\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Selection\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"More\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Copy All\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Apple\" menubaritem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"About This Mac\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"System Information\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"System Settings…\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"App Store\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Recent Items\" menuitem",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 11,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1795619922752
+    },
+    {
+      "round": 11,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": null,
+      "note": "The program starts and draws (1165×699). It looks about 40% like reference/snagit-window.png. Started normally, its window looks about 40% like the original's (capture/window.png). Its controls are 42% alike by their labels; the original also has \"Finder\" (menuitem), \"Show “Finder” in Finder\" (menuitem), \"Fork\" (menuitem), \"Show “Fork” in Finder\" (menuitem), \"git-fork\" (menuitem), \"Show “git-fork” in Finder\" (menuitem), \"2026-11-25_18-36-35.snagx\" (menuitem), \"craft-anything\" (menuitem).",
+      "artifacts": [
+        "checks/round-11/screenshot.png",
+        "checks/round-11/window.png"
+      ],
+      "at_ms": 1795619979885,
+      "claims": [
+        {
+          "title": "It has the original's \"Shadow\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Capture\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Create\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Favorites\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Arrow\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Text\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Callout\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Shape\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Stamp\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Fill\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Move\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Selection\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"More\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Copy All\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Apple\" menubaritem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"About This Mac\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"System Information\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"System Settings…\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"App Store\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Recent Items\" menuitem",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 12,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1795622292186
+    },
+    {
+      "round": 12,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": null,
+      "note": "The program starts and draws (1165×699). It looks about 40% like reference/snagit-window.png. Started normally, its window looks about 92% like the original's (capture/window.png). Its controls are 42% alike by their labels; the original also has \"Finder\" (menuitem), \"Show “Finder” in Finder\" (menuitem), \"Fork\" (menuitem), \"Show “Fork” in Finder\" (menuitem), \"git-fork\" (menuitem), \"Show “git-fork” in Finder\" (menuitem), \"2026-11-25_18-36-35.snagx\" (menuitem), \"craft-anything\" (menuitem).",
+      "artifacts": [
+        "checks/round-12/screenshot.png",
+        "checks/round-12/window.png"
+      ],
+      "at_ms": 1795622354147,
+      "claims": [
+        {
+          "title": "It has the original's \"Shadow\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Capture\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Create\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Favorites\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Arrow\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Text\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Callout\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Shape\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Stamp\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Fill\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Move\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Selection\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"More\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Copy All\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Apple\" menubaritem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"About This Mac\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"System Information\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"System Settings…\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"App Store\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Recent Items\" menuitem",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 13,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1795624372878
+    },
+    {
+      "round": 13,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": null,
+      "note": "The program starts and draws (1165×699). It looks about 40% like reference/snagit-window.png. Started normally, its window looks about 92% like the original's (capture/window.png). Its controls are 41% alike by their labels; the original also has \"Finder\" (menuitem), \"Show “Finder” in Finder\" (menuitem), \"Fork\" (menuitem), \"Show “Fork” in Finder\" (menuitem), \"git-fork\" (menuitem), \"Show “git-fork” in Finder\" (menuitem), \"2026-11-25_18-36-35.snagx\" (menuitem), \"craft-anything\" (menuitem).",
+      "artifacts": [
+        "checks/round-13/screenshot.png",
+        "checks/round-13/window.png"
+      ],
+      "at_ms": 1795624436812,
+      "claims": [
+        {
+          "title": "It has the original's \"Shadow\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Capture\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Create\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Favorites\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Arrow\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Text\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Callout\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Shape\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Stamp\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Fill\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Move\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Selection\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"More\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Copy All\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Apple\" menubaritem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"About This Mac\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"System Information\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"System Settings…\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"App Store\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Recent Items\" menuitem",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "round": 14,
+      "check": "build",
+      "passed": true,
+      "similarity": null,
+      "note": "Build succeeded.",
+      "artifacts": [],
+      "at_ms": 1795625462210
+    },
+    {
+      "round": 14,
+      "check": "app-screenshot",
+      "passed": true,
+      "similarity": null,
+      "note": "The program starts and draws (1165×699). It looks about 40% like reference/snagit-window.png. Started normally, its window looks about 27% like the original's (capture/window.png). Its controls are 41% alike by their labels; the original also has \"Finder\" (menuitem), \"Show “Finder” in Finder\" (menuitem), \"Fork\" (menuitem), \"Show “Fork” in Finder\" (menuitem), \"git-fork\" (menuitem), \"Show “git-fork” in Finder\" (menuitem), \"2026-11-25_18-36-35.snagx\" (menuitem), \"craft-anything\" (menuitem).",
+      "artifacts": [
+        "checks/round-14/screenshot.png",
+        "checks/round-14/window.png"
+      ],
+      "at_ms": 1795625527239,
+      "claims": [
+        {
+          "title": "It has the original's \"Shadow\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Capture\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Create\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Favorites\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Arrow\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Text\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Callout\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Shape\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Stamp\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Fill\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Move\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Selection\" checkbox",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"More\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Copy All\" button",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Apple\" menubaritem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"About This Mac\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"System Information\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"System Settings…\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"App Store\" menuitem",
+          "passed": true
+        },
+        {
+          "title": "It has the original's \"Recent Items\" menuitem",
+          "passed": true
+        }
+      ]
+    }
+  ],
+  "agent_session": "30ef7941-d0c2-4cd8-957c-f946d8246faf",
+  "agent_session_by": "devin",
+  "agent_session_deep": false,
+  "capture_deep": false,
+  "allowed_actions": [],
+  "last_reply": "先核对上次中断前改过的地方，再把还没在真实窗口里证明的项目补完。输入 360×300 后录到的片子就是 360×300、长 7 秒；暂停时时钟从蓝色的 548 跳到绿色的 552，整段 7.75 秒，中间那几秒不在片子里。滚动抓到一张 610×4331 的长图，色带按红、橙、黄、绿、青、蓝、紫、粉往下排，接缝上仍有细线和一小段重复；主题一栏现在写出 Plain、Ink 或 Paper，浅色的 Paper 已拍过，并且仍是保存的主题。倒计时圆盘没有拍到，关掉光标后画面里仍有指针，麦克风和系统声音的开关保持不可点；空白编辑器的新截图仍是深色棋盘格和一条最近缩略图，自动对照没有跑成。",
+  "asset_budget_usd": 5.0,
+  "generate_assets": false,
+  "start_files": [
+    ".git"
+  ],
+  "builder": "OpenCode"
+}

@@ -1,0 +1,28 @@
+[package]
+name = "snapwise"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+eframe = { version = "0.37.0", default-features = false, features = ["glow", "default_fonts", "clipboard", "x11", "wayland", "accesskit"] }
+egui = "0.37.0"
+image = "0.25.1"
+winit = "0.30.13"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+arboard = "3"
+muda = "0.17.2"
+global-hotkey = "0.10.0"
+ab_glyph = "0.2.32"
+tiny-skia = { version = "0.11.4", default-features = false, features = ["std", "simd"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = "5.19"
+
+# egui and image decoding are very slow unoptimised; keep debug builds usable.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

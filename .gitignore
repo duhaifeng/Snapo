@@ -1,0 +1,28 @@
+# build outputs
+target/
+**/target/
+dist/
+*.o
+*.rlib
+
+# local scratch and tool state
+log/
+build-activity.log
+usage.json
+feed.json
+inbox/
+investigation.cany/
+.DS_Store
+
+# duplicates of capture/ made while gathering the reference
+reference/snagit-*
+tools/ui-drive/mouse
+app/snapwise-memory/
+app/framemark-memory/
+app/framemark-memory/
+
+# private reference material of the studied application (screenshots, accessibility trees, per-round check images)
+/capture/
+/checks/
+/reference/style/
+/app/shots/

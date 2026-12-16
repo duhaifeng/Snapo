@@ -1,0 +1,674 @@
+use egui::{Context, Rect, Vec2};
+
+use super::{crop_region, guess_scale, local_name, App, Overlay, OverlayDone, Popup};
+use crate::capture::{ScrollJob, VideoJob};
+use crate::model::*;
+
+impl App {
+    pub fn begin_capture(&mut self) {
+        // Tests and the screenshot run never touch the real screen.
+        if self.screenshot.is_some() || !self.persist {
+            return;
+        }
+        // The picture is taken a few frames later, after this window has left
+        // the display. Opening the dim layer first is what made captures black.
+        self.popup = Popup::None;
+        self.delay_secs = if self.caps.delay_on { self.caps.delay_secs.max(1) } else { 0 };
+        self.copy_after = self.caps.copy || self.caps.share == 1;
+        self.cursor_mark = self.caps.cursor;
+        if self.capture_mode != CaptureMode::Video && self.caps.selection == 3 {
+            self.capture_mode = CaptureMode::Scroll;
+        }
+        self.preset = if self.caps.selection == 4 { Some([800.0, 600.0]) } else { None };
+        self.overlay = Overlay {
+            open: false,
+            countdown: self.delay_secs as f32,
+            mode: self.capture_mode,
+            preset: self.preset,
+            ..Overlay::default()
+        };
+        // GNOME only shows the screenshot prompt for the focused app. Ask now,
+        // before this window is moved off the screen.
+        #[cfg(all(target_os = "linux", not(test)))]
+        if let Err(err) = crate::capture::screen::prime_screenshot_access() {
+            self.overlay.error = err;
+            self.overlay.open = true;
+            self.arm_capture = false;
+            return;
+        }
+        self.arm_capture = true;
+        self.shoot_wait = 0;
+        self.editor_hidden = false;
+    }
+
+    /// A test hands in a picture that was taken before any overlay existed.
+    #[cfg(test)]
+    pub fn receive_shot(&mut self, grabs: Vec<crate::capture::screen::DisplayGrab>) {
+        self.arm_capture = false;
+        self.overlay.grabs = grabs;
+        self.overlay.texs.clear();
+        self.overlay.error.clear();
+        self.overlay.open = !self.overlay.grabs.is_empty();
+        self.overlay.active = 0;
+        self.note_shot();
+    }
+
+    #[cfg(test)]
+    pub fn accept_overlay_selection(&mut self) {
+        let active = self.overlay.active;
+        let Some(grab) = self.overlay.grabs.get(active).cloned() else {
+            return;
+        };
+        let region = self.overlay.selection.unwrap_or([
+            0.0,
+            0.0,
+            grab.image.width() as f32,
+            grab.image.height() as f32,
+        ]);
+        let cropped = crop_region(&grab.image, region);
+        let scale = if grab.size_pts[0] > 1.0 {
+            (grab.image.width() as f32 / grab.size_pts[0]).round().max(1.0) as u32
+        } else {
+            1
+        };
+        self.overlay.shot_scale = scale;
+        self.overlay.result = Some(match self.overlay.mode {
+            CaptureMode::Video => OverlayDone::Video(region, self.overlay.selection.is_none()),
+            CaptureMode::Scroll => OverlayDone::Scroll(region, cropped),
+            _ => OverlayDone::Image(cropped),
+        });
+        self.overlay.open = false;
+        self.finish_overlay_result();
+    }
+
+    pub(super) fn tick_armed_capture(&mut self, ctx: &egui::Context, dt: f32) {
+        if !self.arm_capture {
+            let busy = self.video_job.is_some() || self.scroll_job.is_some();
+            if busy && self.editor_home.is_some() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(-12000.0, -12000.0)));
+                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+                self.editor_hidden = true;
+            } else if !self.overlay.open {
+                if let Some(home) = self.editor_home.take() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(home));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    self.editor_hidden = false;
+                }
+            }
+            return;
+        }
+        ctx.request_repaint();
+        if self.overlay.countdown > 0.0 {
+            self.overlay.countdown = (self.overlay.countdown - dt).max(0.0);
+            return;
+        }
+        if !self.editor_hidden {
+            self.editor_home = ctx.input(|i| i.viewport().outer_rect).map(|r| r.min);
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(-12000.0, -12000.0)));
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+            self.shoot_wait = 8;
+            self.editor_hidden = true;
+            // An off-screen window stops redrawing, so a short burst of wakes
+            // finishes the wait and takes the picture. It does not keep running.
+            let wake = ctx.clone();
+            std::thread::spawn(move || {
+                for _ in 0..12 {
+                    std::thread::sleep(std::time::Duration::from_millis(40));
+                    wake.request_repaint();
+                }
+            });
+            return;
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(-12000.0, -12000.0)));
+        ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+        if self.shoot_wait > 0 {
+            self.shoot_wait -= 1;
+            return;
+        }
+        let pixels_per_point = ctx.pixels_per_point();
+        match crate::capture::screen::capture_displays(self.cursor_mark, pixels_per_point) {
+            Ok(grabs) => {
+                self.overlay.grabs = grabs;
+                self.overlay.error.clear();
+            }
+            Err(err) => {
+                self.overlay.grabs.clear();
+                self.overlay.error = err;
+            }
+        }
+        self.overlay.texs.clear();
+        self.overlay.open = true;
+        self.arm_capture = false;
+        self.editor_hidden = true;
+        self.note_shot();
+    }
+
+    fn note_shot(&mut self) {
+        let Some(grab) = self.overlay.grabs.first().cloned() else {
+            return;
+        };
+        self.overlay.windows = crate::capture::screen::window_rects(grab.image.width(), grab.image.height());
+        if let Some(size) = self.overlay.preset {
+            let scale = grab.image.width() as f32 / grab.size_pts[0].max(1.0);
+            let w = (size[0] * scale).min(grab.image.width() as f32);
+            let h = (size[1] * scale).min(grab.image.height() as f32);
+            self.overlay.selection = Some([
+                (grab.image.width() as f32 - w) * 0.5,
+                (grab.image.height() as f32 - h) * 0.5,
+                w,
+                h,
+            ]);
+        } else if self.caps.selection == 2 {
+            self.overlay.selection = Some([0.0, 0.0, grab.image.width() as f32, grab.image.height() as f32]);
+        } else if self.caps.selection == 1 {
+            if let Some((rect, _)) = self.overlay.windows.iter().max_by(|a, b| {
+                (a.0[2] * a.0[3]).partial_cmp(&(b.0[2] * b.0[3])).unwrap_or(std::cmp::Ordering::Equal)
+            }) {
+                self.overlay.selection = Some(*rect);
+            }
+        }
+    }
+
+    fn present_still(&mut self, image: image::RgbaImage, scale: u32) {
+        let image = self.caps.decorate(image);
+        if self.caps.share == 1 || self.caps.copy {
+            self.caps.copy_image(&image);
+        }
+        if self.caps.share == 2 {
+            self.caps.save_folder(&image);
+        }
+        if self.caps.preview && self.caps.open_in == 0 {
+            self.doc_name = local_name();
+            self.replace_image(image, None, scale);
+            self.tab = Tab::Editor;
+            self.fit_pending = true;
+        } else {
+            self.archive_capture(&image, scale);
+            self.toast("Saved to the library. Show in Library");
+            self.toast_left = 5.0;
+        }
+    }
+
+    pub fn finish_overlay_result(&mut self) {
+        let Some(result) = self.overlay.result.take() else {
+            return;
+        };
+        self.overlay.open = false;
+        self.capture_open = false;
+        match result {
+            OverlayDone::Image(image) => {
+                if crate::tools::looks_blank(&image) {
+                    self.toast(crate::capture::screen::permission_hint());
+                }
+                let scale = if self.overlay.shot_scale > 0 {
+                    self.overlay.shot_scale
+                } else {
+                    guess_scale()
+                };
+                self.present_still(image, scale);
+            }
+            OverlayDone::Scroll(region, first) => match crate::capture::scroll_input::ScrollInput::open() {
+                Ok(input) => {
+                    self.scroll_job = Some(ScrollJob {
+                        region,
+                        stitched: crate::capture::stitch::prepare_first(&first),
+                        frames: 1,
+                        last_overlap: 0,
+                        error: None,
+                        waiting: false,
+                        settle_until: 0.0,
+                        last_view: first,
+                        still: 0,
+                        input,
+                    });
+                    self.toast("Scrolling the page and stitching frames…");
+                }
+                Err(err) => {
+                    let image = crate::capture::stitch::prepare_first(&first);
+                    self.doc_name = local_name();
+                    self.present_still(image, guess_scale());
+                    self.toast(err);
+                }
+            },
+            OverlayDone::Video(region, full) => {
+                let scale = self.overlay.shot_scale.max(1) as f32;
+                let origin = self.overlay.grabs.first().map(|g| g.origin).unwrap_or([0.0, 0.0]);
+                let points = if full {
+                    let size = self.overlay.grabs.first().map(|g| g.size_pts).unwrap_or([region[2], region[3]]);
+                    [origin[0], origin[1], size[0], size[1]]
+                } else {
+                    [
+                        origin[0] + region[0] / scale,
+                        origin[1] + region[1] / scale,
+                        (region[2] / scale).max(8.0),
+                        (region[3] / scale).max(8.0),
+                    ]
+                };
+                let stem = local_name();
+                let dir = self.library.dir.join("videos").join(&stem);
+                self.video_job = Some(VideoJob {
+                    points,
+                    flow: crate::video_edit::Recorder::ready(),
+                    child: None,
+                    dir: dir.clone(),
+                    segments: Vec::new(),
+                    current: None,
+                    final_path: dir.join("take.mp4"),
+                    next_seg: 0,
+                    last_tick: 0.0,
+                    cursor: self.caps.cursor,
+                    width_text: format!("{:.0}", points[2]),
+                    height_text: format!("{:.0}", points[3]),
+                    armed: 0,
+                    fresh: true,
+                    confirm_discard: false,
+                    hold: 0,
+                    accrued: 0.0,
+                    run_at: None,
+                    shown: 0.0,
+                    reselect: false,
+                    still: false,
+                });
+                self.overlay.open = false;
+                self.toast("Adjust the selection, then press Record.");
+            }
+        }
+    }
+
+    pub fn tick_jobs(&mut self, now: f64) {
+        if let Some(mut job) = self.scroll_job.take() {
+            job.waiting = job.frames < 28 && job.still < 2 && job.error.is_none();
+            if job.waiting && now < job.settle_until {
+                self.scroll_job = Some(job);
+                return;
+            }
+            let scale = (self.overlay.shot_scale.max(1)) as f32;
+            let origin = self
+                .overlay
+                .grabs
+                .get(self.overlay.active)
+                .or_else(|| self.overlay.grabs.first())
+                .map(|grab| grab.origin)
+                .unwrap_or([0.0, 0.0]);
+            let cx = origin[0] + (job.region[0] + job.region[2] * 0.5) / scale;
+            let cy = origin[1] + (job.region[1] + job.region[3] * 0.5) / scale;
+            // A step bigger than the picture has nothing in common with the last frame, so the stitch stops.
+            let step = -((job.region[3] / scale) * 0.35).clamp(48.0, 160.0) as i32;
+            // Roll the page before the next grab, so a failed scroll never
+            // glues a second copy under the first picture.
+            if job.waiting && job.settle_until == 0.0 {
+                match job.input.roll(cx, cy, step) {
+                    Ok(()) => job.settle_until = now + 0.45,
+                    Err(err) => job.error = Some(err),
+                }
+                if job.error.is_some() {
+                    let image = job.stitched;
+                    self.doc_name = local_name();
+                    let err = job.error.clone().unwrap_or_default();
+                    self.present_still(image, guess_scale());
+                    self.toast(err);
+                } else {
+                    self.scroll_job = Some(job);
+                }
+                return;
+            }
+            if job.waiting {
+                match crate::capture::screen::capture_screen(self.cursor_mark) {
+                    Ok(shot) => {
+                        let cropped = crop_region(&shot, job.region);
+                        let pair = crate::capture::stitch::stitch_pair(&job.last_view, &cropped);
+                        job.last_overlap = pair.strip.height();
+                        if pair.same || pair.strip.height() == 0 {
+                            job.still += 1;
+                        } else {
+                            job.stitched = crate::capture::stitch::append_strip(&job.stitched, &pair.strip, pair.footer);
+                            job.last_view = cropped;
+                            job.still = 0;
+                            job.frames += 1;
+                        }
+                        if job.still < 2 && job.frames < 28 {
+                            if let Err(err) = job.input.roll(cx, cy, step) {
+                                job.error = Some(err);
+                            } else {
+                                job.settle_until = now + 0.45;
+                            }
+                        }
+                    }
+                    Err(err) => job.error = Some(err),
+                }
+            }
+            let done = job.frames >= 28 || job.still >= 2 || job.error.is_some();
+            if done {
+                let error = job.error.clone();
+                let image = job.stitched;
+                self.doc_name = local_name();
+                self.present_still(image, guess_scale());
+                if let Some(err) = error {
+                    self.toast(err);
+                } else {
+                    self.toast(format!("Stitched {} frames.", job.frames));
+                }
+            } else {
+                self.scroll_job = Some(job);
+            }
+        }
+
+        if let Some(mut job) = self.video_job.take() {
+            let dt = if job.last_tick == 0.0 { 0.0 } else { (now - job.last_tick) as f32 };
+            job.last_tick = now;
+            let was = job.flow.phase;
+            job.flow.tick(dt);
+            let phase = job.flow.phase;
+            // The countdown window must leave before the first piece starts.
+            // A resume has no countdown, so it starts the next piece at once.
+            if was == crate::video_edit::Phase::Countdown && phase == crate::video_edit::Phase::Recording {
+                job.hold = 4;
+            }
+            // Pause is applied in the window after this tick, so the next frame
+            // already sees Paused. Stop the recorder whenever it is still running
+            // outside the recording phase, not only on the transition frame.
+            if phase != crate::video_edit::Phase::Recording && job.child.is_some() {
+                crate::capture::record::end_segment(&mut job);
+            }
+            if phase == crate::video_edit::Phase::Recording && job.child.is_none() {
+                if job.hold > 0 {
+                    job.hold -= 1;
+                } else if let Err(err) = crate::capture::record::begin_segment(&mut job) {
+                    self.toast(err);
+                    job.flow.cancel();
+                }
+            } else if phase == crate::video_edit::Phase::Recording {
+                if let Some(t0) = job.run_at {
+                    job.shown = job.accrued + t0.elapsed().as_secs_f64();
+                }
+            }
+            if matches!(phase, crate::video_edit::Phase::Stopped | crate::video_edit::Phase::Discarded) {
+                self.video_job = Some(job);
+                self.stop_video();
+            } else {
+                self.video_job = Some(job);
+            }
+        }
+    }
+
+    pub fn stop_scroll(&mut self) {
+        let Some(job) = self.scroll_job.take() else {
+            return;
+        };
+        self.doc_name = local_name();
+        self.present_still(job.stitched, guess_scale());
+        self.toast(format!("Stopped after {} frames.", job.frames));
+    }
+
+    pub fn stop_video(&mut self) {
+        let Some(mut job) = self.video_job.take() else {
+            return;
+        };
+        crate::capture::record::end_segment(&mut job);
+        let discard = job.flow.phase == crate::video_edit::Phase::Discarded;
+        let reselect = job.reselect;
+        let still = job.still;
+        let points = job.points;
+        if discard || still {
+            for path in &job.segments {
+                let _ = std::fs::remove_file(path);
+            }
+            let _ = std::fs::remove_dir_all(&job.dir);
+            if still {
+                self.capture_still_region(points);
+            } else if reselect {
+                self.toast("Select a region again.");
+                self.capture_mode = crate::model::CaptureMode::Video;
+                self.begin_capture();
+            } else {
+                self.toast("Recording discarded.");
+            }
+            return;
+        }
+        if job.segments.is_empty() {
+            self.toast("The video file was not written. Check Screen Recording permission for Snapwise, then try again.");
+            return;
+        }
+        let recorded = job.accrued;
+        match crate::capture::record::seal_movie(&job.segments, &job.final_path, recorded) {
+            Ok((path, info)) => {
+                let pieces = job.segments.len();
+                for seg in &job.segments {
+                    if seg != &path {
+                        let _ = std::fs::remove_file(seg);
+                    }
+                }
+                self.toast(format!("Joined {pieces} pieces into {:.1} s.", info.duration));
+                self.open_movie(path, info, true);
+            }
+            Err(err) => self.toast(format!("Joining failed, so the pieces were kept. {err}")),
+        }
+    }
+
+    fn capture_still_region(&mut self, points: [f32; 4]) {
+        match crate::capture::screen::capture_screen(self.caps.cursor) {
+            Ok(shot) => {
+                let scale = self.overlay.shot_scale.max(1) as f32;
+                let region = [points[0] * scale, points[1] * scale, points[2] * scale, points[3] * scale];
+                let image = crate::tools::crop(&shot, region);
+                self.doc_name = local_name();
+                self.present_still(image, scale.round().max(1.0) as u32);
+            }
+            Err(err) => self.toast(err),
+        }
+    }
+
+    pub fn open_movie(&mut self, path: std::path::PathBuf, info: crate::capture::media::Info, save: bool) {
+        self.movie = Some(path.clone());
+        self.player = crate::video_edit::Player::idle();
+        self.player.timeline = crate::video_edit::Timeline::new(info.duration);
+        self.player.fps = if info.fps > 1.0 { info.fps } else { 30.0 };
+        self.player.muted = true;
+        self.tab = crate::model::Tab::Editor;
+        self.doc_name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("video").to_string();
+        self.marks.clear();
+        self.selected.clear();
+        let poster = std::env::temp_dir().join("snapwise-poster.png");
+        if crate::capture::media::frame(&path, 0.05, &poster).is_ok() {
+            if let Ok(image) = image::open(&poster) {
+                self.image = std::sync::Arc::new(image.to_rgba8());
+                self.bump();
+            }
+        }
+        let thumb_src = path.clone();
+        std::thread::spawn(move || {
+            let dir = std::env::temp_dir().join("snapwise-thumbs");
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = crate::capture::media::thumbs(&thumb_src, &dir, 6);
+        });
+        if save && self.persist {
+            self.current_id = crate::library::new_id();
+            let stored = self.library.dir.join("images").join(format!("{}.mp4", self.current_id));
+            if std::fs::copy(&path, &stored).is_ok() {
+                self.movie = Some(stored);
+            }
+            let bytes = std::fs::read(&poster).unwrap_or_default();
+            let item = crate::library::Item {
+                id: self.current_id.clone(),
+                name: self.doc_name.clone(),
+                created: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0),
+                tags: Vec::new(),
+                width: info.width,
+                height: info.height,
+                scale: 1,
+                duration: info.duration as f32,
+                video: format!("{}.mp4", self.current_id),
+            };
+            self.library.upsert(item, &bytes, &[], &self.style);
+        }
+        self.toast(format!("Saved the video. Show in Library. {:.1}s", info.duration));
+        self.toast_left = 6.0;
+    }
+
+    pub fn handle_keys(&mut self, ctx: &Context) {
+        if self.overlay.open || self.arm_capture {
+            return;
+        }
+        if self.editing.is_some() {
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.finish_editing();
+            }
+            return;
+        }
+        let (cmd, shift, z, y, d, c, v, a, del, esc) = ctx.input(|i| {
+            (
+                i.modifiers.command,
+                i.modifiers.shift,
+                i.key_pressed(egui::Key::Z),
+                i.key_pressed(egui::Key::Y),
+                i.key_pressed(egui::Key::D),
+                i.key_pressed(egui::Key::C),
+                i.key_pressed(egui::Key::V),
+                i.key_pressed(egui::Key::A),
+                i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace),
+                i.key_pressed(egui::Key::Escape),
+            )
+        });
+        if cmd && shift && z && self.history.can_redo() {
+            self.redo();
+        } else if cmd && z && self.history.can_undo() {
+            self.undo();
+        } else if cmd && y {
+            self.redo();
+        } else if cmd && d {
+            self.duplicate_selected();
+        } else if cmd && c {
+            self.copy_marks();
+        } else if cmd && v {
+            self.paste_marks();
+        } else if cmd && a {
+            self.selected = self.marks.iter().map(|m| m.id).collect();
+        } else if del {
+            self.delete_selected();
+        } else if esc {
+            self.selected.clear();
+            self.popup = Popup::None;
+            self.drag = None;
+            self.preview = None;
+            self.poly.clear();
+            self.tool = Tool::Move;
+        } else if cmd && shift && ctx.input(|i| i.key_pressed(egui::Key::S)) {
+            self.begin_capture();
+        } else if cmd && ctx.input(|i| i.key_pressed(egui::Key::N)) {
+            self.perform("new");
+        } else if cmd && ctx.input(|i| i.key_pressed(egui::Key::W)) {
+            self.perform("close");
+        } else if cmd && ctx.input(|i| i.key_pressed(egui::Key::S)) {
+            if self.persist {
+                self.remember();
+                self.dirty = false;
+                self.toast("Saved. The marks stay editable next to the picture.");
+            } else {
+                self.toast("Saved for this session.");
+            }
+        } else if cmd && ctx.input(|i| i.key_pressed(egui::Key::E)) {
+            self.toast("Export is ready from the blue button.");
+        } else if cmd && ctx.input(|i| i.key_pressed(egui::Key::Num0)) {
+            self.pan = Vec2::ZERO;
+            self.zoom = crate::ui::fit_zoom(self);
+        } else if cmd && ctx.input(|i| i.key_pressed(egui::Key::Num1)) {
+            self.pan = Vec2::ZERO;
+            self.zoom = 1.0;
+        } else if cmd && ctx.input(|i| i.key_pressed(egui::Key::Equals) || i.key_pressed(egui::Key::Plus)) {
+            self.zoom = (self.zoom * 1.1).clamp(0.1, 8.0);
+        } else if cmd && ctx.input(|i| i.key_pressed(egui::Key::Minus)) {
+            self.zoom = (self.zoom / 1.1).clamp(0.1, 8.0);
+        } else if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+            crate::ui::commit_crop(self);
+        } else if ctx.input(|i| i.key_pressed(egui::Key::C)) && !cmd {
+            self.tool = Tool::Callout;
+        }
+        let (left, right, up, down) = ctx.input(|i| {
+            (
+                i.key_pressed(egui::Key::ArrowLeft),
+                i.key_pressed(egui::Key::ArrowRight),
+                i.key_pressed(egui::Key::ArrowUp),
+                i.key_pressed(egui::Key::ArrowDown),
+            )
+        });
+        let step = if shift { 10.0 } else { 1.0 };
+        if left {
+            self.nudge(-step, 0.0);
+        }
+        if right {
+            self.nudge(step, 0.0);
+        }
+        if up {
+            self.nudge(0.0, -step);
+        }
+        if down {
+            self.nudge(0.0, step);
+        }
+        let tool = ctx.input(|i| {
+            if i.modifiers.command {
+                return None;
+            }
+            if i.key_pressed(egui::Key::A) {
+                Some(Tool::Arrow)
+            } else if i.key_pressed(egui::Key::T) {
+                Some(Tool::Text)
+            } else if i.key_pressed(egui::Key::S) {
+                Some(Tool::Shape)
+            } else if i.key_pressed(egui::Key::B) {
+                Some(Tool::Blur)
+            } else if i.key_pressed(egui::Key::P) {
+                Some(Tool::Pen)
+            } else if i.key_pressed(egui::Key::E) {
+                Some(Tool::Eraser)
+            } else if i.key_pressed(egui::Key::G) {
+                Some(Tool::Fill)
+            } else if i.key_pressed(egui::Key::M) {
+                Some(Tool::Selection)
+            } else {
+                None
+            }
+        });
+        if let Some(tool) = tool {
+            self.tool = tool;
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::CloseBracket) && i.modifiers.command) {
+            self.reorder(true);
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::OpenBracket) && i.modifiers.command) {
+            self.reorder(false);
+        }
+        if self.tool == Tool::Shape && self.shape_kind == ShapeKind::Polygon && ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+            self.finish_polygon();
+        }
+    }
+
+    pub fn finish_polygon(&mut self) {
+        if self.poly.len() < 3 {
+            self.poly.clear();
+            return;
+        }
+        self.push_undo();
+        let pts = std::mem::take(&mut self.poly);
+        let a = pts[0];
+        let b = *pts.last().unwrap_or(&a);
+        let id = self.alloc_id();
+        let style = self.style.clone();
+        self.marks.push(Mark::make(
+            id,
+            MarkKind::Shape {
+                kind: ShapeKind::Polygon,
+                a,
+                b,
+                points: pts,
+            },
+            style,
+        ));
+        self.bump();
+    }
+
+    pub fn open_popup(&mut self, popup: Popup, anchor: Rect) {
+        self.popup = popup;
+        self.anchor = Some(anchor);
+        self.opened_popup = true;
+    }
+}

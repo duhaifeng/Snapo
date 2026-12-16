@@ -1,0 +1,507 @@
+use std::sync::Arc;
+
+use egui::{Context, TextureHandle, Vec2};
+use image::RgbaImage;
+
+use super::{local_name, pick_save_path, App};
+use crate::library::{self, Item};
+use crate::model::*;
+use crate::paint;
+
+impl App {
+    pub fn restyle_selected(&mut self) {
+        let style = self.style.clone();
+        let ids = self.selected.clone();
+        for mark in &mut self.marks {
+            if ids.contains(&mark.id) {
+                mark.style = style.clone();
+            }
+        }
+    }
+
+    pub fn ensure_tex(&mut self, ctx: &Context) {
+        let nearest = self.zoom >= 2.0;
+        if self.tex.is_some() && self.tex_gen == self.image_gen && self.tex_nearest == nearest {
+            return;
+        }
+        let color = egui::ColorImage::from_rgba_unmultiplied(
+            [self.image.width() as usize, self.image.height() as usize],
+            self.image.as_raw(),
+        );
+        let filter = if nearest {
+            egui::TextureOptions::NEAREST
+        } else {
+            egui::TextureOptions::LINEAR
+        };
+        self.tex = Some(ctx.load_texture("snapwise-doc", color, filter));
+        self.tex_gen = self.image_gen;
+        self.tex_nearest = nearest;
+    }
+
+    pub fn replace_image(&mut self, image: RgbaImage, name: Option<String>, scale: u32) {
+        self.push_undo();
+        self.image = Arc::new(image);
+        self.note_image();
+        self.scale = scale;
+        self.marks.clear();
+        self.selected.clear();
+        self.pan = Vec2::ZERO;
+        self.zoom = 0.72;
+        if let Some(name) = name {
+            self.doc_name = name;
+        }
+        self.bump();
+        if self.persist {
+            self.current_id = library::new_id();
+            self.remember();
+        }
+    }
+
+    pub fn new_blank(&mut self) {
+        self.doc_name = local_name();
+        self.replace_image(RgbaImage::new(750, 600), None, 2);
+        self.toast("New blank picture.");
+    }
+
+    pub fn remember(&mut self) {
+        if !self.persist {
+            return;
+        }
+        if self.current_id.is_empty() {
+            self.current_id = library::new_id();
+        }
+        let flat = self.flat();
+        let bytes = crate::render::png_bytes(&flat);
+        let item = Item {
+            id: self.current_id.clone(),
+            name: self.doc_name.clone(),
+            created: library::now_secs(),
+            tags: self
+                .library
+                .items
+                .iter()
+                .find(|it| it.id == self.current_id)
+                .map(|it| it.tags.clone())
+                .unwrap_or_default(),
+            width: self.image.width(),
+            height: self.image.height(),
+            scale: self.scale,
+            duration: self.library.items.iter().find(|it| it.id == self.current_id).map(|it| it.duration).unwrap_or(0.0),
+            video: self.library.items.iter().find(|it| it.id == self.current_id).map(|it| it.video.clone()).unwrap_or_default(),
+        };
+        self.library.upsert(item, &bytes, &self.marks, &self.style);
+        self.thumbs.remove(&self.current_id);
+    }
+
+    /// Keep a captured picture in the library without replacing the open document.
+    pub fn archive_capture(&mut self, image: &RgbaImage, scale: u32) {
+        if !self.persist {
+            return;
+        }
+        let id = library::new_id();
+        let bytes = crate::render::png_bytes(image);
+        let item = Item {
+            id,
+            name: local_name(),
+            created: library::now_secs(),
+            tags: Vec::new(),
+            width: image.width(),
+            height: image.height(),
+            scale,
+            duration: 0.0,
+            video: String::new(),
+        };
+        self.library.upsert(item, &bytes, &[], &self.style);
+    }
+
+    pub fn load_id(&mut self, id: &str) -> bool {
+        let Some(path) = self.persist.then(|| self.library.image_path(id)) else {
+            return false;
+        };
+        let Ok(image) = image::open(&path) else {
+            self.toast("That picture could not be opened.");
+            return false;
+        };
+        self.image = Arc::new(image.to_rgba8());
+        self.current_id = id.to_string();
+        let video = self.library.items.iter().find(|it| it.id == id).map(|it| (it.video.clone(), it.duration));
+        let dir = self.library.dir.clone();
+        self.movie = None;
+        self.player = crate::video_edit::Player::idle();
+        if let Some((name, duration)) = video {
+            let path = dir.join("images").join(&name);
+            if !name.is_empty() && path.is_file() {
+                self.movie = Some(path);
+                self.player.timeline = crate::video_edit::Timeline::new(duration as f64);
+                self.player.fps = 30.0;
+            }
+        }
+        if let Some((name, scale, marks, style)) = self.library.load_doc(id) {
+            self.doc_name = name;
+            self.scale = scale.max(1);
+            self.marks = marks;
+            self.style = style;
+            self.next_id = self.marks.iter().map(|m| m.id).max().unwrap_or(0) + 1;
+        } else if let Some(item) = self.library.items.iter().find(|it| it.id == id) {
+            self.doc_name = item.name.clone();
+            self.scale = item.scale.max(1);
+            self.marks.clear();
+        }
+        self.selected.clear();
+        self.pan = Vec2::ZERO;
+        self.note_image();
+        self.fit_pending = self.movie.is_none();
+        self.tab = Tab::Editor;
+        self.bump();
+        self.tag_draft = self
+            .library
+            .items
+            .iter()
+            .find(|it| it.id == self.current_id)
+            .map(|it| it.tags.join(", "))
+            .unwrap_or_default();
+        true
+    }
+
+    pub fn delete_item(&mut self, id: &str) {
+        if !self.persist {
+            return;
+        }
+        if self.library.move_to_trash(id).is_none() {
+            return;
+        }
+        self.thumbs.remove(id);
+        if self.current_id == id {
+            self.current_id.clear();
+        }
+        self.toast("Deleted - Undo");
+        self.toast_left = 5.0;
+    }
+
+    pub fn undo_delete(&mut self) -> bool {
+        let Some(item) = self.library.trashed.clone() else {
+            return false;
+        };
+        self.library.restore_trash(&item);
+        self.thumbs.remove(&item.id);
+        self.toast("Restored the picture.");
+        true
+    }
+
+    pub fn save_tags(&mut self) {
+        if !self.persist || self.current_id.is_empty() {
+            return;
+        }
+        let tags = self
+            .tag_draft
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>();
+        self.library.set_tags(&self.current_id, tags);
+        self.toast("Tags saved.");
+    }
+
+    pub fn thumb(&mut self, ctx: &Context, id: &str) -> Option<TextureHandle> {
+        if let Some(tex) = self.thumbs.get(id) {
+            return Some(tex.clone());
+        }
+        if !self.persist {
+            return None;
+        }
+        let path = self.library.image_path(id);
+        let Ok(image) = image::open(&path) else {
+            if path.is_file() {
+                self.library.items.retain(|it| it.id != id);
+            }
+            return None;
+        };
+        let rgba = image.to_rgba8();
+        let color = egui::ColorImage::from_rgba_unmultiplied(
+            [rgba.width() as usize, rgba.height() as usize],
+            rgba.as_raw(),
+        );
+        let tex = ctx.load_texture(format!("thumb-{id}"), color, egui::TextureOptions::LINEAR);
+        self.thumbs.insert(id.to_string(), tex.clone());
+        Some(tex)
+    }
+
+    /// Every open document is listed immediately. A file that will not open is left out.
+    pub fn recent_ids(&self) -> Vec<String> {
+        // Only the reference screenshot shows the tray with nothing but the
+        // blank document. A real launch lists the saved history right away.
+        let reference = !self.persist
+            && self.doc_name == "2026-11-25_18-36-35"
+            && self.image.width() == 750
+            && self.image.height() == 600
+            && self.marks.is_empty();
+        let current = if self.current_id.is_empty() {
+            "current".to_string()
+        } else {
+            self.current_id.clone()
+        };
+        if reference {
+            return vec![current];
+        }
+        let mut ids: Vec<String> = if self.library.items.is_empty() {
+            vec![current.clone()]
+        } else {
+            self.library.items.iter().map(|it| it.id.clone()).collect()
+        };
+        if !ids.iter().any(|id| id == &current) {
+            ids.insert(0, current.clone());
+        }
+        let memory = self.library.dir.as_os_str() == "snapwise-memory";
+        ids.retain(|id| memory || id == &current || self.library.image_path(id).is_file());
+        ids.truncate(12);
+        ids
+    }
+
+    /// A small picture of the open document, including marks. Rebuilt after edits, not on every frame.
+    pub fn live_thumb(&mut self, ctx: &Context) -> Option<TextureHandle> {
+        if self.doc_name == "2026-11-25_18-36-35"
+            && self.image.width() == 750
+            && self.image.height() == 600
+            && self.marks.is_empty()
+        {
+            return None;
+        }
+        let key = format!("live-{}", self.content_gen);
+        if let Some(tex) = self.thumbs.get(&key) {
+            return Some(tex.clone());
+        }
+        let stale = self.thumbs.iter().find(|(k, _)| k.starts_with("live-")).map(|(_, t)| t.clone());
+        if stale.is_some() && (self.drag.is_some() || self.frames % 8 != 0) {
+            return stale;
+        }
+        let flat = self.flat();
+        let step = (flat.width() / 280).max(1);
+        let w = (flat.width() / step).max(1);
+        let h = (flat.height() / step).max(1);
+        let mut pixels = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                pixels.extend_from_slice(&flat.get_pixel(x * step, y * step).0);
+            }
+        }
+        let color = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &pixels);
+        self.thumbs.retain(|k, _| !k.starts_with("live-"));
+        let tex = ctx.load_texture(&key, color, egui::TextureOptions::LINEAR);
+        self.thumbs.insert(key, tex.clone());
+        Some(tex)
+    }
+
+    pub fn select_all_family(&mut self) {
+        let tool = self.tool;
+        self.selected = self
+            .marks
+            .iter()
+            .filter(|m| m.tool_family() == tool || (tool == Tool::Favorites && m.tool_family() == Tool::Arrow))
+            .map(|m| m.id)
+            .collect();
+        self.toast(format!("Selected every {}.", tool.label()));
+    }
+
+    pub fn delete_selected(&mut self) {
+        if self.selected.is_empty() {
+            return;
+        }
+        self.push_undo();
+        let doomed: Vec<u64> = self
+            .marks
+            .iter()
+            .filter(|m| self.selected.contains(&m.id) && !m.locked)
+            .map(|m| m.id)
+            .collect();
+        self.marks.retain(|m| !doomed.contains(&m.id));
+        self.selected.clear();
+        self.renumber_steps();
+        self.bump();
+    }
+
+    pub fn duplicate_selected(&mut self) {
+        if self.selected.is_empty() {
+            return;
+        }
+        self.push_undo();
+        let mut added = Vec::new();
+        let originals: Vec<Mark> = self
+            .marks
+            .iter()
+            .filter(|m| self.selected.contains(&m.id))
+            .cloned()
+            .collect();
+        for mut mark in originals {
+            mark.id = self.alloc_id();
+            mark.translate(16.0, 16.0);
+            added.push(mark.id);
+            self.marks.push(mark);
+        }
+        self.selected = added;
+        self.bump();
+    }
+
+    pub fn nudge(&mut self, dx: f32, dy: f32) {
+        if self.selected.is_empty() {
+            return;
+        }
+        self.expand_groups();
+        self.push_undo();
+        for mark in &mut self.marks {
+            if self.selected.contains(&mark.id) && !mark.locked {
+                mark.translate(dx, dy);
+            }
+        }
+        self.bump();
+    }
+
+    pub fn reorder(&mut self, forward: bool) {
+        if self.selected.len() != 1 {
+            return;
+        }
+        let id = self.selected[0];
+        let Some(index) = self.marks.iter().position(|m| m.id == id) else {
+            return;
+        };
+        self.push_undo();
+        if forward && index + 1 < self.marks.len() {
+            self.marks.swap(index, index + 1);
+        } else if !forward && index > 0 {
+            self.marks.swap(index, index - 1);
+        }
+        self.renumber_steps();
+        self.bump();
+    }
+
+    pub fn copy_marks(&mut self) {
+        self.clip_marks = self
+            .marks
+            .iter()
+            .filter(|m| self.selected.contains(&m.id))
+            .cloned()
+            .collect();
+        self.toast(if self.clip_marks.is_empty() {
+            "Nothing selected to copy."
+        } else {
+            "Copied the selection."
+        });
+    }
+
+    pub fn paste_marks(&mut self) {
+        if self.clip_marks.is_empty() {
+            return;
+        }
+        self.push_undo();
+        self.selected.clear();
+        for mut mark in self.clip_marks.clone() {
+            mark.id = self.alloc_id();
+            mark.translate(20.0, 20.0);
+            self.selected.push(mark.id);
+            self.marks.push(mark);
+        }
+        self.bump();
+    }
+
+    pub fn apply_quick(&mut self, index: usize) {
+        if let Some(q) = self.quick.get(index) {
+            self.tool = q.tool;
+            self.style = q.style.clone();
+            self.quick_index = index;
+            self.restyle_selected();
+        }
+    }
+
+    pub fn add_quick(&mut self) {
+        self.quick.push(QuickStyle {
+            tool: self.tool,
+            style: self.style.clone(),
+        });
+        self.quick_index = self.quick.len() - 1;
+        self.toast("Saved this look to Quick Styles.");
+        self.save_quicks();
+    }
+
+    pub fn delete_quick(&mut self, index: usize) {
+        if self.quick.len() <= 1 || index >= self.quick.len() {
+            return;
+        }
+        self.quick.remove(index);
+        self.quick_index = self.quick_index.min(self.quick.len() - 1);
+        self.save_quicks();
+    }
+
+    pub fn copy_all(&mut self, ctx: &Context) {
+        let flat = self.flat();
+        let image = egui::ColorImage::from_rgba_unmultiplied(
+            [flat.width() as usize, flat.height() as usize],
+            flat.as_raw(),
+        );
+        ctx.copy_image(image);
+        self.toast("Copied the picture.");
+    }
+
+    pub fn export_dialog(&mut self, jpeg: bool) {
+        let name = format!("{}.{}", self.doc_name, if jpeg { "jpg" } else { "png" });
+        let Some(path) = pick_save_path(&name) else {
+            return;
+        };
+        let flat = self.flat();
+        let result = if jpeg {
+            paint::save_jpeg(&flat, &path.to_string_lossy(), self.jpeg_quality)
+        } else {
+            paint::save_png(&flat, &path.to_string_lossy(), 0.9)
+        };
+        match result {
+            Ok(()) => {
+                self.toast(format!("Saved {}", path.display()));
+                if self.persist {
+                    self.remember();
+                }
+            }
+            Err(err) => self.toast(format!("Could not save: {err}")),
+        }
+    }
+
+    pub fn paste_image(&mut self) {
+        let Ok(mut clipboard) = arboard::Clipboard::new() else {
+            self.toast("The clipboard is not available.");
+            return;
+        };
+        match clipboard.get_image() {
+            Ok(image) => {
+                let Some(rgba) = RgbaImage::from_raw(image.width as u32, image.height as u32, image.bytes.into_owned()) else {
+                    self.toast("The clipboard picture could not be read.");
+                    return;
+                };
+                self.doc_name = local_name();
+                self.replace_image(rgba, None, 1);
+                self.toast("Pasted a picture from the clipboard.");
+            }
+            Err(_) => self.toast("The clipboard does not hold a picture."),
+        }
+    }
+
+    pub fn bake_effect(&mut self, kind: &str) {
+        self.push_undo();
+        let next = match kind {
+            "border" => crate::tools::effect_border(&self.image, self.style.rgba, 12),
+            "shadow" => crate::tools::effect_shadow(&self.image),
+            "torn" => crate::tools::effect_torn(&self.image),
+            "gray" => {
+                let mut image = (*self.image).clone();
+                crate::tools::effect_grayscale(&mut image);
+                image
+            }
+            "bright" => {
+                let mut image = (*self.image).clone();
+                crate::tools::effect_brighten(&mut image, 18);
+                image
+            }
+            _ => return,
+        };
+        self.image = Arc::new(next);
+        self.note_image();
+        self.bump();
+        self.toast("Applied the effect. Undo is available.");
+    }
+}

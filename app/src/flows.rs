@@ -1,0 +1,679 @@
+use super::{click, drag, drag_one_frame, frame_once, key_press, right_click, step, type_text};
+use crate::model::{MarkKind, Tool};
+use crate::state::App;
+use egui::{Context, Event, Key, Modifiers, PointerButton, Pos2, Vec2};
+use image::Rgba;
+
+fn at(ix: f32, iy: f32) -> Pos2 {
+    let canvas = egui::Rect::from_min_max(Pos2::new(0.0, 82.0), Pos2::new(896.0, 550.0));
+    let zoom = 0.72;
+    let size = Vec2::new(750.0 * zoom, 600.0 * zoom);
+    let origin = canvas.center() - size * 0.5;
+    Pos2::new(origin.x + ix * zoom, origin.y + iy * zoom)
+}
+
+fn sharp(app: &mut App) {
+    let img = std::sync::Arc::make_mut(&mut app.image);
+    for y in 0..img.height() {
+        for x in 0..img.width() {
+            let v = if (x / 4) % 2 == 0 { 255 } else { 0 };
+            img.put_pixel(x, y, Rgba([v, v, v, 255]));
+        }
+    }
+    app.note_image();
+}
+
+fn fresh() -> (Context, App, f64) {
+    (Context::default(), App::for_test(), 0.0)
+}
+
+#[test]
+fn blur_changes_pixels_inside_the_region_only() {
+    let (ctx, mut app, mut clock) = fresh();
+    sharp(&mut app);
+    let outside = app.image.get_pixel(10, 10).0;
+    click(&ctx, &mut app, &mut clock, Pos2::new(796.0, 54.0));
+    assert_eq!(app.tool, Tool::Blur);
+    drag(&ctx, &mut app, &mut clock, at(180.0, 160.0), at(360.0, 320.0));
+    assert!(matches!(app.marks[0].kind, MarkKind::Blur { pixelate: false, .. }));
+    let flat = app.flat();
+    assert_ne!(flat.get_pixel(260, 240).0, app.image.get_pixel(260, 240).0, "blur must change the pixels inside");
+    assert_eq!(flat.get_pixel(10, 10).0, outside, "pixels outside the blur stay put");
+}
+
+#[test]
+fn pixelate_spotlight_magnify_and_highlight_change_the_export() {
+    for (row_y, expect) in [(328.0, "pixelate"), (160.0, "spotlight"), (132.0, "magnify"), (188.0, "highlight")] {
+        let (ctx, mut app, mut clock) = fresh();
+        sharp(&mut app);
+        click(&ctx, &mut app, &mut clock, Pos2::new(841.0, 54.0));
+        click(&ctx, &mut app, &mut clock, Pos2::new(858.0, row_y));
+        drag(&ctx, &mut app, &mut clock, at(180.0, 160.0), at(360.0, 320.0));
+        let flat = app.flat();
+        let mark_changed = match &app.marks[0].kind {
+            MarkKind::Magnify { rect, .. } => {
+                let y = rect[1].round().clamp(0.0, flat.height() as f32 - 1.0) as u32;
+                (rect[0] as u32..(rect[0] + rect[2]) as u32).any(|x| {
+                    x < flat.width() && app.image.get_pixel(x, y).0[0] == 0 && flat.get_pixel(x, y).0[0] > 0
+                })
+            }
+            MarkKind::Spotlight { .. } => flat.get_pixel(10, 10).0 != app.image.get_pixel(10, 10).0,
+            MarkKind::Blur { rect, .. } | MarkKind::Highlight { rect } => {
+                let x0 = rect[0].max(0.0) as u32;
+                let y0 = rect[1].max(0.0) as u32;
+                let x1 = (rect[0] + rect[2]).min(flat.width() as f32) as u32;
+                let y1 = (rect[1] + rect[3]).min(flat.height() as f32) as u32;
+                (x0..x1).any(|x| (y0..y1).any(|y| flat.get_pixel(x, y).0 != app.image.get_pixel(x, y).0))
+            }
+            other => panic!("{expect} did not create an effect, got {other:?}"),
+        };
+        assert!(mark_changed, "{expect} should change exported pixels");
+    }
+}
+
+#[test]
+fn align_distribute_stack_lock_group_and_paste() {
+    let (ctx, mut app, mut clock) = fresh();
+    let spots = [(220.0, 180.0, 300.0, 250.0), (340.0, 200.0, 430.0, 280.0), (480.0, 170.0, 560.0, 260.0)];
+    for (x0, y0, x1, y1) in spots {
+        click(&ctx, &mut app, &mut clock, Pos2::new(570.0, 54.0));
+        drag(&ctx, &mut app, &mut clock, at(x0, y0), at(x1, y1));
+    }
+    assert_eq!(app.marks.len(), 3);
+    click(&ctx, &mut app, &mut clock, Pos2::new(745.0, 54.0));
+    drag(&ctx, &mut app, &mut clock, at(20.0, 20.0), at(700.0, 520.0));
+    assert_eq!(app.selected.len(), 3, "the marquee selects every shape");
+    let menu_at = at(40.0, 40.0);
+    right_click(&ctx, &mut app, &mut clock, menu_at);
+    click(&ctx, &mut app, &mut clock, Pos2::new(menu_at.x + 40.0, menu_at.y + 23.0 + 6.0 * 28.0));
+    let mut rects: Vec<[f32; 4]> = app.marks.iter().map(|m| m.edit_rect()).collect();
+    rects.sort_by(|a, b| a[0].partial_cmp(&b[0]).unwrap_or(std::cmp::Ordering::Equal));
+    let gap1 = rects[1][0] - (rects[0][0] + rects[0][2]);
+    let gap2 = rects[2][0] - (rects[1][0] + rects[1][2]);
+    assert!((gap1 - gap2).abs() < 2.0, "distribute evens the gaps, got {rects:?}");
+    right_click(&ctx, &mut app, &mut clock, menu_at);
+    click(&ctx, &mut app, &mut clock, Pos2::new(menu_at.x + 40.0, menu_at.y + 23.0));
+    let lefts: Vec<f32> = app.marks.iter().map(|m| m.edit_rect()[0]).collect();
+    assert!(lefts.windows(2).all(|w| (w[0] - w[1]).abs() < 1.0), "align left shares one edge, got {lefts:?}");
+    app.selected = vec![app.marks[0].id];
+    app.perform("front");
+    assert_eq!(app.marks.last().unwrap().id, app.selected[0]);
+    app.perform("to-back");
+    assert_eq!(app.marks[0].id, app.selected[0]);
+    app.perform("lock");
+    let x = app.marks[0].edit_rect()[0];
+    key_press(&ctx, &mut app, &mut clock, Key::ArrowRight, false, false);
+    assert!((app.marks[0].edit_rect()[0] - x).abs() < 0.1, "a locked object does not nudge");
+    app.perform("lock");
+    app.selected = app.marks.iter().map(|m| m.id).collect();
+    app.perform("group");
+    let group = app.marks[0].group;
+    assert!(group != 0 && app.marks.iter().all(|m| m.group == group));
+    app.perform("ungroup");
+    assert!(app.marks.iter().all(|m| m.group == 0));
+    app.selected = vec![app.marks[0].id];
+    let before = app.marks.len();
+    app.perform("copy");
+    app.perform("paste");
+    assert_eq!(app.marks.len(), before + 1);
+    let a = app.marks[0].edit_rect();
+    let b = app.marks.last().unwrap().edit_rect();
+    assert!((b[0] - a[0]).abs() > 5.0, "paste lands at an offset");
+}
+
+#[test]
+fn shadow_quick_style_and_colour_picker() {
+    let (ctx, mut app, mut clock) = fresh();
+    click(&ctx, &mut app, &mut clock, Pos2::new(570.0, 54.0));
+    drag(&ctx, &mut app, &mut clock, at(80.0, 80.0), at(220.0, 180.0));
+    click(&ctx, &mut app, &mut clock, Pos2::new(950.0, 444.0));
+    assert!(app.popup == crate::state::Popup::Shadow);
+    let strong = app.popup_rect.unwrap().min + Vec2::new(60.0, 30.0);
+    click(&ctx, &mut app, &mut clock, strong);
+    assert!(app.marks[0].style.shadow, "the shadow control turns the shadow on");
+    assert!(app.marks[0].style.shadow_dx > 1.0);
+    let flat = app.flat();
+    let rect = app.marks[0].edit_rect();
+    let sx = (rect[0] + rect[2] + 10.0) as u32;
+    let sy = (rect[1] + rect[3] + 6.0) as u32;
+    assert_ne!(flat.get_pixel(sx, sy).0, [0, 0, 0, 0], "the shadow is in the exported picture");
+    let dir = std::env::temp_dir().join(format!("snapwise-styles-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    app.persist = true;
+    app.library = crate::library::Library::in_dir(dir.clone());
+    click(&ctx, &mut app, &mut clock, Pos2::new(1089.0, 271.0));
+    assert!(app.popup == crate::state::Popup::Color);
+    let blue = app.popup_rect.unwrap().min + Vec2::new(161.0, 23.0);
+    click(&ctx, &mut app, &mut clock, blue);
+    assert_eq!(app.marks[0].style.rgba, [0, 124, 199, 255]);
+    click(&ctx, &mut app, &mut clock, Pos2::new(1127.0, 162.0));
+    assert!(app.quick.len() > 1, "the plus stores the current look");
+    assert!(dir.join("styles.json").exists(), "quick styles survive a restart");
+    app.hex_draft = "00FF00".into();
+    app.apply_hex("00FF00");
+    assert_eq!(app.marks[0].style.rgba[1], 255);
+    app.picking = true;
+    click(&ctx, &mut app, &mut clock, at(4.0, 4.0));
+    assert!(!app.picking, "the eyedropper takes one pixel and stops");
+}
+
+#[test]
+fn pen_steps_text_fill_and_crop() {
+    let (ctx, mut app, mut clock) = fresh();
+    click(&ctx, &mut app, &mut clock, Pos2::new(841.0, 54.0));
+    click(&ctx, &mut app, &mut clock, Pos2::new(858.0, 216.0));
+    assert_eq!(app.tool, Tool::Pen);
+    let start = at(80.0, 80.0);
+    step(&ctx, &mut app, &mut clock, vec![egui::Event::PointerMoved(start)]);
+    step(
+        &ctx,
+        &mut app,
+        &mut clock,
+        vec![egui::Event::PointerButton {
+            pos: start,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::default(),
+        }],
+    );
+    for (x, y) in [(100.0, 160.0), (140.0, 70.0), (180.0, 170.0), (220.0, 80.0)] {
+        step(&ctx, &mut app, &mut clock, vec![Event::PointerMoved(at(x, y))]);
+    }
+    step(
+        &ctx,
+        &mut app,
+        &mut clock,
+        vec![Event::PointerButton {
+            pos: at(220.0, 80.0),
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::default(),
+        }],
+    );
+    if let MarkKind::Pen { pts } = &app.marks[0].kind {
+        assert!(pts.len() >= 3);
+        let raw_mid_y = 160.0;
+        assert!((pts[1][1] - raw_mid_y).abs() > 2.0, "smoothing pulls the corner off the raw point");
+    } else {
+        panic!("pen mark missing");
+    }
+
+    for p in [at(60.0, 240.0), at(120.0, 240.0), at(180.0, 240.0)] {
+        click(&ctx, &mut app, &mut clock, Pos2::new(841.0, 54.0));
+        click(&ctx, &mut app, &mut clock, Pos2::new(858.0, 104.0));
+        click(&ctx, &mut app, &mut clock, p);
+    }
+    let steps_n: Vec<u32> = app
+        .marks
+        .iter()
+        .filter_map(|m| match &m.kind {
+            MarkKind::Step { n, .. } => Some(*n),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(steps_n, vec![1, 2, 3]);
+    app.selected = vec![app.marks.iter().find(|m| matches!(m.kind, MarkKind::Step { n: 2, .. })).unwrap().id];
+    key_press(&ctx, &mut app, &mut clock, Key::Delete, false, false);
+    let steps_n: Vec<u32> = app
+        .marks
+        .iter()
+        .filter_map(|m| match &m.kind {
+            MarkKind::Step { n, .. } => Some(*n),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(steps_n, vec![1, 2], "deleting a step renumbers the rest");
+
+    click(&ctx, &mut app, &mut clock, Pos2::new(477.0, 54.0));
+    click(&ctx, &mut app, &mut clock, at(300.0, 300.0));
+    assert!(app.editing.is_some());
+    let blank = app.marks.iter().find_map(|m| match &m.kind {
+        MarkKind::Text { text, .. } => Some(text.clone()),
+        _ => None,
+    });
+    assert_eq!(blank.as_deref(), Some(""), "a new text box starts empty");
+    type_text(&ctx, &mut app, &mut clock, "Hello");
+    key_press(&ctx, &mut app, &mut clock, Key::Escape, false, false);
+    assert!(app.editing.is_none(), "escape commits the text");
+    let written = app.marks.iter().find_map(|m| match &m.kind {
+        MarkKind::Text { text, .. } => Some(text.clone()),
+        _ => None,
+    });
+    assert_eq!(written.as_deref(), Some("Hello"));
+    click(&ctx, &mut app, &mut clock, at(20.0, 20.0));
+    click(&ctx, &mut app, &mut clock, at(300.0, 300.0));
+    click(&ctx, &mut app, &mut clock, at(300.0, 300.0));
+    assert!(app.editing.is_some(), "a double click edits the text again");
+
+    let (ctx, mut app, mut clock) = fresh();
+    {
+        let img = std::sync::Arc::make_mut(&mut app.image);
+        for y in 0..img.height() {
+            for x in 0..img.width() {
+                let v = if x < 80 { 0 } else { 19 };
+                img.put_pixel(x, y, Rgba([v, v, v, 255]));
+            }
+        }
+    }
+    app.note_image();
+    click(&ctx, &mut app, &mut clock, Pos2::new(657.0, 54.0));
+    assert_eq!(app.tool, Tool::Fill);
+    drag(&ctx, &mut app, &mut clock, Pos2::new(40.0, 524.0), Pos2::new(220.0, 524.0));
+    assert!(app.fill_tolerance > 18, "the tolerance slider is its own control");
+    click(&ctx, &mut app, &mut clock, at(20.0, 20.0));
+    assert_eq!(app.image.get_pixel(200, 20).0[0], app.style.rgba[0], "a wider tolerance crosses the edge");
+
+    let (ctx, mut app, mut clock) = fresh();
+    sharp(&mut app);
+    let w = app.image.width();
+    click(&ctx, &mut app, &mut clock, Pos2::new(841.0, 54.0));
+    click(&ctx, &mut app, &mut clock, Pos2::new(858.0, 272.0));
+    drag(&ctx, &mut app, &mut clock, at(100.0, 80.0), at(400.0, 300.0));
+    assert_eq!(app.image.width(), w, "crop waits for Enter");
+    assert!(app.crop_rect.is_some());
+    key_press(&ctx, &mut app, &mut clock, Key::Enter, false, false);
+    assert!(app.image.width() < w, "Enter commits the crop");
+}
+
+#[test]
+fn documents_prompt_and_sidecar_roundtrip() {
+    let (ctx, mut app, mut clock) = fresh();
+    click(&ctx, &mut app, &mut clock, Pos2::new(570.0, 54.0));
+    drag(&ctx, &mut app, &mut clock, at(70.0, 70.0), at(180.0, 160.0));
+    assert!(app.dirty);
+    let kind = app.marks[0].kind.clone();
+    key_press(&ctx, &mut app, &mut clock, Key::N, true, false);
+    assert_eq!(app.docs.len(), 2);
+    assert!(app.marks.is_empty(), "a new document starts blank");
+    click(&ctx, &mut app, &mut clock, Pos2::new(70.0, 101.0));
+    assert!(!app.marks.is_empty(), "the tab brings the first document back");
+    key_press(&ctx, &mut app, &mut clock, Key::W, true, false);
+    assert!(app.close_prompt, "closing a dirty document asks first");
+    assert!(!app.marks.is_empty());
+
+    let dir = std::env::temp_dir().join(format!("snapwise-docs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    app.persist = true;
+    app.library = crate::library::Library::in_dir(dir);
+    app.close_prompt = false;
+    key_press(&ctx, &mut app, &mut clock, Key::S, true, false);
+    let id = app.current_id.clone();
+    assert!(app.library.doc_path(&id).exists(), "a sidecar sits next to the picture");
+    let mut again = App::for_test();
+    again.persist = true;
+    again.library = app.library.clone();
+    let before = again.image_gen;
+    assert!(again.load_id(&id));
+    assert_ne!(again.image_gen, before, "opening a saved picture must refresh the editor texture");
+    assert!(again.fit_pending);
+    assert_eq!(again.marks.len(), 1);
+    assert_eq!(again.marks[0].kind, kind, "reopening keeps the mark editable");
+}
+
+#[test]
+fn menu_commands_follow_the_same_path_as_shortcuts() {
+    let (ctx, mut app, mut clock) = fresh();
+    click(&ctx, &mut app, &mut clock, Pos2::new(570.0, 54.0));
+    drag(&ctx, &mut app, &mut clock, at(80.0, 80.0), at(200.0, 160.0));
+    let w = app.image.width();
+    app.perform("flip-h");
+    assert_eq!(app.image.width(), w);
+    let moved = app.marks[0].edit_rect()[0];
+    assert!(moved > 400.0, "flip horizontal mirrors the mark");
+    app.perform("undo");
+    assert!(app.marks[0].edit_rect()[0] < 200.0);
+    let zoom = app.zoom;
+    app.perform("zoom-in");
+    assert!(app.zoom > zoom);
+    key_press(&ctx, &mut app, &mut clock, Key::N, true, false);
+    assert_eq!(app.docs.len(), 2, "the new-document shortcut uses the menu command");
+    app.perform("prefs");
+    assert!(app.prefs_open);
+}
+
+#[test]
+fn global_hotkey_reports_the_platform_result() {
+    let mut app = App::for_test();
+    crate::menu_bar::install(&mut app);
+    assert!(!app.hotkey_note.is_empty());
+    let honest = app.hotkey_note.contains("registered") || app.hotkey_note.contains("unavailable");
+    assert!(honest, "the panel must say what the system actually did, got {}", app.hotkey_note);
+}
+
+#[test]
+fn fast_drag_starts_where_the_button_went_down() {
+    let (ctx, mut app, mut clock) = fresh();
+    drag_one_frame(&ctx, &mut app, &mut clock, at(40.0, 50.0), at(400.0, 220.0));
+    let MarkKind::Arrow { a, b, .. } = &app.marks[0].kind else {
+        panic!("arrow missing");
+    };
+    assert!((a[0] - 40.0).abs() < 2.0 && (a[1] - 50.0).abs() < 2.0, "start {a:?}");
+    assert!((b[0] - 400.0).abs() < 8.0 && (b[1] - 220.0).abs() < 8.0, "end {b:?}");
+    assert_eq!(app.tool, Tool::Arrow, "the drawing tool stays armed");
+    assert_eq!(app.marks[0].guide_points().len(), 3);
+    assert!(!app.marks[0].uses_box_handles());
+    click(&ctx, &mut app, &mut clock, Pos2::new(570.0, 54.0));
+    drag(&ctx, &mut app, &mut clock, at(80.0, 80.0), at(200.0, 160.0));
+    assert_eq!(app.tool, Tool::Shape, "a shape does not fall back to Move");
+}
+
+#[test]
+fn toast_clears_after_it_expires() {
+    let (ctx, mut app, mut clock) = fresh();
+    app.toast("Undid the last change.");
+    frame_once(&ctx, &mut app, &mut clock);
+    assert!(!app.message.is_empty());
+    for _ in 0..200 {
+        frame_once(&ctx, &mut app, &mut clock);
+    }
+    assert!(app.message.is_empty(), "the toast must leave on its own");
+}
+
+#[test]
+fn capture_crops_the_picture_taken_before_the_overlay() {
+    let mut app = App::for_test();
+    app.persist = true;
+    app.begin_capture();
+    assert!(app.arm_capture, "the overlay must wait until the picture exists");
+    assert!(!app.overlay.open);
+    let mut image = image::RgbaImage::new(400, 200);
+    for y in 20..80 {
+        for x in 40..160 {
+            image.put_pixel(x, y, Rgba([240, 220, 30, 255]));
+        }
+    }
+    app.receive_shot(vec![crate::capture::screen::DisplayGrab {
+        index: 1,
+        origin: [0.0, 0.0],
+        size_pts: [200.0, 100.0],
+        image: std::sync::Arc::new(image),
+    }]);
+    app.overlay.selection = Some([40.0, 20.0, 120.0, 60.0]);
+    app.accept_overlay_selection();
+    assert_eq!(app.image.dimensions(), (120, 60));
+    assert_eq!(app.image.get_pixel(0, 0).0, [240, 220, 30, 255]);
+    assert_eq!(app.scale, 2, "scale follows the display, in real pixels");
+    assert!(app.fit_pending);
+    let ctx = Context::default();
+    let mut clock = 0.0;
+    frame_once(&ctx, &mut app, &mut clock);
+    assert!(!app.fit_pending);
+    let canvas_w = 1165.0 - 269.0;
+    let canvas_h = 699.0 - 34.0 - 57.0 - 1.0 - 44.0 - 115.0;
+    let expect = f32::min((canvas_w as f32 - 24.0) / 120.0, (canvas_h as f32 - 24.0) / 60.0);
+    assert!((app.zoom - expect).abs() < 0.01, "a new capture fills the editor, zoom {} vs {}", app.zoom, expect);
+}
+
+#[test]
+fn empty_text_is_discarded_and_export_has_no_frame() {
+    let (ctx, mut app, mut clock) = fresh();
+    click(&ctx, &mut app, &mut clock, Pos2::new(477.0, 54.0));
+    click(&ctx, &mut app, &mut clock, at(120.0, 80.0));
+    key_press(&ctx, &mut app, &mut clock, Key::Escape, false, false);
+    assert!(app.marks.iter().all(|m| !matches!(m.kind, MarkKind::Text { .. })));
+    click(&ctx, &mut app, &mut clock, Pos2::new(477.0, 54.0));
+    click(&ctx, &mut app, &mut clock, at(120.0, 80.0));
+    type_text(&ctx, &mut app, &mut clock, "Hello");
+    key_press(&ctx, &mut app, &mut clock, Key::Escape, false, false);
+    let MarkKind::Text { rect, text } = app.marks[0].kind.clone() else {
+        panic!("text");
+    };
+    assert_eq!(text, "Hello");
+    let flat = app.flat();
+    let x = rect[0] as u32 + 4;
+    let y = rect[1] as u32 + 40;
+    assert_eq!(flat.get_pixel(x, y).0[3], 0, "text has no filled frame");
+}
+
+#[test]
+fn library_drops_a_missing_picture_and_tests_avoid_the_user_folder() {
+    let dir = std::env::temp_dir().join(format!("snapwise-test-lib-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut lib = crate::library::Library::in_dir(dir.clone());
+    let png = {
+        let image = image::RgbaImage::from_pixel(2, 2, Rgba([1, 2, 3, 255]));
+        let path = dir.join("tiny.png");
+        image.save(&path).unwrap();
+        std::fs::read(path).unwrap()
+    };
+    let id = "gone".to_string();
+    lib.upsert(
+        crate::library::Item {
+            id: id.clone(),
+            name: "blank".into(),
+            created: 1,
+            tags: Vec::new(),
+            width: 2,
+            height: 2,
+            scale: 1,
+            duration: 0.0,
+            video: String::new(),
+        },
+        &png,
+        &[],
+        &crate::model::Style::default(),
+    );
+    std::fs::remove_file(lib.image_path(&id)).unwrap();
+    lib.reload();
+    assert!(lib.items.iter().all(|it| it.id != id), "a missing file leaves the list");
+    let app = App::for_test();
+    assert_ne!(app.library.dir, crate::library::data_dir());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn hello_export_matches_the_canvas_raster() {
+    let (ctx, mut app, mut clock) = fresh();
+    click(&ctx, &mut app, &mut clock, Pos2::new(477.0, 54.0));
+    click(&ctx, &mut app, &mut clock, at(80.0, 70.0));
+    type_text(&ctx, &mut app, &mut clock, "Hello");
+    key_press(&ctx, &mut app, &mut clock, Key::Escape, false, false);
+    let MarkKind::Text { rect, .. } = app.marks[0].kind.clone() else {
+        panic!("text");
+    };
+    let mut style = app.marks[0].style.clone();
+    let fitted = crate::paint::fit_font_size("Hello", rect[2], rect[3], style.font_size);
+    if fitted > 0.0 {
+        style.font_size = fitted.min(style.font_size);
+    }
+    let laid = crate::text_draw::layout("Hello", &style, rect[2].max(8.0), app.marks[0].style.rgba);
+    let flat = app.flat();
+    let mut compared = 0;
+    for y in 0..laid.image.height() {
+        for x in 0..laid.image.width() {
+            let dx = rect[0].round() as i32 + x as i32;
+            let dy = rect[1].round() as i32 + y as i32;
+            if dx < 0 || dy < 0 || dx >= flat.width() as i32 || dy >= flat.height() as i32 {
+                continue;
+            }
+            let a = laid.image.get_pixel(x, y).0;
+            let b = flat.get_pixel(dx as u32, dy as u32).0;
+            for i in 0..4 {
+                assert!(a[i].abs_diff(b[i]) <= 2, "canvas raster and export differ at {x},{y}");
+            }
+            compared += 1;
+        }
+    }
+    assert!(compared > 10);
+    let upper = crate::text_draw::layout("HELLO", &style, rect[2].max(8.0), app.marks[0].style.rgba);
+    assert_ne!(laid.image.as_raw(), upper.image.as_raw());
+}
+
+#[test]
+fn callout_is_a_light_balloon_and_export_matches() {
+    let (ctx, mut app, mut clock) = fresh();
+    click(&ctx, &mut app, &mut clock, Pos2::new(521.0, 54.0));
+    drag(&ctx, &mut app, &mut clock, at(120.0, 80.0), at(320.0, 200.0));
+    let mark = app.marks[0].clone();
+    assert!(mark.style.fill[3] > 200, "the balloon is filled");
+    assert!(mark.style.width < 3.0, "the outline is thin");
+    let MarkKind::Callout { rect, tail, .. } = &mark.kind else {
+        panic!("callout");
+    };
+    assert!(tail[1] > rect[1] + rect[3], "the tail points outside the body");
+    let (origin, ras) = crate::balloon::raster(&mark);
+    let flat = app.flat();
+    let mut ink = 0u32;
+    for y in 0..ras.height() {
+        for x in 0..ras.width() {
+            let dx = origin[0].round() as i32 + x as i32;
+            let dy = origin[1].round() as i32 + y as i32;
+            if dx < 0 || dy < 0 || dx >= flat.width() as i32 || dy >= flat.height() as i32 {
+                continue;
+            }
+            let a = ras.get_pixel(x, y).0;
+            let b = flat.get_pixel(dx as u32, dy as u32).0;
+            for i in 0..4 {
+                assert!(a[i].abs_diff(b[i]) <= 2);
+            }
+            if a[3] > 0 {
+                ink += 1;
+            }
+        }
+    }
+    assert!(ink > 50, "the balloon paints pixels");
+    click(&ctx, &mut app, &mut clock, Pos2::new(570.0, 54.0));
+    drag(&ctx, &mut app, &mut clock, at(40.0, 40.0), at(140.0, 120.0));
+    let shape = app.marks.last().unwrap();
+    assert_eq!(shape.style.fill[3], 0, "a new shape is an outline");
+    assert!((shape.style.width - crate::paint::RECT_STROKE).abs() < 0.1);
+}
+
+#[test]
+fn blur_on_noise_changes_only_the_inside() {
+    let (ctx, mut app, mut clock) = fresh();
+    {
+        let img = std::sync::Arc::make_mut(&mut app.image);
+        for y in 0..img.height() {
+            for x in 0..img.width() {
+                let v = ((x.wrapping_mul(17) + y.wrapping_mul(31)) % 251) as u8;
+                img.put_pixel(x, y, Rgba([v, 255 - v, ((x * y) % 200) as u8, 255]));
+            }
+        }
+    }
+    app.note_image();
+    let outside = app.image.get_pixel(4, 4).0;
+    click(&ctx, &mut app, &mut clock, Pos2::new(796.0, 54.0));
+    drag(&ctx, &mut app, &mut clock, at(160.0, 140.0), at(340.0, 280.0));
+    let flat = app.flat();
+    assert_ne!(flat.get_pixel(250, 200).0, app.image.get_pixel(250, 200).0);
+    assert_eq!(flat.get_pixel(4, 4).0, outside);
+    let kind = app.marks[0].kind.clone();
+    let (patch, _) = crate::fx::patch(&app.image, &kind, app.marks[0].style.rgba).unwrap();
+    assert_ne!(patch.get_pixel(patch.width() / 2, patch.height() / 2).0, app.image.get_pixel(250, 200).0);
+    click(&ctx, &mut app, &mut clock, Pos2::new(841.0, 54.0));
+    click(&ctx, &mut app, &mut clock, Pos2::new(858.0, 328.0));
+    drag(&ctx, &mut app, &mut clock, at(40.0, 40.0), at(90.0, 90.0));
+    let flat = app.flat();
+    assert_ne!(flat.get_pixel(60, 60).0, app.image.get_pixel(60, 60).0, "pixelate changes the noisy pixels");
+    assert_eq!(flat.get_pixel(4, 4).0, outside);
+}
+
+#[test]
+fn deleting_a_library_item_can_be_undone() {
+    let dir = std::env::temp_dir().join(format!("snapwise-trash-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut app = App::for_test();
+    app.persist = true;
+    app.library = crate::library::Library::in_dir(dir.clone());
+    let id = "keep-me".to_string();
+    app.library.upsert(
+        crate::library::Item {
+            id: id.clone(),
+            name: "keep".into(),
+            created: 2,
+            tags: Vec::new(),
+            width: 2,
+            height: 2,
+            scale: 1,
+            duration: 0.0,
+            video: String::new(),
+        },
+        &[0, 0, 0, 0],
+        &[],
+        &crate::model::Style::default(),
+    );
+    app.delete_item(&id);
+    assert!(!app.library.image_path(&id).is_file());
+    assert!(dir.join("trash").join(format!("{id}.png")).is_file());
+    assert_eq!(app.message, "Deleted - Undo");
+    app.undo();
+    assert!(app.library.image_path(&id).is_file(), "undo puts the picture back");
+    app.delete_item(&id);
+    let trashed = app.library.trashed.clone().unwrap();
+    app.library.purge_trash(&trashed.id);
+    assert!(!dir.join("trash").join(format!("{id}.png")).exists(), "expiry removes the file for good");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn opening_a_recent_picture_replaces_the_editor_image() {
+    let dir = std::env::temp_dir().join(format!("snapwise-open-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut app = App::for_test();
+    app.persist = true;
+    app.library = crate::library::Library::in_dir(dir.clone());
+    let image = image::RgbaImage::from_pixel(4, 4, Rgba([9, 8, 7, 255]));
+    let png = crate::render::png_bytes(&image);
+    app.library.upsert(
+        crate::library::Item {
+            id: "shot".into(),
+            name: "shot".into(),
+            created: 1,
+            tags: Vec::new(),
+            width: 4,
+            height: 4,
+            scale: 2,
+            duration: 0.0,
+            video: String::new(),
+        },
+        &png,
+        &[],
+        &crate::model::Style::default(),
+    );
+    let before = app.image_gen;
+    assert!(app.load_id("shot"));
+    assert_ne!(app.image_gen, before, "the editor texture has to be rebuilt");
+    assert_eq!(app.image.get_pixel(0, 0).0, [9, 8, 7, 255]);
+    assert!(app.fit_pending);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_unsaved_document_is_in_recent_immediately() {
+    let mut app = App::for_test();
+    app.doc_name = "Notes".into();
+    app.current_id = "draft".into();
+    app.library.items.push(crate::library::Item {
+        id: "old".into(),
+        name: "old".into(),
+        created: 1,
+        tags: Vec::new(),
+        width: 8,
+        height: 8,
+        scale: 1,
+        duration: 0.0,
+        video: String::new(),
+    });
+    let ids = app.recent_ids();
+    assert!(ids.iter().any(|id| id == "draft"), "the open document is listed before it is saved");
+    assert!(ids.iter().any(|id| id == "old"));
+    app.library.items.insert(
+        0,
+        crate::library::Item {
+            id: "newer".into(),
+            name: "newer".into(),
+            created: 3,
+            tags: Vec::new(),
+            width: 8,
+            height: 8,
+            scale: 1,
+            duration: 0.0,
+            video: String::new(),
+        },
+    );
+    app.current_id = "old".into();
+    let row = app.recent_ids();
+    app.current_id = "newer".into();
+    assert_eq!(app.recent_ids(), row, "selecting a recent picture does not shuffle the row");
+}

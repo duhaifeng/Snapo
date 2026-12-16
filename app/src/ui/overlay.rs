@@ -1,0 +1,334 @@
+//! One always-on-top layer per display. The picture was taken before these
+//! windows existed, then drawn here dimmed with the selection left clear.
+
+use egui::{Align2, Color32, FontId, Id, Pos2, Rect, Sense, Stroke, Vec2, ViewportId};
+
+use crate::capture::screen::DisplayGrab;
+use crate::model::{norm_rect, CaptureMode};
+use crate::state::{App, Overlay, OverlayDone};
+
+pub fn show(app: &mut App, ui: &mut egui::Ui) {
+    if !app.overlay.open || app.screenshot.is_some() {
+        for index in 0..4 {
+            ui.ctx().send_viewport_cmd_to(
+                ViewportId::from_hash_of(("snapwise-overlay", index as u32)),
+                egui::ViewportCommand::Close,
+            );
+        }
+        return;
+    }
+    let mut overlay = std::mem::take(&mut app.overlay);
+    let ctx = ui.ctx().clone();
+    if overlay.grabs.is_empty() {
+        let builder = egui::ViewportBuilder::default()
+            .with_title("Snapwise capture")
+            .with_inner_size([420.0, 120.0])
+            .with_always_on_top()
+            .with_decorations(false);
+        ctx.show_viewport_immediate(ViewportId::from_hash_of("snapwise-overlay-error"), builder, |ui, _| {
+            ui.painter().text(
+                ui.max_rect().center(),
+                Align2::CENTER_CENTER,
+                if overlay.error.is_empty() { "Nothing was captured." } else { overlay.error.as_str() },
+                FontId::proportional(14.0),
+                Color32::WHITE,
+            );
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                overlay.open = false;
+            }
+        });
+        app.overlay = overlay;
+        return;
+    }
+    let count = overlay.grabs.len();
+    for index in 0..count {
+        let grab = overlay.grabs[index].clone();
+        let builder = egui::ViewportBuilder::default()
+            .with_title("Snapwise capture")
+            .with_position(grab.origin)
+            .with_inner_size(grab.size_pts)
+            .with_decorations(false)
+            .with_always_on_top()
+            .with_resizable(false)
+            .with_active(index == overlay.active);
+        let id = ViewportId::from_hash_of(("snapwise-overlay", grab.index));
+        ctx.show_viewport_immediate(id, builder, |ui, _| {
+            paint_display(ui, &mut overlay, index, &grab);
+        });
+    }
+    app.overlay = overlay;
+}
+
+fn paint_display(ui: &mut egui::Ui, overlay: &mut Overlay, index: usize, grab: &DisplayGrab) {
+    ui.ctx().request_repaint();
+    let screen = ui.max_rect();
+    // The system may push the window below the menu bar. The picture is still
+    // the whole display, so shift it until the pixels sit on the same screen point.
+    let actual = ui.input(|i| i.viewport().outer_rect).map(|r| r.min).unwrap_or(Pos2::new(grab.origin[0], grab.origin[1]));
+    let ox = actual.x - grab.origin[0];
+    let oy = actual.y - grab.origin[1];
+    ensure_tex(ui, overlay, index, grab);
+    if let Some(Some(tex)) = overlay.texs.get(index) {
+        let img_rect = Rect::from_min_size(Pos2::new(-ox, -oy), Vec2::new(grab.size_pts[0], grab.size_pts[1]));
+        ui.painter().image(tex.id(), img_rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+    }
+    let sx = grab.image.width() as f32 / grab.size_pts[0].max(1.0);
+    let sy = grab.image.height() as f32 / grab.size_pts[1].max(1.0);
+    let to_px = move |p: Pos2| [(p.x + ox) * sx, (p.y + oy) * sy];
+    let to_pt = move |p: [f32; 2]| Pos2::new(p[0] / sx - ox, p[1] / sy - oy);
+    let response = ui.interact(screen, Id::unique(("overlay-canvas", grab.index)), Sense::click_and_drag());
+    let pointer = response.interact_pointer_pos().or(ui.input(|i| i.pointer.hover_pos()));
+    let space = ui.input(|i| i.key_down(egui::Key::Space));
+    let here = pointer.filter(|p| screen.contains(*p)).is_some();
+    if here {
+        overlay.active = index;
+    }
+    if overlay.active == index {
+        if let Some(pos) = pointer {
+            let ip = to_px(pos);
+            if !response.dragged() && overlay.drag_from.is_none() {
+                overlay.hover_window = overlay
+                    .windows
+                    .iter()
+                    .rev()
+                    .find(|(r, _)| ip[0] >= r[0] && ip[1] >= r[1] && ip[0] <= r[0] + r[2] && ip[1] <= r[1] + r[3])
+                    .map(|(r, _)| *r);
+            }
+            if response.drag_started() {
+                if space {
+                    overlay.moving = true;
+                    overlay.move_last = Some(ip);
+                    overlay.resize = None;
+                } else if let Some(handle) = overlay.selection.and_then(|sel| corner_hit(&to_pt, sel, pos)) {
+                    overlay.resize = Some(handle);
+                    overlay.drag_from = Some(opposite(overlay.selection.unwrap_or(sel_zero()), handle));
+                    overlay.moving = false;
+                } else {
+                    let origin = ui.input(|i| i.pointer.press_origin()).map(to_px).unwrap_or(ip);
+                    overlay.resize = None;
+                    overlay.moving = false;
+                    overlay.drag_from = Some(origin);
+                    overlay.selection = Some([origin[0], origin[1], 1.0, 1.0]);
+                }
+            }
+            if response.dragged() {
+                if overlay.moving {
+                    if let (Some(sel), Some(last)) = (overlay.selection.as_mut(), overlay.move_last) {
+                        sel[0] += ip[0] - last[0];
+                        sel[1] += ip[1] - last[1];
+                    }
+                    overlay.move_last = Some(ip);
+                } else if let Some(origin) = overlay.drag_from {
+                    overlay.selection = Some(norm_rect(origin, ip));
+                }
+            }
+            if response.drag_stopped() {
+                overlay.moving = false;
+                overlay.resize = None;
+                overlay.drag_from = None;
+            }
+            if response.double_clicked() && overlay.selection.is_some() {
+                accept(overlay, grab);
+            }
+        }
+        nudge(ui, overlay);
+        if ui.input(|i| i.pointer.secondary_clicked()) || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            overlay.open = false;
+            overlay.result = None;
+            return;
+        }
+        if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            accept(overlay, grab);
+            return;
+        }
+        if ui.input(|i| i.key_pressed(egui::Key::G)) {
+            overlay.guides = !overlay.guides;
+        }
+        if ui.input(|i| i.key_pressed(egui::Key::M)) {
+            overlay.loupe_on = !overlay.loupe_on;
+        }
+        if ui.input(|i| i.key_pressed(egui::Key::H)) {
+            overlay.hints = !overlay.hints;
+        }
+    }
+    if let Some(sel) = overlay.selection.filter(|_| overlay.active == index) {
+        let hole = Rect::from_min_size(to_pt([sel[0], sel[1]]), Vec2::new(sel[2] / sx, sel[3] / sy));
+        shade_outside(ui, screen, hole);
+        ui.painter().rect_stroke(hole, 0.0, Stroke::new(1.5, Color32::WHITE), egui::StrokeKind::Outside);
+        if let Some(win) = overlay.hover_window {
+            let wr = Rect::from_min_size(to_pt([win[0], win[1]]), Vec2::new(win[2] / sx, win[3] / sy));
+            ui.painter().rect_stroke(wr, 0.0, Stroke::new(2.0, crate::ui::accent_soft()), egui::StrokeKind::Outside);
+        }
+        for corner in corners(sel) {
+            let hr = Rect::from_center_size(to_pt(corner), Vec2::splat(8.0));
+            ui.painter().rect_filled(hr, 1.0, Color32::WHITE);
+        }
+        ui.painter().text(
+            hole.left_top() + Vec2::new(6.0, -18.0),
+            Align2::LEFT_BOTTOM,
+            format!("{} × {}", sel[2].round() as i32, sel[3].round() as i32),
+            FontId::proportional(13.0),
+            Color32::WHITE,
+        );
+    } else if overlay.active == index {
+        ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(80));
+    } else {
+        ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(110));
+    }
+    if let Some(pos) = pointer.filter(|p| screen.contains(*p)) {
+        if overlay.guides {
+            let guide = Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 160));
+            ui.painter().line_segment([Pos2::new(0.0, pos.y), Pos2::new(screen.width(), pos.y)], guide);
+            ui.painter().line_segment([Pos2::new(pos.x, 0.0), Pos2::new(pos.x, screen.height())], guide);
+        }
+        if overlay.loupe_on {
+            loupe(ui, &grab.image, to_px(pos), pos);
+        }
+    }
+    if overlay.hints && overlay.active == index {
+        hint_card(ui, screen);
+    }
+}
+
+fn hint_card(ui: &egui::Ui, screen: Rect) {
+    let card = Rect::from_min_size(screen.left_bottom() + Vec2::new(16.0, -132.0), Vec2::new(280.0, 116.0));
+    let p = ui.painter();
+    p.rect_filled(card, 8.0, Color32::from_black_alpha(180));
+    let lines = [
+        "Esc  cancel",
+        "G  size guides",
+        "M  magnifier",
+        "Space  move the selection",
+        "H  hide these hints",
+    ];
+    for (i, line) in lines.iter().enumerate() {
+        p.text(
+            card.left_top() + Vec2::new(12.0, 14.0 + i as f32 * 20.0),
+            Align2::LEFT_CENTER,
+            *line,
+            FontId::new(12.0, egui::FontFamily::Proportional),
+            Color32::WHITE,
+        );
+    }
+}
+
+fn sel_zero() -> [f32; 4] {
+    [0.0, 0.0, 1.0, 1.0]
+}
+
+fn ensure_tex(ui: &egui::Ui, overlay: &mut Overlay, index: usize, grab: &DisplayGrab) {
+    if overlay.texs.len() <= index {
+        overlay.texs.resize_with(index + 1, || None);
+    }
+    if overlay.texs[index].is_some() {
+        return;
+    }
+    let color = egui::ColorImage::from_rgba_unmultiplied(
+        [grab.image.width() as usize, grab.image.height() as usize],
+        grab.image.as_raw(),
+    );
+    overlay.texs[index] = Some(ui.ctx().load_texture(
+        format!("overlay-{index}"),
+        color,
+        egui::TextureOptions::NEAREST,
+    ));
+}
+
+fn accept(overlay: &mut Overlay, grab: &DisplayGrab) {
+    let region = overlay.selection.unwrap_or([0.0, 0.0, grab.image.width() as f32, grab.image.height() as f32]);
+    let cropped = crate::tools::crop(&grab.image, region);
+    overlay.shot_scale = (grab.image.width() as f32 / grab.size_pts[0].max(1.0)).round().max(1.0) as u32;
+    overlay.result = Some(match overlay.mode {
+        CaptureMode::Video => OverlayDone::Video(region, overlay.selection.is_none()),
+        CaptureMode::Scroll => OverlayDone::Scroll(region, cropped),
+        _ => OverlayDone::Image(cropped),
+    });
+    overlay.open = false;
+}
+
+fn nudge(ui: &egui::Ui, overlay: &mut Overlay) {
+    let step = if ui.input(|i| i.modifiers.shift) { 10.0 } else { 1.0 };
+    let (l, r, u, d) = ui.input(|i| {
+        (
+            i.key_pressed(egui::Key::ArrowLeft),
+            i.key_pressed(egui::Key::ArrowRight),
+            i.key_pressed(egui::Key::ArrowUp),
+            i.key_pressed(egui::Key::ArrowDown),
+        )
+    });
+    if let Some(sel) = overlay.selection.as_mut() {
+        if l { sel[0] -= step; }
+        if r { sel[0] += step; }
+        if u { sel[1] -= step; }
+        if d { sel[1] += step; }
+    }
+}
+
+fn corners(sel: [f32; 4]) -> [[f32; 2]; 4] {
+    [
+        [sel[0], sel[1]],
+        [sel[0] + sel[2], sel[1]],
+        [sel[0] + sel[2], sel[1] + sel[3]],
+        [sel[0], sel[1] + sel[3]],
+    ]
+}
+
+fn corner_hit(to_pt: &impl Fn([f32; 2]) -> Pos2, sel: [f32; 4], pos: Pos2) -> Option<u8> {
+    corners(sel).iter().position(|p| to_pt(*p).distance(pos) < 12.0).map(|i| i as u8)
+}
+
+fn opposite(sel: [f32; 4], handle: u8) -> [f32; 2] {
+    match handle {
+        0 => [sel[0] + sel[2], sel[1] + sel[3]],
+        1 => [sel[0], sel[1] + sel[3]],
+        2 => [sel[0], sel[1]],
+        _ => [sel[0] + sel[2], sel[1]],
+    }
+}
+
+fn shade_outside(ui: &egui::Ui, outer: Rect, hole: Rect) {
+    let shade = Color32::from_black_alpha(130);
+    let p = ui.painter();
+    if hole.min.y > outer.min.y {
+        p.rect_filled(Rect::from_min_max(outer.min, Pos2::new(outer.max.x, hole.min.y)), 0.0, shade);
+    }
+    if hole.max.y < outer.max.y {
+        p.rect_filled(Rect::from_min_max(Pos2::new(outer.min.x, hole.max.y), outer.max), 0.0, shade);
+    }
+    p.rect_filled(Rect::from_min_max(Pos2::new(outer.min.x, hole.min.y), Pos2::new(hole.min.x, hole.max.y)), 0.0, shade);
+    p.rect_filled(Rect::from_min_max(Pos2::new(hole.max.x, hole.min.y), Pos2::new(outer.max.x, hole.max.y)), 0.0, shade);
+}
+
+fn loupe(ui: &egui::Ui, image: &image::RgbaImage, ip: [f32; 2], pos: Pos2) {
+    let size = 96.0;
+    let origin = pos + Vec2::new(24.0, 24.0);
+    let rect = Rect::from_min_size(origin, Vec2::splat(size));
+    ui.painter().rect_filled(rect, 4.0, Color32::from_rgb(16, 16, 16));
+    let scale = 6.0;
+    let x0 = ip[0] as i32 - 8;
+    let y0 = ip[1] as i32 - 8;
+    for row in 0..16 {
+        for col in 0..16 {
+            let x = x0 + col;
+            let y = y0 + row;
+            let color = if x >= 0 && y >= 0 && (x as u32) < image.width() && (y as u32) < image.height() {
+                let p = image.get_pixel(x as u32, y as u32).0;
+                Color32::from_rgba_unmultiplied(p[0], p[1], p[2], 255)
+            } else {
+                Color32::BLACK
+            };
+            let cell = Rect::from_min_size(origin + Vec2::new(col as f32 * scale, row as f32 * scale), Vec2::splat(scale));
+            ui.painter().rect_filled(cell, 0.0, color);
+        }
+    }
+    ui.painter().rect_stroke(rect, 4.0, Stroke::new(1.0, Color32::WHITE), egui::StrokeKind::Outside);
+    let px = ip[0].round().max(0.0) as u32;
+    let py = ip[1].round().max(0.0) as u32;
+    let label = if px < image.width() && py < image.height() {
+        let p = image.get_pixel(px, py).0;
+        format!("#{:02X}{:02X}{:02X}", p[0], p[1], p[2])
+    } else {
+        String::new()
+    };
+    ui.painter().text(rect.center_bottom() + Vec2::new(0.0, 14.0), Align2::CENTER_TOP, label, FontId::proportional(11.0), Color32::WHITE);
+}

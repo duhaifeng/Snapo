@@ -1,0 +1,122 @@
+{
+  "version": 1,
+  "values": [
+    {
+      "name": "arrow stroke width",
+      "group": "drawing",
+      "value": 10,
+      "unit": "px",
+      "source": "BasicTheme2021.snagtheme QuickStyles Arrow.StrokeWidth; cross-checked Starter.snagtheme and ThemeTemplate.snagtheme"
+    },
+    {
+      "name": "arrow head end width",
+      "group": "drawing",
+      "value": 2.94,
+      "unit": "ratio",
+      "source": "BasicTheme2021.snagtheme QuickStyles Arrow.ArrowEndWidth"
+    },
+    {
+      "name": "rectangle outline width",
+      "group": "drawing",
+      "value": 5,
+      "unit": "px",
+      "source": "BasicTheme2021.snagtheme QuickStyles Shape.StrokeWidth; cross-checked Starter.snagtheme and ThemeTemplate.snagtheme"
+    },
+    {
+      "name": "rectangle corner ratio",
+      "group": "drawing",
+      "value": 0.25,
+      "source": "BasicTheme2021.snagtheme QuickStyles Shape.CornerRadiusRatio; formula in functions 0x100190cc0 and 0x100190dc0"
+    },
+    {
+      "name": "corner inset formula",
+      "group": "drawing",
+      "value": "min(width,height)*0.5*ratio",
+      "source": "functions 0x100190cc0 (+[ResizableKnobControl controlPointForCornerRadiusRatio:in:]) and 0x100190dc0 (inverse, with zero-width/height guards)"
+    },
+    {
+      "name": "label font size base",
+      "group": "drawing",
+      "value": 24,
+      "unit": "px",
+      "source": "BasicTheme2021.snagtheme QuickStyles Text.FontSize; theme-dependent (16 in Starter, 36 in Industrial)"
+    },
+    {
+      "name": "label auto-fit formula",
+      "group": "drawing",
+      "value": "floor(base / max(measured/(width*0.75), measured/(height*0.75)))",
+      "source": "function 0x1005b420c (+[StepGraphic fontSizeForAreaSize:withString:usingFont:]); 0.75 appears twice; zero area or zero text height gives 0"
+    },
+    {
+      "name": "label outline width",
+      "group": "drawing",
+      "value": 4,
+      "unit": "px",
+      "source": "BasicTheme2021.snagtheme QuickStyles Text.TextOutlineWidth"
+    },
+    {
+      "name": "annotation opacity",
+      "group": "drawing",
+      "value": 100,
+      "unit": "percent",
+      "source": "BasicTheme2021.snagtheme QuickStyles Opacity; cross-checked other themes"
+    },
+    {
+      "name": "default arrow control point",
+      "group": "arrows",
+      "value": "(0.9, 1.0)",
+      "source": "function 0x100555a2c (+[BasicTextArrowBodyStyle defaultControlPoint]); f64 constant 0x100728018 = 0.9, y immediate 1.0"
+    },
+    {
+      "name": "arrow control point range",
+      "group": "arrows",
+      "value": "0.6..0.95 with y fixed at 1.0",
+      "source": "function 0x100555a4c (+[BasicTextArrowBodyStyle constrainControlPoint:]); f64 constants 0x10074a290 = 0.6 and 0x10074a298 = 0.95"
+    },
+    {
+      "name": "arrow body and head",
+      "group": "arrows",
+      "value": "separate bezier paths: bodyPath and firstHeadPath",
+      "source": "functions 0x1003d9d8c, 0x1003d9e5c, 0x1003d9fc8; selectors bodyPath, firstHeadPath, initWithPoints:, centerPoint, tailWidth, tailHeadStyle"
+    },
+    {
+      "name": "region selection drag",
+      "group": "capture",
+      "value": "drawSelectionWithEvent:, cropPointWithEvent:, setCropEndPoint:",
+      "source": "functions 0x100607f34 and 0x1004e6fa8"
+    },
+    {
+      "name": "region selection commit",
+      "group": "capture",
+      "value": "updateCropEndPointWithEvent:, cropToCurrentSelection, cropStateWithDelegate:, transitionToCropState:withEvent:",
+      "source": "function 0x100607ff8"
+    },
+    {
+      "name": "region resizing",
+      "group": "capture",
+      "value": "separate drag state using resizeCanvasWithEvent:",
+      "source": "function 0x100588660"
+    },
+    {
+      "name": "minimum drag",
+      "group": "capture",
+      "value": 4,
+      "unit": "px",
+      "estimated": true,
+      "source": "no minimum-size constant recovered from functions 0x100607f34 and 0x1004e6fa8"
+    },
+    {
+      "name": "save quality conversion",
+      "group": "save",
+      "value": "percent = fraction*100; fraction = percent/100",
+      "source": "functions 0x1005aaf84, 0x1005ab004, 0x1005f0c90; constants 100.0 (double 0x4059000000000000, float 0x42c80000)"
+    },
+    {
+      "name": "PNG export settings",
+      "group": "save",
+      "value": "UTType.png identifier, dataOfType:error:, Data.write(to:options:) with options 0",
+      "source": "functions 0x100159c94 and 0x10015d62c",
+      "note": "No metadata policy recovered. Snapwise maps the quality fraction to PNG deflate effort; that mapping is its own choice, not a recovered value."
+    }
+  ]
+}

@@ -1,0 +1,76 @@
+//! Snapwise — an original screen capture and marking desk.
+//! Rust + eframe/egui. The name, icons and wording are Snapwise's own.
+
+mod bench;
+mod brand;
+mod fx;
+mod harness;
+mod menu_bar;
+mod balloon;
+mod capture_prefs;
+mod text_draw;
+mod capture;
+mod library;
+mod model;
+mod paint;
+mod render;
+mod state;
+mod tools;
+mod ui;
+mod video_edit;
+
+use egui::ViewportBuilder;
+
+fn main() -> eframe::Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--bench") {
+        bench::run();
+        return Ok(());
+    }
+    let screenshot = args
+        .iter()
+        .position(|a| a == "--screenshot")
+        .and_then(|i| args.get(i + 1))
+        .map(std::path::PathBuf::from);
+    if let Some(path) = args
+        .iter()
+        .position(|a| a == "--script")
+        .and_then(|i| args.get(i + 1))
+    {
+        std::env::set_var("SNAPWISE_SCRIPT", path);
+    }
+
+    let mut options = eframe::NativeOptions {
+        persist_window: false,
+        ..Default::default()
+    };
+    options.renderer = eframe::Renderer::Glow;
+    options.viewport = ViewportBuilder::default()
+        .with_title(brand::NAME)
+        // Matches the desktop entry, so the dock shows the Snapwise icon.
+        .with_app_id("snapwise")
+        .with_icon(brand::app_icon())
+        .with_inner_size([1165.0, 699.0])
+        .with_min_inner_size([1024.0, 614.0])
+        .with_decorations(false)
+        .with_resizable(true)
+        .with_transparent(true)
+        .with_active(screenshot.is_none());
+    #[cfg(target_os = "windows")]
+    {
+        options.viewport = options.viewport.with_window_level(egui::WindowLevel::AlwaysOnBottom);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use winit::platform::macos::EventLoopBuilderExtMacOS;
+        options.event_loop_builder = Some(Box::new(|builder| {
+            builder.with_activate_ignoring_other_apps(false);
+        }));
+    }
+
+    eframe::run_native(
+        brand::NAME,
+        options,
+        Box::new(move |cc| Ok(Box::new(state::App::new(cc, screenshot.clone())))),
+    )
+}
