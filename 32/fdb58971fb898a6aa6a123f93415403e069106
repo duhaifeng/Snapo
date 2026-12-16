@@ -1,0 +1,33 @@
+app/src/state/doc.rs
+  s_4666046846ade2::t_d183d4dca4ab81 152-153
+app/src/flows.rs
+  s_4666046846ade2::t_8177e039c25ad5 305,307-308
+  s_4666046846ade2::t_68939e6376ef29 661-674,676-678
+  s_4666046846ade2::t_6b3aaef05044ef 610-641
+  s_4666046846ade2::t_9d08c854cd6c7b 675
+  s_227ded170a1193::t_6a7083f53600d9 609
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "32fdb58971fb898a6aa6a123f93415403e069106",
+  "prompts": {},
+  "sessions": {
+    "s_227ded170a1193": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "a62a49ea-f4cd-4af8-a0a5-5c7f269c8a49",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "duhaifeng <duhaifeng@jd.com>"
+    },
+    "s_4666046846ade2": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "37c7269c-128b-4b91-b14a-59401a3ebab0",
+        "model": "grok-4.7"
+      },
+      "human_author": "duhaifeng <duhaifeng@jd.com>"
+    }
+  }
+}
