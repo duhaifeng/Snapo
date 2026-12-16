@@ -1,0 +1,29 @@
+package-mac.sh
+  s_227ded170a1193::t_ea963602e8aef9 4,23,53
+app/src/brand.rs
+  s_227ded170a1193::t_a53ee3bce6f57a 2-3,68-78,185-195,199-201
+  s_227ded170a1193::t_76ad9e83a41f8b 196-198
+app/dock.swift
+  s_227ded170a1193::t_11575936f7fd6c 1-140
+app/src/main.rs
+  s_227ded170a1193::t_c588410e4739f7 52
+app/build.rs
+  s_227ded170a1193::t_59011fda97a22f 8,11-17
+  s_227ded170a1193::t_07c41d8ab259cd 10
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0b789fd0c35bdf2f268fb4f516d8eca08729550b",
+  "prompts": {},
+  "sessions": {
+    "s_227ded170a1193": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "a62a49ea-f4cd-4af8-a0a5-5c7f269c8a49",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "duhaifeng <duhaifeng@jd.com>"
+    }
+  }
+}
