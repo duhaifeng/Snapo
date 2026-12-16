@@ -83,7 +83,7 @@ pub fn surface_1() -> Color32 { c([28, 30, 40], [255, 255, 255]) }
 pub fn surface_2() -> Color32 { c([34, 36, 48], [247, 248, 252]) }
 pub fn surface_3() -> Color32 { c([44, 47, 61], [235, 238, 245]) }
 pub fn surface_4() -> Color32 { c([57, 61, 79], [222, 226, 237]) }
-// Between the two ends of the Snapwise mark, dark enough for white text.
+// Between the two ends of the Snapo mark, dark enough for white text.
 pub fn accent() -> Color32 { Color32::from_rgb(99, 94, 236) }
 pub fn accent_deep() -> Color32 { Color32::from_rgb(79, 72, 211) }
 pub fn accent_soft() -> Color32 { c([170, 166, 255], [79, 70, 203]) }
@@ -180,7 +180,7 @@ fn control(p: &egui::Painter, r: egui::Rect, resp: &egui::Response, active: bool
 
 fn sync_theme(ctx: &egui::Context, light: bool) {
     set_light(light);
-    let key = egui::Id::unique("snapwise-theme");
+    let key = egui::Id::unique("snapo-theme");
     if ctx.data(|d| d.get_temp::<bool>(key)) == Some(light) {
         return;
     }

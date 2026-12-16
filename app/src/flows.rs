@@ -122,22 +122,11 @@ fn align_distribute_stack_lock_group_and_paste() {
 }
 
 #[test]
-fn shadow_quick_style_and_colour_picker() {
+fn quick_style_and_colour_picker() {
     let (ctx, mut app, mut clock) = fresh();
     click(&ctx, &mut app, &mut clock, Pos2::new(570.0, 54.0));
     drag(&ctx, &mut app, &mut clock, at(80.0, 80.0), at(220.0, 180.0));
-    click(&ctx, &mut app, &mut clock, Pos2::new(950.0, 444.0));
-    assert!(app.popup == crate::state::Popup::Shadow);
-    let strong = app.popup_rect.unwrap().min + Vec2::new(60.0, 30.0);
-    click(&ctx, &mut app, &mut clock, strong);
-    assert!(app.marks[0].style.shadow, "the shadow control turns the shadow on");
-    assert!(app.marks[0].style.shadow_dx > 1.0);
-    let flat = app.flat();
-    let rect = app.marks[0].edit_rect();
-    let sx = (rect[0] + rect[2] + 10.0) as u32;
-    let sy = (rect[1] + rect[3] + 6.0) as u32;
-    assert_ne!(flat.get_pixel(sx, sy).0, [0, 0, 0, 0], "the shadow is in the exported picture");
-    let dir = std::env::temp_dir().join(format!("snapwise-styles-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("snapo-styles-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     app.persist = true;
     app.library = crate::library::Library::in_dir(dir.clone());
@@ -276,6 +265,65 @@ fn pen_steps_text_fill_and_crop() {
 }
 
 #[test]
+fn fill_undo_puts_the_old_pixels_back() {
+    let mut app = App::for_test();
+    {
+        let img = std::sync::Arc::make_mut(&mut app.image);
+        img.put_pixel(10, 10, Rgba([1, 2, 3, 255]));
+    }
+    app.note_image();
+    app.push_undo();
+    {
+        let img = std::sync::Arc::make_mut(&mut app.image);
+        crate::tools::flood_fill(img, 10, 10, [231, 16, 16, 255], 0);
+    }
+    app.note_image();
+    let shown = app.image_gen;
+    assert_eq!(app.image.get_pixel(10, 10).0, [231, 16, 16, 255]);
+    app.undo();
+    assert_eq!(app.image.get_pixel(10, 10).0, [1, 2, 3, 255], "undo restores the pixels fill replaced");
+    assert_ne!(app.image_gen, shown, "undo must refresh the picture on screen");
+}
+
+#[test]
+fn clicking_existing_text_edits_it_again() {
+    let (ctx, mut app, mut clock) = fresh();
+    app.tool = Tool::Text;
+    let id = app.alloc_id();
+    app.marks.push(crate::model::Mark::make(
+        id,
+        MarkKind::Text {
+            rect: [200.0, 200.0, 240.0, 80.0],
+            text: "Hello".into(),
+        },
+        crate::model::Style::default(),
+    ));
+    click(&ctx, &mut app, &mut clock, at(220.0, 220.0));
+    assert_eq!(app.editing, Some(id), "clicking a text box opens it again");
+    assert_eq!(app.edit_text, "Hello");
+    assert_eq!(app.marks.len(), 1, "the click does not create a second box");
+}
+
+#[test]
+fn font_size_changes_the_drawn_text() {
+    let mut app = App::for_test();
+    let mut style = crate::model::Style::default();
+    style.font_size = 16.0;
+    app.marks.push(crate::model::Mark::make(
+        1,
+        MarkKind::Text {
+            rect: [8.0, 8.0, 400.0, 160.0],
+            text: "Hello".into(),
+        },
+        style,
+    ));
+    let small = app.flat().pixels().filter(|p| p.0[3] > 20).count();
+    app.marks[0].style.font_size = 48.0;
+    let big = app.flat().pixels().filter(|p| p.0[3] > 20).count();
+    assert!(big > small, "a larger font size draws more ink, small {small} big {big}");
+}
+
+#[test]
 fn documents_prompt_and_sidecar_roundtrip() {
     let (ctx, mut app, mut clock) = fresh();
     click(&ctx, &mut app, &mut clock, Pos2::new(570.0, 54.0));
@@ -291,7 +339,7 @@ fn documents_prompt_and_sidecar_roundtrip() {
     assert!(app.close_prompt, "closing a dirty document asks first");
     assert!(!app.marks.is_empty());
 
-    let dir = std::env::temp_dir().join(format!("snapwise-docs-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("snapo-docs-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     app.persist = true;
     app.library = crate::library::Library::in_dir(dir);
@@ -427,7 +475,7 @@ fn empty_text_is_discarded_and_export_has_no_frame() {
 
 #[test]
 fn library_drops_a_missing_picture_and_tests_avoid_the_user_folder() {
-    let dir = std::env::temp_dir().join(format!("snapwise-test-lib-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("snapo-test-lib-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut lib = crate::library::Library::in_dir(dir.clone());
     let png = {
@@ -471,11 +519,7 @@ fn hello_export_matches_the_canvas_raster() {
     let MarkKind::Text { rect, .. } = app.marks[0].kind.clone() else {
         panic!("text");
     };
-    let mut style = app.marks[0].style.clone();
-    let fitted = crate::paint::fit_font_size("Hello", rect[2], rect[3], style.font_size);
-    if fitted > 0.0 {
-        style.font_size = fitted.min(style.font_size);
-    }
+    let style = app.marks[0].style.clone();
     let laid = crate::text_draw::layout("Hello", &style, rect[2].max(8.0), app.marks[0].style.rgba);
     let flat = app.flat();
     let mut compared = 0;
@@ -571,7 +615,7 @@ fn blur_on_noise_changes_only_the_inside() {
 
 #[test]
 fn deleting_a_library_item_can_be_undone() {
-    let dir = std::env::temp_dir().join(format!("snapwise-trash-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("snapo-trash-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut app = App::for_test();
     app.persist = true;
@@ -608,7 +652,7 @@ fn deleting_a_library_item_can_be_undone() {
 
 #[test]
 fn opening_a_recent_picture_replaces_the_editor_image() {
-    let dir = std::env::temp_dir().join(format!("snapwise-open-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("snapo-open-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut app = App::for_test();
     app.persist = true;

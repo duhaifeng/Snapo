@@ -24,11 +24,23 @@ pub struct ScrollJob {
     pub input: scroll_input::ScrollInput,
 }
 
+/// What the worker thread reports once a take has been closed and joined.
+pub struct SealOutcome {
+    pub result: Result<(std::path::PathBuf, media::Info), String>,
+    pub pieces: usize,
+    /// Pieces whose recorder never wrote a file.
+    pub lost: u32,
+}
+
 pub struct VideoJob {
     /// Selection in screen points, so the control bar can sit outside it.
     pub points: [f32; 4],
     pub flow: crate::video_edit::Recorder,
     pub child: Option<std::process::Child>,
+    /// Pieces whose recorder is still being stopped on a worker thread, in order.
+    pub closing: Vec<std::thread::JoinHandle<Option<std::path::PathBuf>>>,
+    /// Pieces that never produced a file.
+    pub lost: u32,
     pub dir: std::path::PathBuf,
     pub segments: Vec<std::path::PathBuf>,
     pub current: Option<std::path::PathBuf>,

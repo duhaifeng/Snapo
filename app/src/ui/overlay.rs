@@ -11,7 +11,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if !app.overlay.open || app.screenshot.is_some() {
         for index in 0..4 {
             ui.ctx().send_viewport_cmd_to(
-                ViewportId::from_hash_of(("snapwise-overlay", index as u32)),
+                ViewportId::from_hash_of(("snapo-overlay", index as u32)),
                 egui::ViewportCommand::Close,
             );
         }
@@ -21,11 +21,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     if overlay.grabs.is_empty() {
         let builder = egui::ViewportBuilder::default()
-            .with_title("Snapwise capture")
+            .with_title("Snapo capture")
             .with_inner_size([420.0, 120.0])
             .with_always_on_top()
             .with_decorations(false);
-        ctx.show_viewport_immediate(ViewportId::from_hash_of("snapwise-overlay-error"), builder, |ui, _| {
+        ctx.show_viewport_immediate(ViewportId::from_hash_of("snapo-overlay-error"), builder, |ui, _| {
             ui.painter().text(
                 ui.max_rect().center(),
                 Align2::CENTER_CENTER,
@@ -44,17 +44,20 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     for index in 0..count {
         let grab = overlay.grabs[index].clone();
         let builder = egui::ViewportBuilder::default()
-            .with_title("Snapwise capture")
+            .with_title("Snapo capture")
             .with_position(grab.origin)
             .with_inner_size(grab.size_pts)
             .with_decorations(false)
             .with_always_on_top()
             .with_resizable(false)
             .with_active(index == overlay.active);
-        let id = ViewportId::from_hash_of(("snapwise-overlay", grab.index));
+        let id = ViewportId::from_hash_of(("snapo-overlay", grab.index));
         ctx.show_viewport_immediate(id, builder, |ui, _| {
             paint_display(ui, &mut overlay, index, &grab);
         });
+        if overlay.result.is_some() {
+            break;
+        }
     }
     app.overlay = overlay;
 }
@@ -123,9 +126,21 @@ fn paint_display(ui: &mut egui::Ui, overlay: &mut Overlay, index: usize, grab: &
                 }
             }
             if response.drag_stopped() {
+                // The last motion can arrive on the release frame. Fold it in
+                // before deciding, so a fast drag is the rectangle the user drew.
+                if !overlay.moving {
+                    if let Some(origin) = overlay.drag_from {
+                        overlay.selection = Some(norm_rect(origin, ip));
+                    }
+                }
+                let commit = release_opens_editor(overlay.mode, overlay.selection);
                 overlay.moving = false;
                 overlay.resize = None;
                 overlay.drag_from = None;
+                if commit {
+                    accept(overlay, grab);
+                    return;
+                }
             }
             if response.double_clicked() && overlay.selection.is_some() {
                 accept(overlay, grab);
@@ -214,6 +229,13 @@ fn hint_card(ui: &egui::Ui, screen: Rect) {
 
 fn sel_zero() -> [f32; 4] {
     [0.0, 0.0, 1.0, 1.0]
+}
+
+/// A still capture goes to the editor when the region drag ends.
+/// Video keeps the record bar, and a panorama still waits for Enter.
+fn release_opens_editor(mode: CaptureMode, selection: Option<[f32; 4]>) -> bool {
+    matches!(mode, CaptureMode::AllInOne | CaptureMode::Image)
+        && selection.is_some_and(|sel| sel[2] >= 4.0 && sel[3] >= 4.0)
 }
 
 fn ensure_tex(ui: &egui::Ui, overlay: &mut Overlay, index: usize, grab: &DisplayGrab) {
@@ -331,4 +353,20 @@ fn loupe(ui: &egui::Ui, image: &image::RgbaImage, ip: [f32; 2], pos: Pos2) {
         String::new()
     };
     ui.painter().text(rect.center_bottom() + Vec2::new(0.0, 14.0), Align2::CENTER_TOP, label, FontId::proportional(11.0), Color32::WHITE);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::release_opens_editor;
+    use crate::model::CaptureMode;
+
+    #[test]
+    fn releasing_a_region_opens_the_editor() {
+        assert!(release_opens_editor(CaptureMode::Image, Some([10.0, 20.0, 120.0, 80.0])));
+        assert!(release_opens_editor(CaptureMode::AllInOne, Some([0.0, 0.0, 40.0, 40.0])));
+        assert!(!release_opens_editor(CaptureMode::Image, Some([0.0, 0.0, 2.0, 80.0])), "a click is not a region");
+        assert!(!release_opens_editor(CaptureMode::Image, None));
+        assert!(!release_opens_editor(CaptureMode::Video, Some([0.0, 0.0, 200.0, 100.0])), "video keeps the record bar");
+        assert!(!release_opens_editor(CaptureMode::Scroll, Some([0.0, 0.0, 200.0, 100.0])), "a panorama still waits");
+    }
 }

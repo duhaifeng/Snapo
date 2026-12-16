@@ -11,7 +11,7 @@ fn temp_png(tag: &str) -> PathBuf {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    std::env::temp_dir().join(format!("snapwise-{tag}-{}-{nonce}.png", std::process::id()))
+    std::env::temp_dir().join(format!("snapo-{tag}-{}-{nonce}.png", std::process::id()))
 }
 
 fn load_png(path: &PathBuf) -> Result<RgbaImage, String> {
@@ -203,7 +203,7 @@ fn portal_capture_blocking(path: &std::path::Path) -> Result<(), String> {
         .map(|name| name.trim_start_matches(':').replace('.', "_"))
         .ok_or_else(|| "portal: this process has no bus name".to_string())?;
     let token = format!(
-        "snapwise{}",
+        "snapo{}",
         SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos()
     );
     let request_path = format!("/org/freedesktop/portal/desktop/request/{unique}/{token}");
@@ -314,7 +314,7 @@ for w in wins:
         continue
     b = w.get("kCGWindowBounds") or {}
     name = w.get("kCGWindowOwnerName") or ""
-    if name in ("Window Server", "Dock", "Snapwise", "snapwise"):
+    if name in ("Window Server", "Dock", "Snapo", "snapo", "Snapwise", "snapwise"):
         continue
     try:
         x, y, ww, hh = float(b["X"]), float(b["Y"]), float(b["Width"]), float(b["Height"])
@@ -431,12 +431,44 @@ fn linux_start_movie(x: f32, y: f32, w: f32, h: f32, path: &std::path::Path, cur
     }
 }
 
-pub fn finish_movie(child: &mut std::process::Child) {
+/// `screencapture -v` loses an interrupt that arrives while it is still starting
+/// (about the first 0.2 s). It then never exits and never writes the file, so a
+/// quick Stop or Pause would hang the caller and drop the piece.
+const MIN_RECORDER_UPTIME: std::time::Duration = std::time::Duration::from_millis(900);
+const RECORDER_EXIT_PATIENCE: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Ask the recorder to stop. Does not wait.
+pub fn interrupt_movie(child: &std::process::Child) {
     let _ = Command::new("kill").args(["-INT", &child.id().to_string()]).status();
-    let _ = child.wait();
-    // The recorder closes the file after it exits. A resume that starts the
-    // next piece immediately can otherwise join a movie that is not finished.
-    std::thread::sleep(std::time::Duration::from_millis(250));
+}
+
+/// Stop the recorder and wait until the file is closed. Blocks, so run it off
+/// the UI thread. Returns false when the recorder had to be killed, which means
+/// the file was not written.
+pub fn finish_movie(child: &mut std::process::Child, started: std::time::Instant) -> bool {
+    let up = started.elapsed();
+    if up < MIN_RECORDER_UPTIME {
+        std::thread::sleep(MIN_RECORDER_UPTIME - up);
+    }
+    let begun = std::time::Instant::now();
+    let mut last_signal: Option<std::time::Instant> = None;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return true,
+            Ok(None) => {}
+            Err(_) => return false,
+        }
+        if begun.elapsed() > RECORDER_EXIT_PATIENCE {
+            let _ = child.kill();
+            let _ = child.wait();
+            return false;
+        }
+        if last_signal.map_or(true, |t| t.elapsed() > std::time::Duration::from_secs(2)) {
+            interrupt_movie(child);
+            last_signal = Some(std::time::Instant::now());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
 }
 
 #[allow(dead_code)]
@@ -517,7 +549,7 @@ pub fn capture_displays(cursor: bool, pixels_per_point: f32) -> Result<Vec<Displ
 
 #[cfg(target_os = "macos")]
 fn display_list() -> Vec<(u32, [f32; 2], [f32; 2], u32, u32)> {
-    let Ok(out) = Command::new(env!("SNAPWISE_DISPLAYS")).output() else {
+    let Ok(out) = Command::new(env!("SNAPO_DISPLAYS")).output() else {
         return Vec::new();
     };
     if !out.status.success() {
@@ -552,10 +584,31 @@ fn display_list() -> Vec<(u32, [f32; 2], [f32; 2], u32, u32)> {
 
 pub fn permission_hint() -> String {
     if cfg!(target_os = "macos") {
-        "The picture came back blank. On macOS, open System Settings → Privacy & Security → Screen Recording, turn Snapwise on, then capture again.".to_string()
+        "The picture came back blank. On macOS, open System Settings → Privacy & Security → Screen Recording, turn Snapo on, then capture again.".to_string()
     } else if cfg!(target_os = "windows") {
         "The picture came back blank. Check that this app is allowed to capture the screen.".to_string()
     } else {
         "The picture came back blank. The capture tool may be missing a permission or a running session.".to_string()
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod recorder_tests {
+    /// Needs Screen Recording permission, so it only runs on request:
+    /// `cargo test quick_stop -- --ignored`
+    #[test]
+    #[ignore]
+    fn quick_stop_never_hangs_and_still_writes_the_file() {
+        let dir = std::env::temp_dir().join(format!("snapo-rec-{}", std::process::id()));
+        for round in 0..6 {
+            let path = dir.join(format!("q{round}.mov"));
+            let started = std::time::Instant::now();
+            let mut child = super::start_movie(100.0, 100.0, 300.0, 200.0, &path, false).unwrap();
+            let exited = super::finish_movie(&mut child, started);
+            assert!(exited, "round {round}: the recorder had to be killed");
+            assert!(path.is_file(), "round {round}: no file");
+            assert!(started.elapsed() < std::time::Duration::from_secs(5), "round {round}: too slow");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

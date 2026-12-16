@@ -159,28 +159,6 @@ pub fn effect_border(image: &RgbaImage, color: [u8; 4], thickness: u32) -> RgbaI
     out
 }
 
-pub fn effect_shadow(image: &RgbaImage) -> RgbaImage {
-    let pad = 18u32;
-    let w = image.width() + pad * 2;
-    let h = image.height() + pad * 2;
-    let mut out = RgbaImage::new(w, h);
-    for (x, y, p) in image.enumerate_pixels() {
-        if p[3] < 8 {
-            continue;
-        }
-        let sx = x + pad + 8;
-        let sy = y + pad + 10;
-        if sx < w && sy < h {
-            let dst = out.get_pixel_mut(sx, sy);
-            *dst = Rgba([0, 0, 0, 90]);
-        }
-    }
-    for (x, y, p) in image.enumerate_pixels() {
-        crate::paint::blend(&mut out, (x + pad) as i32, (y + pad) as i32, p.0);
-    }
-    out
-}
-
 pub fn effect_torn(image: &RgbaImage) -> RgbaImage {
     let mut out = image.clone();
     let h = out.height();

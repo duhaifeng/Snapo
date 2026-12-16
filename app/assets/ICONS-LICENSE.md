@@ -8,4 +8,4 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 
 The above copyright notice and this permission notice shall be included in all copies or substantial portions of the software.
 
-The font files in `fonts/` are the regular, bold and fill weights of the Phosphor icon font. Snapwise does not modify the glyphs.
+The font files in `fonts/` are the regular, bold and fill weights of the Phosphor icon font. Snapo does not modify the glyphs.

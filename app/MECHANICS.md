@@ -1,6 +1,6 @@
-# Snapwise mechanics sheet
+# Snapo mechanics sheet
 
-Snapwise is an original screen-capture and marking app. The installed program at
+Snapo is an original screen-capture and marking app. The installed program at
 `/Applications/Snagit.app` was studied statically in Deep mode: its main program
 `/Applications/Snagit.app/Contents/MacOS/Snagit` (SHA-256
 `abbd8a5364e67c038b404f3a83d7637be4217f27c1fac5d162ef396d1392d5a9`) was opened
@@ -20,7 +20,7 @@ the constant itself was read with `native_data_show`.
 | Resizing is a separate state | `-[ResizingRegionCropState handleMouseDraggedEvent:]` **0x100588660** → `resizeCanvasWithEvent:` (0x10070b729) | A different drag handler only resizes the canvas; it does not start a new selection. Evidence: `ev_f7ee97141758e7f88b37908c9aa7b2df0d7ad6b1babab1c3a218c9bea16d8fd8`, `ev_2b312e457aca0e050abaaa0745c76aead0837d4387013295bea6d43697ef9c7c`. |
 | Idle does nothing | `-[IdleCropState handleMouseDraggedEvent:]` **0x10060835c**, `-[CropState handleMouseDraggedEvent:]` **0x10062d918** | Both only increment a counter and return. Evidence: `ev_6b231a2de11a866570b39f29c2d23080df076c711c2e282d63f79035744c46f0`, `ev_fdc6589bc68f2ef6cda830cc8b680137512a1cbe0ede4d42acd9927007254196`. |
 
-Snapwise follows drag → release → review. After a mark is drawn, eight handles
+Snapo follows drag → release → review. After a mark is drawn, eight handles
 resize that mark; dragging the image edge resizes the canvas. A new drag with a
 drawing tool starts another mark. **Estimated:** a minimum drag of 3 px is used
 to ignore accidental clicks. The original's drag
@@ -59,7 +59,7 @@ recovered code, so the original's true minimum remains unknown.
   `ev_63a6b4dc751b8563697b0788c4ff02a092874e8fd4bbd67e6a71d65bfb5e7c8a`,
   `ev_196638b9b18f57872d82552206ae4d52a32f4b328050937028c0b4f946be57b3`.
 
-Snapwise now draws the shaft as a quadratic Bézier body and a separate filled
+Snapo now draws the shaft as a quadratic Bézier body and a separate filled
 head. **Our interpretation:** the normalized point is mapped onto the arrow's
 bounding box as `(min_x + width*x, min_y + height*y)`. The constants and clamp
 are sourced; that mapping is an original choice, not a claim about the
@@ -79,7 +79,7 @@ files: `0.25` in BasicTheme2021 (`QuickStyles`, `ToolMode=Shape`,
 `ev_d2f2da8888f4007acc86307724567a2aebdcc515a72c9db3208c3b7de4744b97`,
 `ev_07654bf55c6b99ded55e1901b53bfc904f73fc7dc0ccf9cdbde1a4e7d1a3038a`.
 
-Snapwise uses `corner_inset = min(width, height) * 0.5 * 0.25` for its rounded
+Snapo uses `corner_inset = min(width, height) * 0.5 * 0.25` for its rounded
 rectangle outline, in both the live preview and the saved PNG.
 
 ## 4. Label sizing — real formula
@@ -92,7 +92,7 @@ or zero text height returns `0`. The `0.75` fill factor appears twice in the
 function as an immediate constant. Evidence:
 `ev_880e9800f70ad416a97b9ce23183043d44ed1dec5b15a39ed9e3280644f702b1`.
 
-Snapwise applies the same structure with a 240 × 48 px label area and a base
+Snapo applies the same structure with a 240 × 48 px label area and a base
 size of 24 px (the BasicTheme2021 text size). The base size is theme-dependent
 (16 in Starter, 36 in Industrial); the `0.75` fill factor and `floor` are
 sourced from the function.
@@ -116,7 +116,7 @@ sourced from the function.
   `ev_e98578be43bc1a600404d6cb6835ab2379f52f6f7fb45111049e2b7fac6e13c3`,
   `ev_7bd74c8a3de0c85a42ce11ce2784fbdb292c93b88e01734d6b0ae6aab08323c2`.
 
-Snapwise exposes a percent slider and stores `fraction = percent / 100`, using
+Snapo exposes a percent slider and stores `fraction = percent / 100`, using
 the same conversion. It writes a plain PNG with no added metadata. **Our
 choice:** because PNG is lossless, the fraction picks a deflate effort level
 (`Best ≥ 0.9`, `Default ≥ 0.5`, otherwise `Fast`); it never discards pixels.
@@ -129,7 +129,7 @@ Read from `/Applications/Snagit.app/Contents/Resources/BasicTheme2021.snagtheme`
 and cross-checked against `Starter.snagtheme`, `ThemeTemplate.snagtheme` and
 `IndustrialTheme2021.snagtheme`.
 
-| Value | BasicTheme2021 | Cross-check | Used in Snapwise |
+| Value | BasicTheme2021 | Cross-check | Used in Snapo |
 |---|---|---|---|
 | Arrow stroke width | 10 px (`QuickStyles`, `ToolMode=Arrow`, `StrokeWidth`) | 10 in Starter and ThemeTemplate; 4 in Industrial | 10 px default |
 | Arrow head end width | 2.94 (`ArrowEndWidth`) | 3 in Starter/ThemeTemplate | triangle head sized from stroke |
@@ -139,13 +139,13 @@ and cross-checked against `Starter.snagtheme`, `ThemeTemplate.snagtheme` and
 | Label outline width | 4 px (`TextOutlineWidth`) | 0 in Starter/ThemeTemplate | small dark backing plate instead |
 | Opacity | 100% (`Opacity`) | 100% in all checked themes | opaque marks |
 
-Colours and palettes differ between themes, so Snapwise uses its own original
+Colours and palettes differ between themes, so Snapo uses its own original
 palette instead of copying any theme's colours.
 
 ## 7. What is still unknown
 
 * The original's minimum crop size and its zero-size behaviour: no constant was
-  recovered from the register-level pseudo-C. Snapwise's 4 px minimum and the
+  recovered from the register-level pseudo-C. Snapo's 4 px minimum and the
   warning shown for a smaller drag are explicit estimates.
 * The original's exact PNG compression level and metadata policy: the export
   path passes options `0` and no metadata calls were found; the quality-to-PNG

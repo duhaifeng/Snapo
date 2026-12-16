@@ -1,6 +1,6 @@
 {
   "version": 6,
-  "name": "Snapwise",
+  "name": "Snapo",
   "request": "Study this installed screen-capture application and build an original desktop app that does the same kind of job: capture a region of the screen, review the picture, draw a rectangle, an arrow and a short label, then save a PNG. Use Rust and egui. Do not copy the product name, logo, icons or its wording. Give the new app its own name.",
   "target": {
     "kind": "local",

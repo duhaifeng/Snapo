@@ -54,7 +54,7 @@ impl Library {
 
     pub fn memory() -> Self {
         Self {
-            dir: PathBuf::from("snapwise-memory"),
+            dir: PathBuf::from("snapo-memory"),
             items: Vec::new(),
             trashed: None,
         }
@@ -205,16 +205,31 @@ pub fn data_dir() -> PathBuf {
     if let Ok(home) = std::env::var("HOME") {
         let home = PathBuf::from(home);
         if cfg!(target_os = "macos") {
-            return home.join("Library/Application Support/Snapwise");
+            return prefer_renamed(
+                home.join("Library/Application Support/Snapo"),
+                home.join("Library/Application Support/Snapwise"),
+            );
         }
         if cfg!(target_os = "windows") {
             if let Ok(appdata) = std::env::var("APPDATA") {
-                return PathBuf::from(appdata).join("Snapwise");
+                let appdata = PathBuf::from(appdata);
+                return prefer_renamed(appdata.join("Snapo"), appdata.join("Snapwise"));
             }
         }
-        return home.join(".local/share/snapwise");
+        return prefer_renamed(
+            home.join(".local/share/snapo"),
+            home.join(".local/share/snapwise"),
+        );
     }
-    PathBuf::from("snapwise-data")
+    PathBuf::from("snapo-data")
+}
+
+/// Keep library files when upgrading from the previous app name.
+fn prefer_renamed(neu: PathBuf, old: PathBuf) -> PathBuf {
+    if !neu.exists() && old.exists() {
+        let _ = std::fs::rename(&old, &neu);
+    }
+    neu
 }
 
 pub fn new_id() -> String {

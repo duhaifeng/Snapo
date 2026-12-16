@@ -56,28 +56,6 @@ fn draw_panel(app: &mut App, ui: &mut egui::Ui, panel: Rect) {
     }
     property_slider(app, ui, row(266.0, 28.0), false);
     property_slider(app, ui, row(308.0, 28.0), true);
-    let shadow = row(352.0, 28.0);
-    let options = Rect::from_min_size(shadow.min, Vec2::new(88.0, shadow.height()));
-    let hit = ui.interact(options, Id::unique("shadow"), Sense::click());
-    ax_button(&hit, "Shadow options");
-    p.text(options.left_center(), Align2::LEFT_CENTER, "Shadow", FontId::proportional(13.0), ui::label());
-    icons::chevron(p, Rect::from_center_size(options.left_center() + Vec2::new(63.0, 0.0), Vec2::splat(13.0)), ui::label());
-    if hit.on_hover_text("Shadow direction and strength").clicked() {
-        app.open_popup(Popup::Shadow, options);
-    }
-    let toggle = Rect::from_center_size(Pos2::new(right - 17.0, shadow.center().y), Vec2::new(34.0, 20.0));
-    let hit = ui.interact(toggle.expand(3.0), Id::unique("toggle-shadow"), Sense::click());
-    ax_check(&hit, "Shadow", app.style.shadow);
-    if hit.clicked() {
-        if !app.selected.is_empty() {
-            app.push_undo();
-        }
-        app.style.shadow = !app.style.shadow;
-        update_selection(app);
-    }
-    p.rect_filled(toggle, 10.0, if app.style.shadow { ui::accent() } else { ui::track_off() });
-    let t = ui.ctx().animate_bool_with_time(hit.id, app.style.shadow, 0.12);
-    p.circle_filled(toggle.left_center() + Vec2::new(10.0 + t * 14.0, 0.0), 7.5, ui::knob());
 
     let button = Rect::from_center_size(inset.center_bottom() - Vec2::new(0.0, 34.0), Vec2::new(inset.width(), 32.0));
     let resp = ui.interact(button, Id::unique("select-all"), Sense::click());

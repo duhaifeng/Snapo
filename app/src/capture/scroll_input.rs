@@ -134,7 +134,7 @@ impl ScrollInput {
 
 #[cfg(target_os = "macos")]
 fn host_roll(x: f32, y: f32, dy: i32) -> Result<(), String> {
-    let bin = env!("SNAPWISE_SCROLL");
+    let bin = env!("SNAPO_SCROLL");
     let out = Command::new(bin)
         .args([
             format!("{x:.1}"),
@@ -150,7 +150,7 @@ fn host_roll(x: f32, y: f32, dy: i32) -> Result<(), String> {
         let err = String::from_utf8_lossy(&out.stderr);
         let err = err.trim();
         if err.is_empty() {
-            Err("scrolling was blocked. On macOS, allow Snapwise under Privacy & Security, Accessibility, then try the panorama again.".into())
+            Err("scrolling was blocked. On macOS, allow Snapo under Privacy & Security, Accessibility, then try the panorama again.".into())
         } else {
             Err(err.to_string())
         }
@@ -169,7 +169,7 @@ fn host_roll(x: f32, y: f32, dy: i32) -> Result<(), String> {
     let ix = x.round() as i32;
     let iy = y.round() as i32;
     let script = format!(
-        "$s=@'\nusing System;\nusing System.Runtime.InteropServices;\npublic class SnapwiseWheel {{\n  [DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int x, int y);\n  [DllImport(\"user32.dll\")] public static extern void mouse_event(uint f, uint dx, uint dy, int data, System.UIntPtr e);\n}}\n'@; Add-Type -TypeDefinition $s; [SnapwiseWheel]::SetCursorPos({ix},{iy}); [SnapwiseWheel]::mouse_event(0x800,0,0,{delta},[System.UIntPtr]::Zero)"
+        "$s=@'\nusing System;\nusing System.Runtime.InteropServices;\npublic class SnapoWheel {{\n  [DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int x, int y);\n  [DllImport(\"user32.dll\")] public static extern void mouse_event(uint f, uint dx, uint dy, int data, System.UIntPtr e);\n}}\n'@; Add-Type -TypeDefinition $s; [SnapoWheel]::SetCursorPos({ix},{iy}); [SnapoWheel]::mouse_event(0x800,0,0,{delta},[System.UIntPtr]::Zero)"
     );
     let out = Command::new("powershell")
         .args(["-NoProfile", "-Command", &script])

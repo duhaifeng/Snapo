@@ -42,7 +42,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     let mut seen = None;
     ctx.show_viewport_immediate(
-        egui::ViewportId::from_hash_of("snapwise-capture-panel"),
+        egui::ViewportId::from_hash_of("snapo-capture-panel"),
         builder,
         |ui, _| {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Transparent(true));

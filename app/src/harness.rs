@@ -331,10 +331,6 @@ mod tests {
         assert_eq!(app.marks[0].style.width, 16.0);
         drag(&ctx, &mut app, &mut clock, Pos2::new(1086.0, 400.0), Pos2::new(1030.0, 400.0));
         assert!((45.0..55.0).contains(&app.marks[0].style.opacity));
-        click(&ctx, &mut app, &mut clock, Pos2::new(1130.0, 444.0));
-        assert!(app.marks[0].style.shadow);
-        app.undo();
-        assert!(!app.marks[0].style.shadow);
         app.undo();
         assert_eq!(app.marks[0].style.opacity, 100.0, "one undo reverses the whole drag");
     }

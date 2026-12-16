@@ -250,6 +250,8 @@ impl App {
                     points,
                     flow: crate::video_edit::Recorder::ready(),
                     child: None,
+                    closing: Vec::new(),
+                    lost: 0,
                     dir: dir.clone(),
                     segments: Vec::new(),
                     current: None,
@@ -359,6 +361,7 @@ impl App {
             let was = job.flow.phase;
             job.flow.tick(dt);
             let phase = job.flow.phase;
+            crate::capture::record::collect_closed(&mut job);
             // The countdown window must leave before the first piece starts.
             // A resume has no countdown, so it starts the next piece at once.
             if was == crate::video_edit::Phase::Countdown && phase == crate::video_edit::Phase::Recording {
@@ -373,6 +376,8 @@ impl App {
             if phase == crate::video_edit::Phase::Recording && job.child.is_none() {
                 if job.hold > 0 {
                     job.hold -= 1;
+                } else if crate::capture::record::still_closing(&job) {
+                    // The last piece is still being closed on a worker thread.
                 } else if let Err(err) = crate::capture::record::begin_segment(&mut job) {
                     self.toast(err);
                     job.flow.cancel();
@@ -389,6 +394,36 @@ impl App {
                 self.video_job = Some(job);
             }
         }
+
+        self.poll_video_seal();
+    }
+
+    /// Pick up a finished take from the worker thread and open it.
+    fn poll_video_seal(&mut self) {
+        let Some(rx) = self.video_seal.as_ref() else {
+            return;
+        };
+        let outcome = match rx.try_recv() {
+            Ok(outcome) => outcome,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.video_seal = None;
+                self.toast("Saving the video stopped unexpectedly.");
+                return;
+            }
+        };
+        self.video_seal = None;
+        match outcome.result {
+            Ok((path, info)) => {
+                let mut note = format!("Joined {} pieces into {:.1} s.", outcome.pieces, info.duration);
+                if outcome.lost > 0 {
+                    note.push_str(&format!(" {} piece(s) could not be saved.", outcome.lost));
+                }
+                self.toast(note);
+                self.open_movie(path, info, true);
+            }
+            Err(err) => self.toast(format!("Joining failed, so the pieces were kept. {err}")),
+        }
     }
 
     pub fn stop_scroll(&mut self) {
@@ -404,16 +439,15 @@ impl App {
         let Some(mut job) = self.video_job.take() else {
             return;
         };
+        // Stopping the recorder and joining the pieces happen on worker threads,
+        // so the window keeps responding however long the take was.
         crate::capture::record::end_segment(&mut job);
         let discard = job.flow.phase == crate::video_edit::Phase::Discarded;
         let reselect = job.reselect;
         let still = job.still;
         let points = job.points;
         if discard || still {
-            for path in &job.segments {
-                let _ = std::fs::remove_file(path);
-            }
-            let _ = std::fs::remove_dir_all(&job.dir);
+            crate::capture::record::discard_in_background(job);
             if still {
                 self.capture_still_region(points);
             } else if reselect {
@@ -425,24 +459,8 @@ impl App {
             }
             return;
         }
-        if job.segments.is_empty() {
-            self.toast("The video file was not written. Check Screen Recording permission for Snapwise, then try again.");
-            return;
-        }
-        let recorded = job.accrued;
-        match crate::capture::record::seal_movie(&job.segments, &job.final_path, recorded) {
-            Ok((path, info)) => {
-                let pieces = job.segments.len();
-                for seg in &job.segments {
-                    if seg != &path {
-                        let _ = std::fs::remove_file(seg);
-                    }
-                }
-                self.toast(format!("Joined {pieces} pieces into {:.1} s.", info.duration));
-                self.open_movie(path, info, true);
-            }
-            Err(err) => self.toast(format!("Joining failed, so the pieces were kept. {err}")),
-        }
+        self.toast("Saving the video…");
+        self.video_seal = Some(crate::capture::record::seal_in_background(job));
     }
 
     fn capture_still_region(&mut self, points: [f32; 4]) {
@@ -468,7 +486,7 @@ impl App {
         self.doc_name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("video").to_string();
         self.marks.clear();
         self.selected.clear();
-        let poster = std::env::temp_dir().join("snapwise-poster.png");
+        let poster = std::env::temp_dir().join("snapo-poster.png");
         if crate::capture::media::frame(&path, 0.05, &poster).is_ok() {
             if let Ok(image) = image::open(&poster) {
                 self.image = std::sync::Arc::new(image.to_rgba8());
@@ -477,7 +495,7 @@ impl App {
         }
         let thumb_src = path.clone();
         std::thread::spawn(move || {
-            let dir = std::env::temp_dir().join("snapwise-thumbs");
+            let dir = std::env::temp_dir().join("snapo-thumbs");
             let _ = std::fs::create_dir_all(&dir);
             let _ = crate::capture::media::thumbs(&thumb_src, &dir, 6);
         });

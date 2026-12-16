@@ -43,7 +43,7 @@ pub fn write_mp4(frames: &[RgbaImage], path: &Path) -> Result<(), String> {
     if frames.is_empty() {
         return Err("there are no frames to save".into());
     }
-    let dir = std::env::temp_dir().join(format!("snapwise-vid-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("snapo-vid-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     for (i, frame) in frames.iter().enumerate() {
@@ -90,11 +90,11 @@ mod tests {
         let frame = RgbaImage::from_pixel(4, 4, image::Rgba([20, 40, 60, 255]));
         let small = downscale(&frame, 2);
         assert_eq!(small.width(), 2);
-        let path = std::env::temp_dir().join("snapwise-clip-test.gif");
+        let path = std::env::temp_dir().join("snapo-clip-test.gif");
         write_gif(&[frame.clone(), frame], &path).unwrap();
         assert!(path.metadata().unwrap().len() > 16);
         let _ = std::fs::remove_file(&path);
-        let mp4 = std::env::temp_dir().join("snapwise-clip-test.mp4");
+        let mp4 = std::env::temp_dir().join("snapo-clip-test.mp4");
         let result = write_mp4(&[small], &mp4);
         if ffmpeg_path().is_none() {
             assert!(result.is_err());

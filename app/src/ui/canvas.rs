@@ -125,14 +125,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, canvas: Rect) {
         if crate::fx::is_effect(&mark.kind) {
             continue;
         }
-        if mark.style.shadow {
-            let mut ghost = mark.clone();
-            ghost.style.shadow = false;
-            ghost.style.rgba = mark.style.shadow_rgba;
-            ghost.style.opacity = mark.style.shadow_opacity;
-            ghost.translate(mark.style.shadow_dx, mark.style.shadow_dy);
-            paint_mark(&painter, &view, ui.ctx(), &ghost);
-        }
         paint_mark(&painter, &view, ui.ctx(), mark);
     }
     if let Some(mark) = &app.preview {
@@ -308,12 +300,7 @@ fn paint_mark(painter: &egui::Painter, view: &View, ctx: &egui::Context, mark: &
             }
         }
         MarkKind::Text { rect, text } => {
-            let mut style = mark.style.clone();
-            let fitted = crate::paint::fit_font_size(text, rect[2], rect[3], style.font_size);
-            if fitted > 0.0 {
-                style.font_size = fitted.min(style.font_size);
-            }
-            let laid = crate::text_draw::layout(text, &style, rect[2].max(8.0), ink);
+            let laid = crate::text_draw::layout(text, &mark.style, rect[2].max(8.0), ink);
             paint_raster(painter, view, ctx, &format!("glyph-{}", mark.id), [rect[0], rect[1]], &laid.image);
         }
         MarkKind::Highlight { rect } => {
@@ -379,14 +366,23 @@ fn inline_text(app: &mut App, ui: &mut egui::Ui, view: &View, canvas: Rect) {
         .show(ui.ctx(), |ui| {
             ui.set_clip_rect(canvas);
             ui.set_min_width(screen.width().max(120.0).min(canvas.width()));
+            let mark_size = app
+                .marks
+                .iter()
+                .find(|m| m.id == id)
+                .map(|m| m.style.font_size)
+                .unwrap_or(app.style.font_size);
             let resp = ui.add(
                 egui::TextEdit::multiline(&mut text)
-                    .id(Id::unique("inline-edit"))
+                    .id(Id::unique(("inline-edit", id)))
                     .desired_width(screen.width().max(140.0))
                     .desired_rows(2)
-                    .font(egui::FontId::proportional(app.style.font_size.max(14.0) * view.zoom.clamp(0.5, 2.0))),
+                    .font(egui::FontId::proportional((mark_size * view.zoom).max(8.0))),
             );
-            resp.request_focus();
+            // Requesting focus every frame cancels an IME composition, so Chinese never arrives.
+            if !resp.has_focus() {
+                resp.request_focus();
+            }
         });
     if text != app.edit_text {
         app.edit_text = text.clone();
@@ -395,21 +391,9 @@ fn inline_text(app: &mut App, ui: &mut egui::Ui, view: &View, canvas: Rect) {
                 MarkKind::Text { text: slot, .. } | MarkKind::Callout { text: slot, .. } => *slot = text,
                 _ => {}
             }
-            grow_callout(mark);
+            crate::text_draw::grow_box(mark);
         }
         app.bump();
-    }
-}
-
-fn grow_callout(mark: &mut Mark) {
-    let style = mark.style.clone();
-    let MarkKind::Callout { rect, text, .. } = &mut mark.kind else {
-        return;
-    };
-    let lines = crate::text_draw::line_count(text, &style, (rect[2] - 16.0).max(24.0));
-    let need = lines as f32 * style.font_size * 1.35 + 28.0;
-    if need > rect[3] {
-        rect[3] = need;
     }
 }
 

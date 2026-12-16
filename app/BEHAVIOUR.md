@@ -1,6 +1,6 @@
-# Snapwise behaviour
+# Snapo behaviour
 
-Checked with `cargo test --offline --bin snapwise` (58 tests, no warnings) on this machine. A feature is "verified" only when a test or a run in this session exercised it. Anything else is listed as missing or not verifiable here.
+Checked with `cargo test --offline --bin snapo` (58 tests, no warnings) on this machine. A feature is "verified" only when a test or a run in this session exercised it. Anything else is listed as missing or not verifiable here.
 
 | Feature | Verified by | Still missing |
 |---|---|---|
@@ -21,16 +21,16 @@ Checked with `cargo test --offline --bin snapwise` (58 tests, no warnings) on th
 | Crop waits for Enter, then keeps the chosen pixels; thirds lines are drawn while the crop is pending | `pen_steps_text_fill_and_crop`, `crop_keeps_the_chosen_pixels` | — |
 | Stitch drops a known overlap and leaves an unchanged frame alone | `stitch_drops_a_known_overlap`, `an_unchanged_frame_does_not_grow_the_picture`, sticky header, scrollbar, short-step, and `a_skipped_row_decoy_does_not_beat_the_true_shift` | A real panorama is 610×4331. Wide bands follow the source order. Joins still leave short slivers; that picture was not taken again this session |
 | Unrelated frames are not forced to overlap | `unrelated_frames_are_not_forced_to_overlap` | Repeated header/footer on a real page |
-| `--screenshot` writes the editor window | Run of `snapwise --screenshot` in this session. The blank editor is 2330×1398 and the mean absolute difference against both reference pictures is 5.44 | The application name on the system menu is Snapwise, not the original product name |
+| `--screenshot` writes the editor window | Run of `snapo --screenshot` in this session. The blank editor is 2330×1398 and the mean absolute difference against both reference pictures is 5.44 | The application name on the system menu is Snapo, not the original product name |
 | `--script` replays JSON steps then screenshots | Ran `tests/scripts/three-marks.json` with `--screenshot shots/script.png`. The picture shows a rectangle, an arrow and a text note | — |
 | Vector marks, texture uploaded only when pixels or the filter change | `ensure_tex` still keys off `image_gen`. Effect patches are cached per object | — |
-| 5120×2880 headless bench, 300 frames | `snapwise --bench` in release printed `avg_ms=3.95` `p95_ms=4.44` | — |
+| 5120×2880 headless bench, 300 frames | `snapo --bench` in release printed `avg_ms=3.95` `p95_ms=4.44` | — |
 | Repaint while overlay, scroll or video is active | The recording window and the scroll toast both updated while the job ran | — |
 | Capture hides the editor, then focuses it again | The real window was moved off the display, then a region of a bright document came back as 800×560 @2x. Compared with a screen crop of that same region, the mean absolute difference was 0.00 | The menu bar and Dock stay outside the dimmed area, because the system keeps a window inside the visible frame |
 | Blank capture explains Screen Recording permission | `permission_hint` is shown from the overlay | Permission dialog itself is not verifiable here |
 | Scrolling capture | Stitch tests pass. Wheel steps are a few clicks, not a page (`a_downward_step_is_a_few_wheel_clicks_not_a_page`). A viewer on a 900×4000 band picture produced a 610×4331 panorama | On Ubuntu the wheel is sent through the GNOME desktop pointer, or xdotool on Xorg, or ydotool if its daemon is running. That path was not run on an Ubuntu machine this session. Joins can still leave a thin mixed line |
 | Video record bar, movie file, editor | Timeline trim, split, ripple, undo, countdown timing and a typed width are tested. A real take is written up under "Real app, video" | The cursor switch does not keep the pointer out of a video on this Mac. Microphone and system audio stay off. The countdown disc was not caught in a picture this session |
-| Global hotkey while another app is in front | TextEdit was activated, then Cmd+Shift+S. The Capture panel opened and Snapwise came forward. Escape hid the panel | — |
+| Global hotkey while another app is in front | TextEdit was activated, then Cmd+Shift+S. The Capture panel opened and Snapo came forward. Escape hid the panel | — |
 | File, Edit, View, Image, Tools, Window and Help call the same commands as the shortcuts | `menu_commands_follow_the_same_path_as_shortcuts` drives `perform`. In the real app, View → Zoom In changed the status from 72% to 79% | — |
 | Align, distribute, bring forward/back, lock, group, ungroup, paste at an offset, on a multi-selection, from the right-click menu | `align_distribute_stack_lock_group_and_paste` | — |
 | Shadow offset, blur, opacity and colour on the selected object, in the export; Quick Styles saved to disk | `shadow_quick_style_and_colour_picker` | — |

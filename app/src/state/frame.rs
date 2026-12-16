@@ -30,6 +30,10 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // Do not leave a recorder running after the window is gone.
+        if let Some(child) = self.video_job.as_ref().and_then(|job| job.child.as_ref()) {
+            crate::capture::screen::interrupt_movie(child);
+        }
         if let Some(item) = self.library.trashed.clone() {
             self.library.purge_trash(&item.id);
         }
@@ -51,12 +55,21 @@ impl eframe::App for App {
         if self.frames < 45 {
             ctx.request_repaint();
         }
-        if std::env::var_os("SNAPWISE_FRAMELOG").is_some() && self.drag.is_some() {
+        if std::env::var_os("SNAPO_FRAMELOG").is_some() && self.drag.is_some() {
             let ms = ctx.input(|i| i.unstable_dt) * 1000.0;
-            eprintln!("snapwise_frame_ms {ms:.3}");
+            eprintln!("snapo_frame_ms {ms:.3}");
         }
         let now = ctx.input(|i| i.time);
-        if self.scroll_job.is_some()
+        // While a take runs, the screen recorder shares the GPU and the CPU with
+        // this window. The timer only needs a few updates a second, and input
+        // already wakes the window, so do not redraw every window at full rate.
+        let taking = self
+            .video_job
+            .as_ref()
+            .is_some_and(|job| matches!(job.flow.phase, crate::video_edit::Phase::Recording | crate::video_edit::Phase::Paused));
+        if taking || self.video_seal.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(60));
+        } else if self.scroll_job.is_some()
             || self.video_job.is_some()
             || self.overlay.open
             || self.arm_capture
@@ -79,10 +92,10 @@ impl eframe::App for App {
                     image.as_raw().to_vec(),
                 ) {
                     if let Err(err) = picture.save(&path) {
-                        eprintln!("Snapwise screenshot error: {err}");
+                        eprintln!("Snapo screenshot error: {err}");
                     }
                 } else {
-                    eprintln!("Snapwise screenshot error: bad pixel buffer");
+                    eprintln!("Snapo screenshot error: bad pixel buffer");
                 }
             });
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -94,7 +107,7 @@ fn wake_control_names() {
     #[cfg(target_os = "macos")]
     {
         let pid = std::process::id().to_string();
-        let helper = env!("SNAPWISE_AXWAKE");
+        let helper = env!("SNAPO_AXWAKE");
         let _ = std::process::Command::new(helper).arg(pid).spawn();
     }
 }

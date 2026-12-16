@@ -20,8 +20,8 @@ pub fn install(app: &mut App) {
     }
     app.hotkey_note = match hotkey {
         Ok(Ok(())) => "System shortcut Cmd/Ctrl Shift S is registered.".into(),
-        Ok(Err(err)) => format!("macOS is blocking the global shortcut ({err}). Open System Settings, Privacy & Security, Accessibility, allow Snapwise, then restart."),
-        Err(_) => "macOS is blocking the global shortcut. Open System Settings, Privacy & Security, Accessibility, allow Snapwise, then restart.".into(),
+        Ok(Err(err)) => format!("macOS is blocking the global shortcut ({err}). Open System Settings, Privacy & Security, Accessibility, allow Snapo, then restart."),
+        Err(_) => "macOS is blocking the global shortcut. Open System Settings, Privacy & Security, Accessibility, allow Snapo, then restart.".into(),
     };
 }
 
@@ -102,7 +102,7 @@ fn install_menu() {
         item("lock", "Lock", None),
     ];
     let window = vec![item("prefs", "Preferences", None)];
-    let help = vec![item("about", "About Snapwise", None)];
+    let help = vec![item("about", "About Snapo", None)];
     let menu = Menu::new();
     for (title, items) in [
         ("File", file),

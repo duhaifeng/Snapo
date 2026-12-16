@@ -116,7 +116,7 @@
       "group": "save",
       "value": "UTType.png identifier, dataOfType:error:, Data.write(to:options:) with options 0",
       "source": "functions 0x100159c94 and 0x10015d62c",
-      "note": "No metadata policy recovered. Snapwise maps the quality fraction to PNG deflate effort; that mapping is its own choice, not a recovered value."
+      "note": "No metadata policy recovered. Snapo maps the quality fraction to PNG deflate effort; that mapping is its own choice, not a recovered value."
     }
   ]
 }

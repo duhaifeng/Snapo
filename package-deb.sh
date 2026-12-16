@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# 把 Snapwise 打成 linux/amd64 的 .deb。
+# 把 Snapo 打成 linux/amd64 的 .deb。
 # 在 Linux x86_64 上直接编译；在 macOS 或其他架构上通过 Docker 编译。
 # 用法：./package-deb.sh
-# 产物：dist/snapwise_<版本>_amd64.deb
+# 产物：dist/snapo_<版本>_amd64.deb
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -26,7 +26,7 @@ if [ -z "${DEB_MAINTAINER:-}" ]; then
   if [ -n "$name" ] && [ -n "$email" ]; then
     DEB_MAINTAINER="$name <$email>"
   else
-    DEB_MAINTAINER="snapwise maintainers <snapwise@localhost>"
+    DEB_MAINTAINER="snapo maintainers <snapo@localhost>"
   fi
 fi
 
@@ -64,7 +64,7 @@ pack_deb() {
   printf '正在为 x86_64-unknown-linux-gnu 编译发布版本…\n'
   cargo build --release --locked --target x86_64-unknown-linux-gnu
 
-  bin="$CARGO_TARGET_DIR/x86_64-unknown-linux-gnu/release/snapwise"
+  bin="$CARGO_TARGET_DIR/x86_64-unknown-linux-gnu/release/snapo"
   if [ ! -f "$bin" ]; then
     printf '没有找到编译产物：%s\n' "$bin" >&2
     exit 1
@@ -81,26 +81,26 @@ pack_deb() {
     "$stage/usr/bin" \
     "$stage/usr/share/applications" \
     "$stage/usr/share/icons/hicolor/scalable/apps"
-  install -m 0755 "$bin" "$stage/usr/bin/snapwise"
-  strip --strip-unneeded "$stage/usr/bin/snapwise"
+  install -m 0755 "$bin" "$stage/usr/bin/snapo"
+  strip --strip-unneeded "$stage/usr/bin/snapo"
 
-  cat > "$stage/usr/share/applications/snapwise.desktop" <<'EOF'
+  cat > "$stage/usr/share/applications/snapo.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
-Name=Snapwise
+Name=Snapo
 GenericName=Screen Capture
 Comment=截取一块屏幕，标注后再存成图片
-Exec=snapwise
-Icon=snapwise
+Exec=snapo
+Icon=snapo
 Terminal=false
 Categories=Graphics;Utility;
 Keywords=screenshot;capture;annotate;
 StartupNotify=true
-StartupWMClass=snapwise
+StartupWMClass=snapo
 EOF
 
-  install -m 0644 "$root/assets/snapwise.svg" \
-    "$stage/usr/share/icons/hicolor/scalable/apps/snapwise.svg"
+  install -m 0644 "$root/assets/snapo.svg" \
+    "$stage/usr/share/icons/hicolor/scalable/apps/snapo.svg"
 
   shlibs=
   if command -v dpkg-shlibdeps >/dev/null 2>&1; then
@@ -110,9 +110,9 @@ EOF
     # dpkg-shlibdeps 要求当前目录有一份 debian/control。
     shlibs_dir=$(mktemp -d)
     mkdir "$shlibs_dir/debian"
-    printf 'Source: snapwise\nSection: graphics\nPriority: optional\nMaintainer: snapwise\n\nPackage: snapwise\nArchitecture: amd64\nDescription: snapwise\n' \
+    printf 'Source: snapo\nSection: graphics\nPriority: optional\nMaintainer: snapo\n\nPackage: snapo\nArchitecture: amd64\nDescription: snapo\n' \
       > "$shlibs_dir/debian/control"
-    shlibs_out=$(cd "$shlibs_dir" && dpkg-shlibdeps --ignore-missing-info -O "$stage/usr/bin/snapwise" 2>"$shlibs_err")
+    shlibs_out=$(cd "$shlibs_dir" && dpkg-shlibdeps --ignore-missing-info -O "$stage/usr/bin/snapo" 2>"$shlibs_err")
     shlibs_status=$?
     rm -rf "$shlibs_dir"
     set -e
@@ -132,7 +132,7 @@ EOF
 
   installed_size=$(du -sk "$stage" | awk '{print $1}')
   cat > "$stage/DEBIAN/control" <<EOF
-Package: snapwise
+Package: snapo
 Version: $version
 Section: graphics
 Priority: optional
@@ -147,9 +147,9 @@ Description: capture a screen region and mark it up
 EOF
 
   mkdir -p "$root/dist"
-  out="$root/dist/snapwise_${version}_amd64.deb"
+  out="$root/dist/snapo_${version}_amd64.deb"
   # 清掉所有旧版本的 amd64 deb，dist 里只留这次生成的；不碰 macOS 的产物。
-  rm -f "$root"/dist/snapwise_*_amd64.deb
+  rm -f "$root"/dist/snapo_*_amd64.deb
   deb_args=
   if dpkg-deb --help 2>&1 | grep -q root-owner-group; then
     deb_args=--root-owner-group
@@ -179,7 +179,7 @@ run_in_docker() {
     -e DEB_MAINTAINER="$DEB_MAINTAINER" \
     -e HOST_UID="$(id -u)" \
     -e HOST_GID="$(id -g)" \
-    -e CARGO_TARGET_DIR=/tmp/snapwise-target \
+    -e CARGO_TARGET_DIR=/tmp/snapo-target \
     -v "$crate/Cargo.toml:/work/Cargo.toml:ro" \
     -v "$crate/Cargo.lock:/work/Cargo.lock:ro" \
     -v "$crate/src:/work/src:ro" \
@@ -187,8 +187,8 @@ run_in_docker() {
     -v "$root/assets:/work/assets:ro" \
     -v "$root/package-deb.sh:/work/package-deb.sh:ro" \
     -v "$root/dist:/work/dist" \
-    -v snapwise-cargo-registry:/usr/local/cargo/registry \
-    -v snapwise-cargo-git:/usr/local/cargo/git \
+    -v snapo-cargo-registry:/usr/local/cargo/registry \
+    -v snapo-cargo-git:/usr/local/cargo/git \
     -w /work \
     rust:1-bookworm \
     bash /work/package-deb.sh --inside

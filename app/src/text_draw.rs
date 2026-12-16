@@ -10,6 +10,8 @@ use crate::model::Style;
 struct Faces {
     sans: FontVec,
     mono: FontVec,
+    /// Fallback face for characters the Latin fonts do not cover, plus the collection index.
+    cjk: Option<(FontVec, u32)>,
 }
 
 fn faces() -> Option<&'static Faces> {
@@ -22,14 +24,69 @@ fn faces() -> Option<&'static Faces> {
             Some(Faces {
                 sans: FontVec::try_from_vec(sans).ok()?,
                 mono: FontVec::try_from_vec(mono).ok()?,
+                cjk: load_cjk(),
             })
         })
         .as_ref()
 }
 
-fn face(family: u8) -> Option<&'static FontVec> {
+fn primary<'a>(faces: &'a Faces, family: u8) -> &'a FontVec {
+    if family == 1 { &faces.mono } else { &faces.sans }
+}
+
+fn pick<'a>(faces: &'a Faces, family: u8, ch: char) -> &'a FontVec {
+    let latin = primary(faces, family);
+    if latin.glyph_id(ch).0 != 0 {
+        return latin;
+    }
+    if let Some((cjk, _)) = &faces.cjk {
+        if cjk.glyph_id(ch).0 != 0 {
+            return cjk;
+        }
+    }
+    latin
+}
+
+/// Bytes and face index of the system CJK font, for the on-screen text field.
+pub fn cjk_for_ui() -> Option<(&'static [u8], u32)> {
     let faces = faces()?;
-    Some(if family == 1 { &faces.mono } else { &faces.sans })
+    faces.cjk.as_ref().map(|(font, index)| (font.as_slice(), *index))
+}
+
+fn load_cjk() -> Option<(FontVec, u32)> {
+    for (path, index) in cjk_candidates() {
+        let Ok(bytes) = std::fs::read(path) else {
+            continue;
+        };
+        let Ok(font) = FontVec::try_from_vec_and_index(bytes, *index) else {
+            continue;
+        };
+        let id = font.glyph_id('中');
+        if id.0 == 0 {
+            continue;
+        }
+        let glyph = id.with_scale_and_position(PxScale::from(32.0), ab_glyph::point(0.0, 28.0));
+        if font.outline_glyph(glyph).is_some() {
+            return Some((font, *index));
+        }
+    }
+    None
+}
+
+fn cjk_candidates() -> &'static [(&'static str, u32)] {
+    &[
+        ("/System/Library/Fonts/Hiragino Sans GB.ttc", 0),
+        ("/System/Library/Fonts/STHeiti Medium.ttc", 0),
+        ("/System/Library/Fonts/Supplemental/Arial Unicode.ttf", 0),
+        ("/Library/Fonts/Arial Unicode.ttf", 0),
+        ("/System/Library/Fonts/PingFang.ttc", 0),
+        ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 0),
+        ("/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc", 0),
+        ("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", 0),
+        ("C:\\Windows\\Fonts\\msyh.ttc", 0),
+        ("C:\\Windows\\Fonts\\msyh.ttf", 0),
+        ("C:\\Windows\\Fonts\\simhei.ttf", 0),
+    ]
 }
 
 pub struct Laid {
@@ -43,25 +100,46 @@ pub fn line_count(text: &str, style: &Style, max_width: f32) -> usize {
 }
 
 pub fn measure_width(text: &str, size: f32, family: u8) -> f32 {
-    let Some(font) = face(family) else {
+    let Some(faces) = faces() else {
         return size * text.chars().count() as f32 * 0.5;
     };
-    width_of(font, PxScale::from(size.max(1.0)), text)
+    width_of(faces, family, PxScale::from(size.max(1.0)), text)
+}
+
+/// Grow a text or callout box so a larger font size stays inside the handles.
+pub fn grow_box(mark: &mut crate::model::Mark) {
+    let style = mark.style.clone();
+    match &mut mark.kind {
+        crate::model::MarkKind::Text { rect, text } if !text.is_empty() => {
+            let laid = layout(text, &style, rect[2].max(8.0), style.rgba);
+            let need = laid.image.height() as f32;
+            if need > rect[3] {
+                rect[3] = need;
+            }
+        }
+        crate::model::MarkKind::Callout { rect, text, .. } if !text.is_empty() => {
+            let lines = line_count(text, &style, (rect[2] - 16.0).max(24.0));
+            let need = lines as f32 * style.font_size * 1.35 + 28.0;
+            if need > rect[3] {
+                rect[3] = need;
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Rasterise `text`. `ink` is the glyph colour. `max_width` wraps lines.
 pub fn layout(text: &str, style: &Style, max_width: f32, ink: [u8; 4]) -> Laid {
     let size = style.font_size.max(8.0);
-    let Some(font) = face(style.font_family) else {
+    let Some(faces) = faces() else {
         return Laid {
             image: RgbaImage::new(1, 1),
             lines: 0,
         };
     };
     let scale = PxScale::from(size);
-    let scaled = font.as_scaled(scale);
-    let line_h = (scaled.ascent() - scaled.descent() + scaled.line_gap()).ceil().max(size);
-    let lines = wrap(font, scale, text, max_width);
+    let line_h = line_height(faces, style.font_family, scale);
+    let lines = wrap(faces, style.font_family, scale, text, max_width);
     let n = lines.len().max(1);
     let width = max_width.max(1.0).ceil() as u32;
     let height = (line_h * n as f32).ceil().max(1.0) as u32;
@@ -70,15 +148,16 @@ pub fn layout(text: &str, style: &Style, max_width: f32, ink: [u8; 4]) -> Laid {
         return Laid { image, lines: 0 };
     }
     for (i, line) in lines.iter().enumerate() {
-        let natural = width_of(font, scale, line);
+        let natural = width_of(faces, style.font_family, scale, line);
         let x0 = match style.align {
             1 => ((width as f32 - natural) * 0.5).max(0.0),
             2 => (width as f32 - natural).max(0.0),
             _ => 0.0,
         };
-        let baseline = line_h * i as f32 + scaled.ascent();
-        draw_line(font, scale, &mut image, line, x0, baseline, ink, style.bold, style.italic);
+        let line_top = line_h * i as f32;
+        draw_line(faces, style.font_family, scale, &mut image, line, x0, line_top, ink, style.bold, style.italic);
         if style.underline {
+            let baseline = line_top + primary(faces, style.font_family).as_scaled(scale).ascent();
             let y = (baseline + 2.0).round() as i32;
             crate::paint::line(&mut image, x0, y as f32, x0 + natural, y as f32, ink, 1.0);
         }
@@ -121,12 +200,29 @@ fn blend(dest: &mut Rgba<u8>, src: [u8; 4]) {
     dest.0[3] = (out_a * 255.0).round().min(255.0) as u8;
 }
 
-fn width_of(font: &FontVec, scale: PxScale, text: &str) -> f32 {
-    let scaled = font.as_scaled(scale);
-    text.chars().map(|c| scaled.h_advance(font.glyph_id(c))).sum()
+fn line_height(faces: &Faces, family: u8, scale: PxScale) -> f32 {
+    let mut height = metrics(primary(faces, family), scale);
+    if let Some((cjk, _)) = &faces.cjk {
+        height = height.max(metrics(cjk, scale));
+    }
+    height
 }
 
-fn wrap(font: &FontVec, scale: PxScale, text: &str, max_width: f32) -> Vec<String> {
+fn metrics(font: &FontVec, scale: PxScale) -> f32 {
+    let scaled = font.as_scaled(scale);
+    (scaled.ascent() - scaled.descent() + scaled.line_gap()).ceil().max(scale.y)
+}
+
+fn width_of(faces: &Faces, family: u8, scale: PxScale, text: &str) -> f32 {
+    text.chars()
+        .map(|ch| {
+            let font = pick(faces, family, ch);
+            font.as_scaled(scale).h_advance(font.glyph_id(ch))
+        })
+        .sum()
+}
+
+fn wrap(faces: &Faces, family: u8, scale: PxScale, text: &str, max_width: f32) -> Vec<String> {
     let mut out = Vec::new();
     for raw in text.split('\n') {
         if raw.is_empty() {
@@ -140,9 +236,11 @@ fn wrap(font: &FontVec, scale: PxScale, text: &str, max_width: f32) -> Vec<Strin
             } else {
                 format!("{line} {word}")
             };
-            if max_width > 8.0 && width_of(font, scale, &trial) > max_width && !line.is_empty() {
+            if max_width > 8.0 && width_of(faces, family, scale, &trial) > max_width && !line.is_empty() {
                 out.push(std::mem::take(&mut line));
-                line = word.to_string();
+                line = break_wide(faces, family, scale, word, max_width, &mut out);
+            } else if max_width > 8.0 && width_of(faces, family, scale, word) > max_width {
+                line = break_wide(faces, family, scale, word, max_width, &mut out);
             } else {
                 line = trial;
             }
@@ -155,22 +253,38 @@ fn wrap(font: &FontVec, scale: PxScale, text: &str, max_width: f32) -> Vec<Strin
     out
 }
 
+/// Split a word that has no spaces, such as a run of Chinese, onto several lines.
+fn break_wide(faces: &Faces, family: u8, scale: PxScale, word: &str, max_width: f32, out: &mut Vec<String>) -> String {
+    let mut line = String::new();
+    for ch in word.chars() {
+        let trial = format!("{line}{ch}");
+        if max_width > 8.0 && width_of(faces, family, scale, &trial) > max_width && !line.is_empty() {
+            out.push(std::mem::take(&mut line));
+        }
+        line.push(ch);
+    }
+    line
+}
+
 fn draw_line(
-    font: &FontVec,
+    faces: &Faces,
+    family: u8,
     scale: PxScale,
     image: &mut RgbaImage,
     text: &str,
     mut x: f32,
-    baseline: f32,
+    line_top: f32,
     ink: [u8; 4],
     bold: bool,
     italic: bool,
 ) {
-    let scaled = font.as_scaled(scale);
     let shear = if italic { 0.22 } else { 0.0 };
     let passes = if bold { [0.0_f32, 0.7] } else { [0.0, 0.0] };
     for ch in text.chars() {
+        let font = pick(faces, family, ch);
+        let scaled = font.as_scaled(scale);
         let id = font.glyph_id(ch);
+        let baseline = line_top + scaled.ascent();
         for extra in passes {
             let glyph = id.with_scale_and_position(scale, ab_glyph::point(x + extra, baseline));
             if let Some(outlined) = font.outline_glyph(glyph) {
@@ -225,5 +339,13 @@ mod tests {
         let narrow = layout("alpha beta gamma delta", &style(18.0), 70.0, [0, 0, 0, 255]);
         assert!(narrow.lines > wide.lines, "a narrower box wraps");
         assert!(narrow.lines >= 2);
+    }
+
+    #[test]
+    fn chinese_glyphs_leave_ink() {
+        let laid = layout("中文", &style(32.0), 80.0, [0, 0, 0, 255]);
+        let ink = laid.image.pixels().filter(|p| p.0[3] > 20).count();
+        assert!(cjk_for_ui().is_some(), "a system font that can draw 中文");
+        assert!(ink > 10, "Chinese characters are drawn, not skipped");
     }
 }

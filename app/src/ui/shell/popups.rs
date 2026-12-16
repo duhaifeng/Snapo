@@ -15,16 +15,12 @@ fn draw_popups(app: &mut App, ui: &mut egui::Ui) {
     let width = match popup {
         Popup::Color => 256.0,
         Popup::Help => 280.0,
-        Popup::Shadow | Popup::Context => 220.0,
+        Popup::Context => 220.0,
         _ => 180.0,
     };
     let mut rect = Rect::from_min_size(anchor.left_bottom() + Vec2::new(0.0, 6.0), Vec2::new(width, 40.0));
-    if matches!(popup, Popup::Shadow | Popup::Color) {
-        let height = match popup {
-            Popup::Color if app.tool == Tool::Callout => 374.0,
-            Popup::Color => 344.0,
-            _ => 200.0,
-        };
+    if popup == Popup::Color {
+        let height = if app.tool == Tool::Callout { 374.0 } else { 344.0 };
         let top = (anchor.center().y - height * 0.5)
             .max(ui::TITLE_H + ui::TOOLBAR_H + 8.0)
             .min(ui.max_rect().bottom() - height - 8.0);
@@ -82,7 +78,6 @@ fn draw_popups(app: &mut App, ui: &mut egui::Ui) {
         }
         Popup::Create => action_menu(app, ui, rect, &["Blank picture", "Paste picture", "Start capture"]),
         Popup::Export => action_menu(app, ui, rect, &["PNG…", "JPEG…", "Copy picture"]),
-        Popup::Shadow => shadow_popup(app, ui, rect),
         Popup::Context => action_menu(app, ui, rect, &[
             "Align left",
             "Align center",
@@ -100,7 +95,7 @@ fn draw_popups(app: &mut App, ui: &mut egui::Ui) {
             "Ungroup",
         ]),
         Popup::Zoom => action_menu(app, ui, rect, &["Fit", "50%", "72%", "100%", "150%"]),
-        Popup::Effects => action_menu(app, ui, rect, &["Border", "Drop shadow", "Torn edge", "Grayscale", "Brighten"]),
+        Popup::Effects => action_menu(app, ui, rect, &["Border", "Torn edge", "Grayscale", "Brighten"]),
         Popup::Theme => action_menu(app, ui, rect, &["System", "Dark", "Light"]),
         Popup::Help => help_popup(app, ui, rect),
         Popup::Color => color_popup(app, ui, rect),
@@ -155,14 +150,6 @@ fn action_menu(app: &mut App, ui: &mut egui::Ui, mut rect: Rect, items: &[&str])
                 let ctx = ui.ctx().clone();
                 app.copy_all(&ctx);
             }
-            "Shadow on" => {
-                app.style.shadow = true;
-                app.restyle_selected();
-            }
-            "Shadow off" => {
-                app.style.shadow = false;
-                app.restyle_selected();
-            }
             "Align left" => app.perform("align-left"),
             "Align center" => app.perform("align-center"),
             "Align right" => app.perform("align-right"),
@@ -183,7 +170,6 @@ fn action_menu(app: &mut App, ui: &mut egui::Ui, mut rect: Rect, items: &[&str])
             "100%" => app.zoom = 1.0,
             "150%" => app.zoom = 1.5,
             "Border" => app.bake_effect("border"),
-            "Drop shadow" => app.bake_effect("shadow"),
             "Torn edge" => app.bake_effect("torn"),
             "Grayscale" => app.bake_effect("gray"),
             "Brighten" => app.bake_effect("bright"),
@@ -322,46 +308,6 @@ fn color_popup(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
         });
 }
 
-fn shadow_popup(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
-    paint_menu_bg(ui, rect);
-    app.popup_rect = Some(rect);
-    let strong = Rect::from_min_size(rect.min + Vec2::new(8.0, 16.0), Vec2::new(134.0, 28.0));
-    if row_button(ui, strong, "Strong shadow", false) {
-        app.perform("strong-shadow");
-        app.popup = Popup::None;
-    }
-    for i in 0..9 {
-        let dx = (i % 3) as f32 - 1.0;
-        let dy = (i / 3) as f32 - 1.0;
-        let center = rect.right_top() + Vec2::new(-38.0 + dx * 18.0, 36.0 + dy * 18.0);
-        let cell = Rect::from_center_size(center, Vec2::splat(17.0));
-        let on = app.style.shadow && app.style.shadow_dx == dx * 8.0 && app.style.shadow_dy == dy * 8.0;
-        let hit = ui.interact(cell, Id::unique(("shadow-dir", i)), Sense::click());
-        ui::control(ui.painter(), cell, &hit, on);
-        ui.painter().circle_filled(center, 3.0, if on { ui::select() } else { ui::label() });
-        if hit.clicked() {
-            app.style.shadow = true;
-            app.style.shadow_dx = dx * 8.0;
-            app.style.shadow_dy = dy * 8.0;
-            update_selection(app);
-        }
-    }
-    egui::Area::new(Id::unique("shadow-sliders"))
-        .movable(false)
-        .fixed_pos(rect.min + Vec2::new(8.0, 72.0))
-        .show(ui.ctx(), |ui| {
-            ui.set_max_width(rect.width() - 16.0);
-            let mut changed = ui.add(egui::Slider::new(&mut app.style.shadow_dx, -40.0..=40.0).text("Offset X")).changed();
-            changed |= ui.add(egui::Slider::new(&mut app.style.shadow_dy, -40.0..=40.0).text("Offset Y")).changed();
-            changed |= ui.add(egui::Slider::new(&mut app.style.shadow_blur, 0.0..=24.0).text("Blur")).changed();
-            changed |= ui.add(egui::Slider::new(&mut app.style.shadow_opacity, 0.0..=100.0).text("Opacity")).changed();
-            if changed {
-                app.style.shadow = true;
-                update_selection(app);
-            }
-        });
-}
-
 fn close_dialog(app: &mut App, ui: &mut egui::Ui) {
     let rect = Rect::from_center_size(ui.max_rect().center(), Vec2::new(300.0, 110.0));
     paint_menu_bg(ui, rect);
@@ -441,7 +387,7 @@ fn scroll_bar(app: &mut App, ui: &mut egui::Ui, _screen: Rect) {
     let mut stop = false;
     let width = ui.input(|i| i.viewport().monitor_size).map(|s| s.x).unwrap_or(1440.0);
     ui.ctx().show_viewport_immediate(
-        egui::ViewportId::from_hash_of("snapwise-scrolling"),
+        egui::ViewportId::from_hash_of("snapo-scrolling"),
         egui::ViewportBuilder::default()
             .with_title("Scrolling")
             .with_inner_size([220.0, 64.0])

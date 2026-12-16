@@ -13,10 +13,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let Some(job) = app.video_job.as_ref() else {
         return;
     };
-    ui.ctx().request_repaint();
+    if matches!(job.flow.phase, Phase::Recording | Phase::Paused) {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(60));
+    } else {
+        ui.ctx().request_repaint();
+    }
     for index in 0..4 {
         ui.ctx().send_viewport_cmd_to(
-            ViewportId::from_hash_of(("snapwise-overlay", index as u32)),
+            ViewportId::from_hash_of(("snapo-overlay", index as u32)),
             egui::ViewportCommand::Close,
         );
     }
@@ -32,7 +36,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let screen_h = screen.y;
     let ctx = ui.ctx().clone();
     if phase != Phase::Countdown {
-        ctx.send_viewport_cmd_to(ViewportId::from_hash_of("snapwise-countdown"), egui::ViewportCommand::Close);
+        ctx.send_viewport_cmd_to(ViewportId::from_hash_of("snapo-countdown"), egui::ViewportCommand::Close);
     }
 
     if windows_follow_position() {
@@ -90,7 +94,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     } else if matches!(phase, Phase::Ready) {
         let origin = video_edit::bar_origin(points, [520.0, 64.0], screen_h);
         ctx.show_viewport_immediate(
-            ViewportId::from_hash_of("snapwise-video-bar"),
+            ViewportId::from_hash_of("snapo-video-bar"),
             egui::ViewportBuilder::default()
                 .with_title("Video")
                 .with_inner_size([520.0, 64.0])
@@ -107,7 +111,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         let origin = video_edit::bar_origin(points, [360.0, 48.0], screen_h);
         let paused = phase == Phase::Paused;
         ctx.show_viewport_immediate(
-            ViewportId::from_hash_of("snapwise-video-bar"),
+            ViewportId::from_hash_of("snapo-video-bar"),
             egui::ViewportBuilder::default()
                 .with_title("Recording")
                 .with_inner_size([360.0, 48.0])
@@ -184,7 +188,7 @@ fn outline(ctx: &egui::Context, points: [f32; 4], countdown: bool) {
     ];
     for (i, (x, y)) in handles.iter().enumerate() {
         ctx.show_viewport_immediate(
-            ViewportId::from_hash_of(("snapwise-handle", i)),
+            ViewportId::from_hash_of(("snapo-handle", i)),
             egui::ViewportBuilder::default()
                 .with_title("Handle")
                 .with_position(egui::pos2(*x, *y))
@@ -209,7 +213,7 @@ fn strips(ctx: &egui::Context, points: [f32; 4]) {
     ];
     for (i, (x, y, w, h)) in edges.iter().enumerate() {
         ctx.show_viewport_immediate(
-            ViewportId::from_hash_of(("snapwise-edge", i)),
+            ViewportId::from_hash_of(("snapo-edge", i)),
             egui::ViewportBuilder::default()
                 .with_title("Edge")
                 .with_position(egui::pos2(*x, *y))
@@ -228,7 +232,7 @@ fn strips(ctx: &egui::Context, points: [f32; 4]) {
 fn number(ctx: &egui::Context, points: [f32; 4], n: i32) {
     let size = ui::COUNT_BOX;
     ctx.show_viewport_immediate(
-        ViewportId::from_hash_of("snapwise-countdown"),
+        ViewportId::from_hash_of("snapo-countdown"),
         egui::ViewportBuilder::default()
             .with_title("Countdown")
             .with_position(egui::pos2(points[0] + points[2] * 0.5 - size * 0.5, points[1] + points[3] * 0.5 - size * 0.5))
@@ -259,13 +263,13 @@ fn windows_follow_position() -> bool {
 }
 
 fn close_floating(ctx: &egui::Context) {
-    ctx.send_viewport_cmd_to(ViewportId::from_hash_of("snapwise-video-bar"), egui::ViewportCommand::Close);
-    ctx.send_viewport_cmd_to(ViewportId::from_hash_of("snapwise-countdown"), egui::ViewportCommand::Close);
+    ctx.send_viewport_cmd_to(ViewportId::from_hash_of("snapo-video-bar"), egui::ViewportCommand::Close);
+    ctx.send_viewport_cmd_to(ViewportId::from_hash_of("snapo-countdown"), egui::ViewportCommand::Close);
     for index in 0..4 {
-        ctx.send_viewport_cmd_to(ViewportId::from_hash_of(("snapwise-edge", index)), egui::ViewportCommand::Close);
+        ctx.send_viewport_cmd_to(ViewportId::from_hash_of(("snapo-edge", index)), egui::ViewportCommand::Close);
     }
     for index in 0..8 {
-        ctx.send_viewport_cmd_to(ViewportId::from_hash_of(("snapwise-handle", index)), egui::ViewportCommand::Close);
+        ctx.send_viewport_cmd_to(ViewportId::from_hash_of(("snapo-handle", index)), egui::ViewportCommand::Close);
     }
 }
 

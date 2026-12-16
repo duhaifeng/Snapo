@@ -1,5 +1,5 @@
-//! Snapwise — an original screen capture and marking desk.
-//! Rust + eframe/egui. The name, icons and wording are Snapwise's own.
+//! Snapo — an original screen capture and marking desk.
+//! Rust + eframe/egui. The name, icons and wording are Snapo's own.
 
 mod bench;
 mod brand;
@@ -37,7 +37,7 @@ fn main() -> eframe::Result<()> {
         .position(|a| a == "--script")
         .and_then(|i| args.get(i + 1))
     {
-        std::env::set_var("SNAPWISE_SCRIPT", path);
+        std::env::set_var("SNAPO_SCRIPT", path);
     }
 
     let mut options = eframe::NativeOptions {
@@ -47,8 +47,8 @@ fn main() -> eframe::Result<()> {
     options.renderer = eframe::Renderer::Glow;
     options.viewport = ViewportBuilder::default()
         .with_title(brand::NAME)
-        // Matches the desktop entry, so the dock shows the Snapwise icon.
-        .with_app_id("snapwise")
+        // Matches the desktop entry, so the dock shows the Snapo icon.
+        .with_app_id("snapo")
         .with_icon(brand::app_icon())
         .with_inner_size([1165.0, 699.0])
         .with_min_inner_size([1024.0, 614.0])

@@ -36,7 +36,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, area: Rect) {
         let stale = FRAME.lock().ok().and_then(|g| g.as_ref().map(|f| (f.0 - want).abs() > 0.08)).unwrap_or(true);
         if stale && !BUSY.swap(true, Ordering::Relaxed) {
             std::thread::spawn(move || {
-                let png = std::env::temp_dir().join("snapwise-play.png");
+                let png = std::env::temp_dir().join("snapo-play.png");
                 if crate::capture::media::frame(&path, want, &png).is_ok() {
                     if let Ok(image) = image::open(&png) {
                         if let Ok(mut slot) = FRAME.lock() {
@@ -294,7 +294,7 @@ fn export_gif(app: &mut App) {
         *note = "Exporting…".into();
     }
     std::thread::spawn(move || {
-        let dir = std::env::temp_dir().join(format!("snapwise-gif-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("snapo-gif-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::create_dir_all(&dir);
         let ok = crate::capture::media::samples(&path, &dir, 8.0, &ranges, 480).ok().filter(|n| *n > 1).and_then(|n| {

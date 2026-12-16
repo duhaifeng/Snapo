@@ -438,14 +438,6 @@ impl App {
             "lock" => self.toggle_lock(),
             "group" => self.group_selected(),
             "ungroup" => self.ungroup_selected(),
-            "strong-shadow" => {
-                self.style.shadow = true;
-                self.style.shadow_dx = 12.0;
-                self.style.shadow_dy = 8.0;
-                self.style.shadow_blur = 6.0;
-                self.style.shadow_opacity = 70.0;
-                self.restyle_selected();
-            }
             _ => {}
         }
     }

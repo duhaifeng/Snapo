@@ -150,7 +150,6 @@ pub struct Style {
     pub fill: [u8; 4],
     pub width: f32,
     pub opacity: f32,
-    pub shadow: bool,
     pub start_size: f32,
     pub end_size: f32,
     pub corner: f32,
@@ -160,16 +159,6 @@ pub struct Style {
     pub underline: bool,
     pub curved: bool,
     pub dashed: bool,
-    #[serde(default)]
-    pub shadow_dx: f32,
-    #[serde(default)]
-    pub shadow_dy: f32,
-    #[serde(default)]
-    pub shadow_blur: f32,
-    #[serde(default)]
-    pub shadow_opacity: f32,
-    #[serde(default = "default_shadow")]
-    pub shadow_rgba: [u8; 4],
     #[serde(default)]
     pub font_family: u8,
     #[serde(default)]
@@ -184,10 +173,6 @@ fn default_ink() -> [u8; 4] {
     [40, 44, 48, 255]
 }
 
-fn default_shadow() -> [u8; 4] {
-    [0, 0, 0, 170]
-}
-
 impl Default for Style {
     fn default() -> Self {
         Self {
@@ -195,7 +180,6 @@ impl Default for Style {
             fill: [255, 255, 255, 0],
             width: crate::paint::ARROW_STROKE,
             opacity: 100.0,
-            shadow: false,
             start_size: 3.0,
             end_size: 3.0,
             corner: crate::paint::CORNER_RATIO,
@@ -205,11 +189,6 @@ impl Default for Style {
             underline: false,
             curved: false,
             dashed: false,
-            shadow_dx: 8.0,
-            shadow_dy: 8.0,
-            shadow_blur: 6.0,
-            shadow_opacity: 45.0,
-            shadow_rgba: default_shadow(),
             font_family: 0,
             align: 0,
             text_rgba: default_ink(),

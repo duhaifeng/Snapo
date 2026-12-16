@@ -1,4 +1,4 @@
-//! Snapwise's document, history and the actions the window can take.
+//! Snapo's document, history and the actions the window can take.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -20,7 +20,6 @@ pub enum Popup {
     Shape,
     Stamp,
     Color,
-    Shadow,
     Zoom,
     Effects,
     Theme,
@@ -148,6 +147,8 @@ pub struct App {
     pub overlay: Overlay,
     pub scroll_job: Option<ScrollJob>,
     pub video_job: Option<VideoJob>,
+    /// A finished take being closed and joined on a worker thread.
+    pub video_seal: Option<std::sync::mpsc::Receiver<crate::capture::SealOutcome>>,
     pub movie: Option<std::path::PathBuf>,
     pub player: crate::video_edit::Player,
     pub search: String,
@@ -258,6 +259,7 @@ impl App {
             overlay: Overlay::default(),
             scroll_job: None,
             video_job: None,
+            video_seal: None,
             movie: None,
             player: crate::video_edit::Player::idle(),
             search: String::new(),
@@ -346,7 +348,7 @@ impl App {
             }
         }
         crate::menu_bar::install(&mut app);
-        if let Some(steps) = std::env::var_os("SNAPWISE_SCRIPT") {
+        if let Some(steps) = std::env::var_os("SNAPO_SCRIPT") {
             if let Ok(text) = std::fs::read_to_string(steps) {
                 if let Ok(steps) = crate::harness::parse_script(&text) {
                     crate::harness::replay(&mut app, &steps);
@@ -434,6 +436,7 @@ impl App {
             overlay: Overlay::default(),
             scroll_job: None,
             video_job: None,
+            video_seal: None,
             movie: None,
             player: crate::video_edit::Player::idle(),
             search: String::new(),
@@ -538,10 +541,14 @@ impl App {
     }
 
     pub fn restore(&mut self, snap: Snap) {
+        let image_changed = !Arc::ptr_eq(&self.image, &snap.image);
         self.image = snap.image;
         self.marks = snap.marks;
         self.selected = snap.selected;
         self.step_n = snap.step_n;
+        if image_changed {
+            self.note_image();
+        }
         self.bump();
     }
 

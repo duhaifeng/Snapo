@@ -1,4 +1,4 @@
-//! Headless timing for a large picture. `snapwise --bench` prints the average
+//! Headless timing for a large picture. `snapo --bench` prints the average
 //! and the 95th percentile frame time.
 
 use std::time::Instant;

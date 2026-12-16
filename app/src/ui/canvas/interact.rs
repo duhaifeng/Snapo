@@ -233,7 +233,14 @@ fn interact(app: &mut App, ui: &mut egui::Ui, canvas: Rect, view: &View) {
 
     if response.clicked() && matches!(app.tool, Tool::Text | Tool::Step | Tool::Stamp) {
         match app.tool {
-            Tool::Text => place_text(app, image_pt),
+            Tool::Text => {
+                if let Some(id) = text_mark_at(app, image_pt) {
+                    open_text(app, id);
+                } else {
+                    app.finish_editing();
+                    place_text(app, image_pt);
+                }
+            }
             Tool::Step => place_step(app, image_pt),
             Tool::Stamp => place_stamp(app, image_pt),
             _ => {}
@@ -257,7 +264,7 @@ fn interact(app: &mut App, ui: &mut egui::Ui, canvas: Rect, view: &View) {
             .marks
             .iter()
             .find(|m| app.editing == Some(m.id))
-            .map(|m| rect_contains(m.bounds(), image_pt))
+            .map(|m| rect_contains(pad(m.bounds(), 6.0), image_pt))
             .unwrap_or(false);
         if !inside {
             app.finish_editing();
@@ -280,20 +287,41 @@ fn interact(app: &mut App, ui: &mut egui::Ui, canvas: Rect, view: &View) {
     }
 
     if response.double_clicked() {
-        if let Some(id) = top_hit(app, image_pt) {
-            if let Some(mark) = app.marks.iter().find(|m| m.id == id) {
-                let text = match &mark.kind {
-                    MarkKind::Text { text, .. } | MarkKind::Callout { text, .. } => Some(text.clone()),
-                    _ => None,
-                };
-                if let Some(text) = text {
-                    app.editing = Some(id);
-                    app.edit_text = text;
-                    app.push_undo();
-                }
-            }
+        if let Some(id) = text_mark_at(app, image_pt) {
+            open_text(app, id);
         }
     }
+}
+
+fn text_mark_at(app: &App, p: [f32; 2]) -> Option<u64> {
+    app.marks.iter().rev().find_map(|m| {
+        let text = matches!(m.kind, MarkKind::Text { .. } | MarkKind::Callout { .. });
+        if text && rect_contains(pad(m.bounds(), 6.0), p) {
+            Some(m.id)
+        } else {
+            None
+        }
+    })
+}
+
+fn open_text(app: &mut App, id: u64) {
+    if app.editing == Some(id) {
+        app.selected = vec![id];
+        return;
+    }
+    let found = app.marks.iter().find(|m| m.id == id).and_then(|m| match &m.kind {
+        MarkKind::Text { text, .. } | MarkKind::Callout { text, .. } => Some((text.clone(), m.style.clone())),
+        _ => None,
+    });
+    let Some((text, style)) = found else {
+        return;
+    };
+    app.finish_editing();
+    app.editing = Some(id);
+    app.edit_text = text;
+    app.selected = vec![id];
+    app.style = style;
+    app.push_undo();
 }
 
 fn smooth_stroke(pts: &[[f32; 2]]) -> Vec<[f32; 2]> {

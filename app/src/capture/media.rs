@@ -15,7 +15,7 @@ pub struct Info {
 }
 
 fn bin() -> Option<PathBuf> {
-    option_env!("SNAPWISE_MEDIA").map(PathBuf::from).filter(|p| p.is_file())
+    option_env!("SNAPO_MEDIA").map(PathBuf::from).filter(|p| p.is_file())
 }
 
 fn run(args: &[String]) -> Result<String, String> {
@@ -387,7 +387,7 @@ mod tests {
         if which("ffmpeg").is_none() {
             return;
         }
-        let dir = std::env::temp_dir().join(format!("snapwise-media-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("snapo-media-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let clip = dir.join("clip.mov");

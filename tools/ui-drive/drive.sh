@@ -1,7 +1,7 @@
 #!/bin/zsh
-# Drive and photograph the REAL running Snapwise window (macOS). For checking behaviour the way a person would.
-#   tools/ui-drive/drive.sh start              build helper, start app/target/debug/snapwise, print pid
-#   tools/ui-drive/drive.sh shot [file]        save a PNG of the app window (default /tmp/snapwise-win.png)
+# Drive and photograph the REAL running Snapo window (macOS). For checking behaviour the way a person would.
+#   tools/ui-drive/drive.sh start              build helper, start app/target/debug/snapo, print pid
+#   tools/ui-drive/drive.sh shot [file]        save a PNG of the app window (default /tmp/snapo-win.png)
 #   tools/ui-drive/drive.sh screen [file]      save a PNG of the whole main display
 #   tools/ui-drive/drive.sh click|dblclick|rclick|move X Y      window-relative POINTS (egui coordinates)
 #   tools/ui-drive/drive.sh drag X1 Y1 X2 Y2   env STEPS (default 24) and STEP_US (default 0) shape the motion; real users drag fast
@@ -17,9 +17,9 @@
 #   tools/ui-drive/drive.sh --abs ...          X and Y are screen points, not relative to a window
 #       Example: drive.sh --abs click 120 80
 #       --title and --abs can be combined. shot and geom still describe the titled window; --abs only changes click, drag and move.
-# The pid is read from SW_PID, else the first process named snapwise. Needs Accessibility (and Screen Recording for shot/screen).
+# The pid is read from SW_PID, else the first process named snapo. Needs Accessibility (and Screen Recording for shot/screen).
 # Keystrokes go to the FRONT app: run `front` first or they land in the editor you are using.
-# This driver only addresses Snapwise. Do not point it at another application's windows.
+# This driver only addresses Snapo. Do not point it at another application's windows.
 set -e
 HERE=${0:A:h}
 BIN=$HERE/mouse
@@ -33,7 +33,7 @@ while [[ $# -gt 0 && $1 == --* ]]; do
     *) break ;;
   esac
 done
-pid() { echo ${SW_PID:-$(pgrep -x snapwise | head -1)}; }
+pid() { echo ${SW_PID:-$(pgrep -x snapo | head -1)}; }
 geom() {
   local script
   if [[ -n $TITLE ]]; then
@@ -59,15 +59,15 @@ read_geom() {
 }
 pt() { python3 -c "print($1+$2)"; }
 case $1 in
-  start) cd $HERE/../../app && cargo build -q && (./target/debug/snapwise & echo $! ) ;;
+  start) cd $HERE/../../app && cargo build -q && (./target/debug/snapo & echo $! ) ;;
   front) osascript -e "tell application \"System Events\" to set frontmost of (first process whose unix id is $(pid)) to true" ;;
   geom) geom ;;
   shot)
-    file=${2:-/tmp/snapwise-win.png}
+    file=${2:-/tmp/snapo-win.png}
     set -- $(geom); OX=$1; OY=$2; W=$3; H=$4
     /usr/sbin/screencapture -x -R$OX,$OY,$W,$H $file
     ;;
-  screen) /usr/sbin/screencapture -x ${2:-/tmp/snapwise-screen.png} ;;
+  screen) /usr/sbin/screencapture -x ${2:-/tmp/snapo-screen.png} ;;
   click|dblclick|rclick|move) read_geom; $BIN $1 $(pt $OX $2) $(pt $OY $3) ;;
   drag) read_geom; $BIN drag $(pt $OX $2) $(pt $OY $3) $(pt $OX $4) $(pt $OY $5) ;;
   *) $BIN "$@" ;;

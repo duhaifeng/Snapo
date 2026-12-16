@@ -1,5 +1,5 @@
-//! The Snapwise mark: a viewfinder with a spark inside, on a violet-to-cyan
-//! tile. The compact UI mark matches `assets/snapwise.svg` on Linux.
+//! The Snapo mark: a viewfinder with a spark inside, on a violet-to-cyan
+//! tile. The compact UI mark matches `assets/snapo.svg` on Linux.
 //! macOS uses the shaded, inset artwork from `dock.swift`.
 
 use tiny_skia::{
@@ -7,7 +7,7 @@ use tiny_skia::{
     Stroke, Transform,
 };
 
-pub const NAME: &str = "Snapwise";
+pub const NAME: &str = "Snapo";
 pub const BRAND_A: [u8; 3] = [124, 92, 255];
 pub const BRAND_B: [u8; 3] = [34, 195, 238];
 
@@ -107,13 +107,13 @@ fn straight(pixmap: &Pixmap) -> (Vec<u8>, u32) {
 
 /// The mark as an egui texture, drawn once per pixel size.
 pub fn texture(ctx: &egui::Context, px: u32) -> egui::TextureHandle {
-    let id = egui::Id::unique(("snapwise-mark", px));
+    let id = egui::Id::unique(("snapo-mark", px));
     if let Some(tex) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
         return tex;
     }
     let pixmap = render(px);
     let image = egui::ColorImage::from_rgba_premultiplied([px as usize, px as usize], pixmap.data());
-    let tex = ctx.load_texture(format!("snapwise-mark-{px}"), image, egui::TextureOptions::LINEAR);
+    let tex = ctx.load_texture(format!("snapo-mark-{px}"), image, egui::TextureOptions::LINEAR);
     ctx.data_mut(|d| d.insert_temp(id, tex.clone()));
     tex
 }

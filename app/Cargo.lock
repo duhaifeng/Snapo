@@ -3649,7 +3649,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "snapwise"
+name = "snapo"
 version = "0.1.0"
 dependencies = [
  "ab_glyph",

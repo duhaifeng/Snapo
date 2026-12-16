@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# 在 macOS 上把 Snapwise 打成 .app，并压缩成 zip。
+# 在 macOS 上把 Snapo 打成 .app，并压缩成 zip。
 # 截取屏幕时，系统会在首次使用时询问录屏权限。
 # Dock 和安装包共用 dock.swift 图稿，按目标尺寸直接渲染。
 # 用法：./package-mac.sh
-# 产物：dist/Snapwise.app
-#       dist/snapwise_<版本>_macos_<架构>.zip
+# 产物：dist/Snapo.app
+#       dist/snapo_<版本>_macos_<架构>.zip
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -37,14 +37,14 @@ arch=$(uname -m)
 
 printf '正在编译发布版本…\n'
 cargo build --release --locked
-bin="$crate/target/release/snapwise"
+bin="$crate/target/release/snapo"
 
-app="$root/dist/Snapwise.app"
+app="$root/dist/Snapo.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 
-install -m 0755 "$bin" "$app/Contents/MacOS/snapwise"
-strip -x "$app/Contents/MacOS/snapwise" 2>/dev/null || true
+install -m 0755 "$bin" "$app/Contents/MacOS/snapo"
+strip -x "$app/Contents/MacOS/snapo" 2>/dev/null || true
 
 icon_tmp=$(mktemp -d)
 trap 'rm -rf "$icon_tmp"' EXIT
@@ -61,17 +61,17 @@ cat > "$app/Contents/Info.plist" <<EOF
   <key>CFBundleDevelopmentRegion</key>
   <string>zh_CN</string>
   <key>CFBundleDisplayName</key>
-  <string>Snapwise</string>
+  <string>Snapo</string>
   <key>CFBundleExecutable</key>
-  <string>snapwise</string>
+  <string>snapo</string>
   <key>CFBundleIconFile</key>
   <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
-  <string>local.snapwise.app</string>
+  <string>local.snapo.app</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>Snapwise</string>
+  <string>Snapo</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
@@ -91,7 +91,7 @@ if command -v codesign >/dev/null 2>&1; then
   codesign --force --deep --sign - "$app"
 fi
 
-zip="$root/dist/snapwise_${version}_macos_${arch}.zip"
+zip="$root/dist/snapo_${version}_macos_${arch}.zip"
 rm -f "$zip"
 ditto -c -k --keepParent "$app" "$zip"
 printf '已生成 %s\n' "$app"

@@ -15,6 +15,7 @@ impl App {
         for mark in &mut self.marks {
             if ids.contains(&mark.id) {
                 mark.style = style.clone();
+                crate::text_draw::grow_box(mark);
             }
         }
     }
@@ -33,7 +34,7 @@ impl App {
         } else {
             egui::TextureOptions::LINEAR
         };
-        self.tex = Some(ctx.load_texture("snapwise-doc", color, filter));
+        self.tex = Some(ctx.load_texture("snapo-doc", color, filter));
         self.tex_gen = self.image_gen;
         self.tex_nearest = nearest;
     }
@@ -251,7 +252,7 @@ impl App {
         if !ids.iter().any(|id| id == &current) {
             ids.insert(0, current.clone());
         }
-        let memory = self.library.dir.as_os_str() == "snapwise-memory";
+        let memory = self.library.dir.as_os_str() == "snapo-memory";
         ids.retain(|id| memory || id == &current || self.library.image_path(id).is_file());
         ids.truncate(12);
         ids
@@ -485,7 +486,6 @@ impl App {
         self.push_undo();
         let next = match kind {
             "border" => crate::tools::effect_border(&self.image, self.style.rgba, 12),
-            "shadow" => crate::tools::effect_shadow(&self.image),
             "torn" => crate::tools::effect_torn(&self.image),
             "gray" => {
                 let mut image = (*self.image).clone();

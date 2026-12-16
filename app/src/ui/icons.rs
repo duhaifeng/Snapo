@@ -27,6 +27,15 @@ pub fn install(ctx: &egui::Context) {
         headings.insert(0, "DejaVu Bold".into());
     }
     fonts.families.insert(FontFamily::Name("heading".into()), headings);
+    if let Some((bytes, index)) = crate::text_draw::cjk_for_ui() {
+        let data = egui::FontData::from_blob(Arc::new(bytes.to_vec()), index);
+        fonts.font_data.insert("CJK".into(), Arc::new(data));
+        for family in [FontFamily::Proportional, FontFamily::Monospace] {
+            if let Some(list) = fonts.families.get_mut(&family) {
+                list.push("CJK".into());
+            }
+        }
+    }
     let faces: &[(&str, &[u8])] = &[
         ("phosphor", include_bytes!("../../assets/fonts/Phosphor.ttf")),
         ("phosphor-bold", include_bytes!("../../assets/fonts/Phosphor-Bold.ttf")),

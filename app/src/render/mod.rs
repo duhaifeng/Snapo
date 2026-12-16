@@ -20,18 +20,6 @@ fn color_of(mark: &Mark) -> [u8; 4] {
 }
 
 fn draw_mark(image: &mut RgbaImage, mark: &Mark) {
-    if mark.style.shadow && !crate::fx::is_effect(&mark.kind) {
-        let steps = (mark.style.shadow_blur / 2.0).clamp(1.0, 4.0) as i32;
-        for i in 0..steps {
-            let mut ghost = mark.clone();
-            ghost.style.shadow = false;
-            ghost.style.rgba = mark.style.shadow_rgba;
-            ghost.style.opacity = (mark.style.shadow_opacity / steps as f32).clamp(5.0, 100.0);
-            let spread = i as f32 * 0.6;
-            ghost.translate(mark.style.shadow_dx + spread, mark.style.shadow_dy + spread);
-            draw_mark_body(image, &ghost);
-        }
-    }
     draw_mark_body(image, mark);
 }
 
@@ -40,7 +28,7 @@ fn draw_mark_body(image: &mut RgbaImage, mark: &Mark) {
     match &mark.kind {
         MarkKind::Arrow { a, b, bend } => draw_arrow(image, *a, *b, *bend, mark, color),
         MarkKind::Text { rect, text } => {
-            let laid = crate::text_draw::layout(text, &fitted_style(mark, rect, text), rect[2].max(8.0), color);
+            let laid = crate::text_draw::layout(text, &mark.style, rect[2].max(8.0), color);
             crate::text_draw::blit(image, rect[0].round() as i32, rect[1].round() as i32, &laid.image);
         }
         MarkKind::Callout { .. } => {
@@ -182,15 +170,6 @@ fn stroke_ellipse(image: &mut RgbaImage, a: [f32; 2], b: [f32; 2], color: [u8; 4
         paint::line(image, prev.0, prev.1, p.0, p.1, color, mark.style.width);
         prev = p;
     }
-}
-
-fn fitted_style(mark: &Mark, rect: &[f32; 4], text: &str) -> crate::model::Style {
-    let mut style = mark.style.clone();
-    let fitted = paint::fit_font_size(text, rect[2], rect[3], style.font_size);
-    if fitted > 0.0 {
-        style.font_size = fitted.min(style.font_size);
-    }
-    style
 }
 
 fn stamp_glyph(image: &mut RgbaImage, glyph: &str, cx: f32, cy: f32, r: f32, ink: [u8; 4]) {

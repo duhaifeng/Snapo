@@ -1,10 +1,14 @@
 //! Start and stop one screen-recording segment, then join them.
+//!
+//! Stopping a recorder and joining the pieces can take seconds, so none of it
+//! runs on the UI thread. The UI only sends the stop, then polls for the result.
 
 use std::path::PathBuf;
+use std::sync::mpsc::{channel, Receiver};
 
 use super::media::{self, Info};
 use super::screen;
-use super::VideoJob;
+use super::{SealOutcome, VideoJob};
 
 pub fn begin_segment(job: &mut VideoJob) -> Result<(), String> {
     let path = job.dir.join(format!("seg-{:02}.mov", job.next_seg));
@@ -18,38 +22,96 @@ pub fn begin_segment(job: &mut VideoJob) -> Result<(), String> {
     Ok(())
 }
 
+/// Stop the running piece without waiting for it. The recorder is closed on a
+/// worker thread; `collect_closed` picks the finished file up later.
 pub fn end_segment(job: &mut VideoJob) {
-    if let Some(mut child) = job.child.take() {
-        screen::finish_movie(&mut child);
-    }
-    if let Some(t0) = job.run_at.take() {
+    let started = job.run_at.take();
+    if let Some(t0) = started {
         job.accrued += t0.elapsed().as_secs_f64();
     }
-    if let Some(path) = job.current.take() {
+    job.shown = job.accrued;
+    let path = job.current.take();
+    if let Some(mut child) = job.child.take() {
+        let path = path.clone();
+        let started = started.unwrap_or_else(std::time::Instant::now);
+        job.closing.push(std::thread::spawn(move || {
+            let exited = screen::finish_movie(&mut child, started);
+            path.filter(|p| exited && p.is_file())
+        }));
+    } else if let Some(path) = path {
         if path.is_file() {
             job.segments.push(path);
         }
     }
-    job.shown = job.accrued;
 }
 
-/// Join the segments and, when the file runs long, trim it to the timer.
-pub fn seal_movie(segments: &[PathBuf], out: &std::path::Path, recorded: f64) -> Result<(PathBuf, Info), String> {
+/// Move the pieces that have finished closing into `segments`, keeping order.
+pub fn collect_closed(job: &mut VideoJob) {
+    while job.closing.first().is_some_and(|h| h.is_finished()) {
+        let handle = job.closing.remove(0);
+        match handle.join() {
+            Ok(Some(path)) => job.segments.push(path),
+            _ => job.lost += 1,
+        }
+    }
+}
+
+/// True while an earlier piece is still being closed. The next piece must wait,
+/// because two recorders on the same screen at once is what trips the system one.
+pub fn still_closing(job: &VideoJob) -> bool {
+    !job.closing.is_empty()
+}
+
+/// Wait for the recorders, join the pieces and report. Runs on a worker thread.
+pub fn seal_in_background(job: VideoJob) -> Receiver<SealOutcome> {
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let VideoJob { closing, mut segments, final_path, mut lost, .. } = job;
+        for handle in closing {
+            match handle.join() {
+                Ok(Some(path)) => segments.push(path),
+                _ => lost += 1,
+            }
+        }
+        let pieces = segments.len();
+        let result = if segments.is_empty() {
+            Err("The video file was not written. Check Screen Recording permission for Snapo, then try again.".to_string())
+        } else {
+            seal_movie(&segments, &final_path)
+        };
+        if let Ok((path, _)) = &result {
+            for seg in &segments {
+                if seg != path {
+                    let _ = std::fs::remove_file(seg);
+                }
+            }
+        }
+        let _ = tx.send(SealOutcome { result, pieces, lost });
+    });
+    rx
+}
+
+/// Stop the recorders and delete everything the take wrote. Runs on a worker thread.
+pub fn discard_in_background(job: VideoJob) {
+    std::thread::spawn(move || {
+        let VideoJob { closing, segments, dir, .. } = job;
+        for handle in closing {
+            let _ = handle.join();
+        }
+        for path in &segments {
+            let _ = std::fs::remove_file(path);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    });
+}
+
+/// Join the segments into one movie. The recorder's own timing is the truth:
+/// the file is never cut to the on-screen timer, which can only drop the end.
+pub fn seal_movie(segments: &[PathBuf], out: &std::path::Path) -> Result<(PathBuf, Info), String> {
     if let Some(parent) = out.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
     media::join(out, segments)?;
-    let mut info = media::info(out)?;
-    let mut path = out.to_path_buf();
-    if recorded > 0.4 && info.duration > recorded + 0.45 {
-        let trimmed = out.with_file_name("take-trim.mp4");
-        let spec = format!("0.000-{recorded:.3}");
-        if media::export(out, &trimmed, 1.0, &spec, "high").is_ok() {
-            if let Ok(next) = media::info(&trimmed) {
-                info = next;
-                path = trimmed;
-            }
-        }
-    }
-    Ok((path, info))
+    let info = media::info(out)?;
+    Ok((out.to_path_buf(), info))
 }

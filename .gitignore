@@ -17,8 +17,8 @@ investigation.cany/
 # duplicates of capture/ made while gathering the reference
 reference/snagit-*
 tools/ui-drive/mouse
+app/snapo-memory/
 app/snapwise-memory/
-app/framemark-memory/
 app/framemark-memory/
 
 # private reference material of the studied application (screenshots, accessibility trees, per-round check images)

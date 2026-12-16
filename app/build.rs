@@ -16,10 +16,10 @@ fn main() {
         assert!(status.success(), "failed to render the macOS Dock icon");
 
         for (src, name, env) in [
-            ("axwake.swift", "axwake", "SNAPWISE_AXWAKE"),
-            ("displays.swift", "displays", "SNAPWISE_DISPLAYS"),
-            ("scroll.swift", "scroll", "SNAPWISE_SCROLL"),
-            ("media.swift", "media", "SNAPWISE_MEDIA"),
+            ("axwake.swift", "axwake", "SNAPO_AXWAKE"),
+            ("displays.swift", "displays", "SNAPO_DISPLAYS"),
+            ("scroll.swift", "scroll", "SNAPO_SCROLL"),
+            ("media.swift", "media", "SNAPO_MEDIA"),
         ] {
             let out = dir.join(name);
             let status = std::process::Command::new("swiftc")
