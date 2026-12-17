@@ -20,7 +20,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     let mut caps = app.caps.clone();
     let mut menu = app.cap_menu;
-    let mut more = app.cap_more;
     let mut mode = app.capture_mode;
     let mut begin = false;
     let mut closed = false;
@@ -53,7 +52,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 closed = true;
             }
             let full = ui.max_rect();
-            paint_panel(ui, full, &mut caps, &mut menu, &mut more, &mut mode, &mut begin, &mut closed, &mut editor, &mut preferences);
+            paint_panel(ui, full, &mut caps, &mut menu, &mut mode, &mut begin, &mut closed, &mut editor, &mut preferences);
         },
     );
     if let Some(pos) = seen {
@@ -72,7 +71,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         || caps.presets.len() != app.caps.presets.len();
     app.caps = caps;
     app.cap_menu = menu;
-    app.cap_more = more;
     app.capture_mode = mode;
     if changed && app.persist {
         app.caps.save();
@@ -100,7 +98,6 @@ fn paint_panel(
     full: Rect,
     caps: &mut CapturePrefs,
     menu: &mut u8,
-    more: &mut bool,
     mode: &mut CaptureMode,
     begin: &mut bool,
     closed: &mut bool,
@@ -134,7 +131,6 @@ fn paint_panel(
     match mode {
         CaptureMode::Video => video_column(ui, content, caps, menu),
         CaptureMode::Image | CaptureMode::Scroll => image_column(ui, content, caps, menu),
-        CaptureMode::AllInOne => all_column(ui, content, caps, menu, more),
     }
     draw_bar(ui, bar, caps, menu, editor, preferences);
     let close = Rect::from_center_size(body.right_top() + Vec2::new(-18.0, 17.0), Vec2::splat(22.0));
@@ -162,12 +158,11 @@ fn paint_panel(
 
 fn draw_modes(ui: &mut egui::Ui, rail: Rect, mode: &mut CaptureMode) {
     let rows = [
-        (CaptureMode::AllInOne, Icon::Radio),
         (CaptureMode::Image, Icon::Camera),
         (CaptureMode::Video, Icon::Video),
     ];
     let rail = rail.shrink(6.0);
-    let h = rail.height() / 3.0;
+    let h = rail.height() / 2.0;
     for (i, (kind, icon)) in rows.iter().enumerate() {
         let rect = Rect::from_min_size(rail.min + Vec2::new(0.0, i as f32 * h), Vec2::new(rail.width(), h));
         let on = *mode == *kind || (*kind == CaptureMode::Image && *mode == CaptureMode::Scroll);
@@ -225,29 +220,6 @@ fn keycaps(ui: &egui::Ui, center: Pos2) {
             ui.painter().text(rect.center(), Align2::CENTER_CENTER, "S", FontId::new(ui::T11, egui::FontFamily::Proportional), ui::text_strong());
         }
         x += 20.0;
-    }
-}
-
-fn all_column(ui: &mut egui::Ui, area: Rect, caps: &mut CapturePrefs, menu: &mut u8, more: &mut bool) {
-    let button = Rect::from_center_size(area.min + Vec2::new(140.0, 118.0), Vec2::new(148.0, 26.0));
-    let hit = ui.interact(button, Id::unique("cap-more"), Sense::click());
-    ui::control(ui.painter(), button, &hit, *more);
-    ui.painter().text(button.center(), Align2::CENTER_CENTER, if *more { "Fewer options" } else { "More options" }, FontId::proportional(13.0), ui::select());
-    if hit.clicked() {
-        *more = !*more;
-    }
-    if *more {
-        image_column(ui, area, caps, menu);
-    } else {
-        let col = Rect::from_min_max(Pos2::new(area.left() + area.width() * 0.56 + ui::S8, area.top()), area.max);
-        let at = area.min + Vec2::new(28.0, 33.0);
-        ui.painter().text(at, Align2::LEFT_CENTER, "All-in-One", ui::strong(19.0), ui::text_strong());
-        let summary = format!("Selection: {}   ·   Share: {}", caps.selection_label(), caps.share_label());
-        ui.painter().text(at + Vec2::new(0.0, 28.0), Align2::LEFT_CENTER, summary, FontId::proportional(12.0), ui::label());
-        toggle_row(ui, col, 0.0, "Preview in editor", &mut caps.preview, true, "");
-        toggle_row(ui, col, 1.0, "Copy to clipboard", &mut caps.copy, true, "");
-        toggle_row(ui, col, 2.0, "Cursor", &mut caps.cursor, true, "Include the pointer in the picture.");
-        delay_row(ui, col, 3.0, caps, menu);
     }
 }
 

@@ -99,6 +99,7 @@ pub fn line_count(text: &str, style: &Style, max_width: f32) -> usize {
     layout(text, style, max_width, style.rgba).lines
 }
 
+#[cfg(test)]
 pub fn measure_width(text: &str, size: f32, family: u8) -> f32 {
     let Some(faces) = faces() else {
         return size * text.chars().count() as f32 * 0.5;

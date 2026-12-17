@@ -234,7 +234,7 @@ fn sel_zero() -> [f32; 4] {
 /// A still capture goes to the editor when the region drag ends.
 /// Video keeps the record bar, and a panorama still waits for Enter.
 fn release_opens_editor(mode: CaptureMode, selection: Option<[f32; 4]>) -> bool {
-    matches!(mode, CaptureMode::AllInOne | CaptureMode::Image)
+    matches!(mode, CaptureMode::Image)
         && selection.is_some_and(|sel| sel[2] >= 4.0 && sel[3] >= 4.0)
 }
 
@@ -363,7 +363,6 @@ mod tests {
     #[test]
     fn releasing_a_region_opens_the_editor() {
         assert!(release_opens_editor(CaptureMode::Image, Some([10.0, 20.0, 120.0, 80.0])));
-        assert!(release_opens_editor(CaptureMode::AllInOne, Some([0.0, 0.0, 40.0, 40.0])));
         assert!(!release_opens_editor(CaptureMode::Image, Some([0.0, 0.0, 2.0, 80.0])), "a click is not a region");
         assert!(!release_opens_editor(CaptureMode::Image, None));
         assert!(!release_opens_editor(CaptureMode::Video, Some([0.0, 0.0, 200.0, 100.0])), "video keeps the record bar");

@@ -50,6 +50,7 @@ pub fn show(app: &mut App, ui: &egui::Ui, p: &Painter, canvas: Rect) {
             if primary {
                 app.capture_open = true;
                 app.capture_pin = true;
+                app.capture_just_opened = true;
             } else {
                 app.paste_image();
             }

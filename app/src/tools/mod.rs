@@ -125,8 +125,13 @@ pub fn clear_rect(image: &mut RgbaImage, rect: [f32; 4]) {
 
 pub fn crop(image: &RgbaImage, rect: [f32; 4]) -> RgbaImage {
     let (x0, y0, x1, y1) = clamp_rect(image, rect);
-    let w = (x1 - x0).max(1);
-    let h = (y1 - y0).max(1);
+    // An empty clamp at the far edge used to force 1×1 and then read
+    // `get_pixel(_, height)`, which panics. Keep a tiny blank tile instead.
+    if x1 <= x0 || y1 <= y0 || image.width() == 0 || image.height() == 0 {
+        return RgbaImage::from_pixel(1, 1, Rgba([0, 0, 0, 0]));
+    }
+    let w = x1 - x0;
+    let h = y1 - y0;
     let mut out = RgbaImage::new(w, h);
     for y in 0..h {
         for x in 0..w {
@@ -252,5 +257,19 @@ mod tests {
         let cropped = crop(&image, [2.0, 1.0, 2.0, 2.0]);
         assert_eq!(cropped.dimensions(), (2, 2));
         assert_eq!(cropped.get_pixel(0, 0).0, [9, 8, 7, 255]);
+    }
+
+    #[test]
+    fn crop_at_the_far_edge_does_not_panic() {
+        let image = RgbaImage::from_pixel(210, 214, Rgba([1, 2, 3, 255]));
+        // Clamps to an empty strip on the bottom / right edge.
+        let bottom = crop(&image, [35.0, 214.0, 40.0, 10.0]);
+        assert_eq!(bottom.dimensions(), (1, 1));
+        assert_eq!(bottom.get_pixel(0, 0).0, [0, 0, 0, 0]);
+        let right = crop(&image, [210.0, 10.0, 20.0, 20.0]);
+        assert_eq!(right.dimensions(), (1, 1));
+        let last_row = crop(&image, [0.0, 213.0, 10.0, 5.0]);
+        assert_eq!(last_row.dimensions(), (10, 1));
+        assert_eq!(last_row.get_pixel(0, 0).0, [1, 2, 3, 255]);
     }
 }

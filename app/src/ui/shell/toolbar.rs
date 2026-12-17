@@ -23,6 +23,9 @@ fn draw_toolbar(app: &mut App, ui: &mut egui::Ui, bar: Rect) {
     if capture.clicked() {
         app.capture_open = !app.capture_open;
         app.capture_pin = true;
+        if app.capture_open {
+            app.capture_just_opened = true;
+        }
     }
     capture.on_hover_text("Capture  (Ctrl/Cmd Shift S)");
     let create = slot(x + 72.0, 50.0);

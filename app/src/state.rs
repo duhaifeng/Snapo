@@ -121,6 +121,8 @@ pub struct App {
     pub popup_rect: Option<Rect>,
     pub anchor: Option<Rect>,
     pub opened_popup: bool,
+    /// Skip one frame of outside-click dismiss after the Capture panel opens.
+    pub capture_just_opened: bool,
     pub drag: Option<Drag>,
     pub preview: Option<Mark>,
     pub editing: Option<u64>,
@@ -186,7 +188,6 @@ pub struct App {
     pub capture_pin: bool,
     pub caps: crate::capture_prefs::CapturePrefs,
     pub cap_menu: u8,
-    pub cap_more: bool,
 }
 
 impl App {
@@ -229,6 +230,7 @@ impl App {
             popup_rect: None,
             anchor: None,
             opened_popup: false,
+            capture_just_opened: false,
             drag: None,
             preview: None,
             editing: None,
@@ -251,7 +253,7 @@ impl App {
             persist: screenshot.is_none(),
             thumbs: HashMap::new(),
             capture_open: false,
-            capture_mode: CaptureMode::AllInOne,
+            capture_mode: CaptureMode::Image,
             delay_secs: 0,
             copy_after: false,
             cursor_mark: false,
@@ -296,7 +298,6 @@ impl App {
             capture_pin: true,
             caps: crate::capture_prefs::CapturePrefs::default(),
             cap_menu: 0,
-            cap_more: false,
         };
         if screenshot.is_some() {
             app.current_id = "current".into();
@@ -410,6 +411,7 @@ impl App {
             popup_rect: None,
             anchor: None,
             opened_popup: false,
+            capture_just_opened: false,
             drag: None,
             preview: None,
             editing: None,
@@ -428,7 +430,7 @@ impl App {
             persist: false,
             thumbs: HashMap::new(),
             capture_open: false,
-            capture_mode: CaptureMode::AllInOne,
+            capture_mode: CaptureMode::Image,
             delay_secs: 0,
             copy_after: false,
             cursor_mark: false,
@@ -473,7 +475,6 @@ impl App {
             capture_pin: true,
             caps: crate::capture_prefs::CapturePrefs::default(),
             cap_menu: 0,
-            cap_more: false,
         }
     }
 

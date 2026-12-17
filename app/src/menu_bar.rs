@@ -39,6 +39,7 @@ pub fn poll(app: &mut App, ctx: &egui::Context) {
             app.capture_open = !app.capture_open;
             if app.capture_open {
                 app.capture_pin = true;
+                app.capture_just_opened = true;
             }
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);

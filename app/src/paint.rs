@@ -12,7 +12,6 @@ pub const ARROW_STROKE: f32 = 10.0;
 pub const RECT_STROKE: f32 = 5.0;
 pub const CORNER_RATIO: f32 = 0.25;
 pub const LABEL_SIZE: f32 = 24.0;
-pub const TEXT_FILL: f32 = 0.75;
 pub const ARROW_CONTROL_X: f32 = 0.9;
 pub const ARROW_CONTROL_MIN: f32 = 0.6;
 pub const ARROW_CONTROL_MAX: f32 = 0.95;
@@ -177,19 +176,6 @@ pub fn bezier_points(a: (f32, f32), control: (f32, f32), b: (f32, f32), steps: u
         .collect()
 }
 
-pub fn fit_font_size(text: &str, area_w: f32, area_h: f32, base: f32) -> f32 {
-    if area_w <= 0.0 || area_h <= 0.0 || text.is_empty() {
-        return 0.0;
-    }
-    let measured = crate::text_draw::measure_width(text, base, 0).max(base);
-    let ratio = (measured / (area_w * TEXT_FILL)).max(measured / (area_h * TEXT_FILL));
-    if ratio <= 0.0 {
-        0.0
-    } else {
-        (base / ratio).floor()
-    }
-}
-
 pub fn save_png(image: &RgbaImage, path: &str, fraction: f32) -> image::ImageResult<()> {
     if let Some(parent) = std::path::Path::new(path).parent() {
         let _ = std::fs::create_dir_all(parent);
@@ -231,6 +217,22 @@ pub fn with_alpha(color: [u8; 4], opacity_percent: f32) -> [u8; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Fill factor from the label-sizing formula in MECHANICS.md.
+    const TEXT_FILL: f32 = 0.75;
+
+    fn fit_font_size(text: &str, area_w: f32, area_h: f32, base: f32) -> f32 {
+        if area_w <= 0.0 || area_h <= 0.0 || text.is_empty() {
+            return 0.0;
+        }
+        let measured = crate::text_draw::measure_width(text, base, 0).max(base);
+        let ratio = (measured / (area_w * TEXT_FILL)).max(measured / (area_h * TEXT_FILL));
+        if ratio <= 0.0 {
+            0.0
+        } else {
+            (base / ratio).floor()
+        }
+    }
 
     #[test]
     fn control_point_stays_inside_the_known_range() {

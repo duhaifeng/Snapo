@@ -562,7 +562,6 @@ pub enum TrayTab {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CaptureMode {
-    AllInOne,
     Image,
     Video,
     Scroll,
@@ -571,7 +570,6 @@ pub enum CaptureMode {
 impl CaptureMode {
     pub fn label(self) -> &'static str {
         match self {
-            CaptureMode::AllInOne => "All-in-One",
             CaptureMode::Image => "Image",
             CaptureMode::Video => "Video",
             CaptureMode::Scroll => "Panorama",
