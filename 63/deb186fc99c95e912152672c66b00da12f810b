@@ -1,0 +1,43 @@
+app/src/tools/mod.rs
+  s_c586f1e662d8f1::t_fe79fb0979bc3c 128-134
+  s_c586f1e662d8f1::t_fffb4a26ac1216 261-274
+app/src/ui/overlay.rs
+  s_c586f1e662d8f1::t_976d320e834639 237
+app/src/menu_bar.rs
+  s_c586f1e662d8f1::t_9022a90451793e 42
+app/src/ui/shell/toolbar.rs
+  s_c586f1e662d8f1::t_a37002a04860d9 26-28
+app/src/ui/shell.rs
+  s_c586f1e662d8f1::t_a9abbbfcd9e327 121-127
+app/src/state.rs
+  s_c586f1e662d8f1::t_2b6ab1e39d5060 414,433
+  s_c586f1e662d8f1::t_3867421ec78ca0 233,256
+  s_c586f1e662d8f1::t_6c23d3a6f19961 124-125
+app/src/ui/capture_panel.rs
+  s_c586f1e662d8f1::t_b4208b28047a14 55
+  s_c586f1e662d8f1::t_54d926c0b069e0 165
+app/src/ui/welcome.rs
+  s_c586f1e662d8f1::t_eb623ef09540aa 53
+app/src/paint.rs
+  s_c586f1e662d8f1::t_03fe8920a6a8a5 221-236
+app/src/ui/icons.rs
+  s_c586f1e662d8f1::t_a1b823bb8bbab8 244
+app/src/text_draw.rs
+  s_c586f1e662d8f1::t_f156bf7bca5883 102
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "63deb186fc99c95e912152672c66b00da12f810b",
+  "prompts": {},
+  "sessions": {
+    "s_c586f1e662d8f1": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "7d8ccc1d-a114-496d-9960-9cabd21fcc78",
+        "model": "default"
+      },
+      "human_author": "duhaifeng <duhaifeng@jd.com>"
+    }
+  }
+}
