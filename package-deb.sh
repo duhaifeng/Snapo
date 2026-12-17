@@ -31,7 +31,7 @@ if [ -z "${DEB_MAINTAINER:-}" ]; then
 fi
 
 # egui 的窗口和 OpenGL 需要这些系统库。截图本身调用系统工具，不在这里编译。
-build_deps='build-essential ca-certificates dpkg-dev file binutils pkg-config libgl1-mesa-dev libegl1-mesa-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libxkbcommon-dev libwayland-dev libxcb1-dev'
+build_deps='build-essential ca-certificates dpkg-dev file binutils pkg-config libgl1-mesa-dev libegl1-mesa-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libxkbcommon-dev libwayland-dev libxcb1-dev libgtk-3-dev'
 
 install_build_deps() {
   if [ "$(id -u)" -ne 0 ]; then
@@ -128,7 +128,8 @@ EOF
   fi
   # 录像直接调用 /usr/bin/ffmpeg 和 ffprobe。它们不是链接进二进制的动态库，
   # dpkg-shlibdeps 查不到，所以必须写进 Depends，apt 安装 deb 时才会自动装上。
-  depends="$shlibs, ffmpeg"
+  # 顶栏图标用 AppIndicator，运行时 dlopen，链接信息里同样没有。
+  depends="$shlibs, ffmpeg, libayatana-appindicator3-1 | libappindicator3-1"
 
   installed_size=$(du -sk "$stage" | awk '{print $1}')
   cat > "$stage/DEBIAN/control" <<EOF

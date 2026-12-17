@@ -342,13 +342,12 @@ mod tests {
         let mut clock = 0.0;
         app.screenshot = Some("preview.png".into());
         click(&ctx, &mut app, &mut clock, Pos2::new(393.0, 415.0));
-        assert!(app.capture_open);
         assert!(app.marks.is_empty());
         assert!(app.flat().pixels().all(|pixel| pixel.0[3] == 0));
-        app.capture_open = false;
+        assert!(!app.arm_capture, "the welcome button does not grab the screen during a screenshot run");
         app.new_blank();
         click(&ctx, &mut app, &mut clock, Pos2::new(393.0, 415.0));
-        assert!(!app.capture_open, "a new transparent picture is editable, not the launch screen");
+        assert!(!app.arm_capture, "a new transparent picture is editable, not the launch screen");
     }
 
     #[test]

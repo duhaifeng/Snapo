@@ -115,6 +115,19 @@ impl App {
         self.library.upsert(item, &bytes, &[], &self.style);
     }
 
+    /// The newest saved screenshot or recording becomes the open document.
+    /// An empty library leaves the welcome picture in place.
+    pub fn open_latest_capture(&mut self) -> bool {
+        let Some(id) = self.library.items.first().map(|it| it.id.clone()) else {
+            return false;
+        };
+        let opened = self.load_id(&id);
+        if opened {
+            self.dirty = false;
+        }
+        opened
+    }
+
     pub fn load_id(&mut self, id: &str) -> bool {
         let Some(path) = self.persist.then(|| self.library.image_path(id)) else {
             return false;

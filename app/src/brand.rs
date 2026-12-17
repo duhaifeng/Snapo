@@ -41,7 +41,41 @@ pub fn render(px: u32) -> Pixmap {
     let mut white = Paint::default();
     white.anti_alias = true;
     white.set_color_rgba8(255, 255, 255, 255);
+    draw_mark(&mut pixmap, &white, 64.0, 0.0, t);
+    pixmap
+}
 
+/// Straight RGBA of the menu-bar glyph. No colour tile: macOS treats the
+/// black ink as a template and tints it for the light or dark menu bar.
+/// Ubuntu draws the same shape in white, which reads on a dark top panel.
+pub fn tray_icon_rgba(px: u32) -> (Vec<u8>, u32) {
+    let ink = if cfg!(target_os = "macos") { [0, 0, 0] } else { [255, 255, 255] };
+    straight(&menu_glyph(px.max(16), ink))
+}
+
+fn menu_glyph(px: u32, ink: [u8; 3]) -> Pixmap {
+    let mut pixmap = Pixmap::new(px, px).expect("a non-empty icon");
+    // The viewfinder sits inside the 1024 mark. Scale it up so an 18-point
+    // status icon has the same weight as the other menu-bar symbols.
+    let span = 648.0;
+    let fit = 0.88 * UNIT / span;
+    let c = UNIT * 0.5;
+    let s = px as f32 / UNIT;
+    let t = Transform::identity()
+        .pre_scale(s, s)
+        .pre_translate(c, c)
+        .pre_scale(fit, fit)
+        .pre_translate(-c, -c);
+    let mut paint = Paint::default();
+    paint.anti_alias = true;
+    paint.set_color_rgba8(ink[0], ink[1], ink[2], 255);
+    // A real arc, not a round line-join. The join is only half a stroke wide,
+    // so at 18 points the corner still reads as a right angle.
+    draw_mark(&mut pixmap, &paint, 80.0, 154.0, t);
+    pixmap
+}
+
+fn draw_mark(pixmap: &mut Pixmap, paint: &Paint, stroke_width: f32, corner_radius: f32, t: Transform) {
     let mut corners = PathBuilder::new();
     for (a, b, c) in [
         ((232.0, 400.0), (232.0, 232.0), (400.0, 232.0)),
@@ -49,20 +83,17 @@ pub fn render(px: u32) -> Pixmap {
         ((792.0, 624.0), (792.0, 792.0), (624.0, 792.0)),
         ((400.0, 792.0), (232.0, 792.0), (232.0, 624.0)),
     ] {
-        corners.move_to(a.0, a.1);
-        corners.line_to(b.0, b.1);
-        corners.line_to(c.0, c.1);
+        rounded_corner(&mut corners, a, b, c, corner_radius);
     }
     let corners = corners.finish().expect("corner path");
-    let stroke = Stroke { width: 64.0, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Stroke::default() };
-    pixmap.stroke_path(&corners, &white, &stroke, t, None);
+    let stroke = Stroke { width: stroke_width, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Stroke::default() };
+    pixmap.stroke_path(&corners, paint, &stroke, t, None);
 
     let mut sparks = PathBuilder::new();
     spark(&mut sparks, 512.0, 512.0, 168.0);
     spark(&mut sparks, 664.0, 360.0, 56.0);
     let sparks = sparks.finish().expect("spark path");
-    pixmap.fill_path(&sparks, &white, FillRule::Winding, t, None);
-    pixmap
+    pixmap.fill_path(&sparks, paint, FillRule::Winding, t, None);
 }
 
 pub fn app_icon() -> egui::IconData {
@@ -168,6 +199,31 @@ fn rounded_square(pb: &mut PathBuilder, x: f32, y: f32, size: f32, r: f32) {
     pb.close();
 }
 
+/// One viewfinder bracket. `b` is the outer corner, `a` and `c` the arm ends.
+/// `radius` 0 keeps the right angle used by the dock mark.
+fn rounded_corner(pb: &mut PathBuilder, a: (f32, f32), b: (f32, f32), c: (f32, f32), radius: f32) {
+    let (abx, aby) = (a.0 - b.0, a.1 - b.1);
+    let (cbx, cby) = (c.0 - b.0, c.1 - b.1);
+    let ab_len = (abx * abx + aby * aby).sqrt();
+    let cb_len = (cbx * cbx + cby * cby).sqrt();
+    let radius = radius.min(ab_len * 0.92).min(cb_len * 0.92);
+    if radius < 1.0 {
+        pb.move_to(a.0, a.1);
+        pb.line_to(b.0, b.1);
+        pb.line_to(c.0, c.1);
+        return;
+    }
+    let (ux, uy) = (abx / ab_len, aby / ab_len);
+    let (vx, vy) = (cbx / cb_len, cby / cb_len);
+    let p1 = (b.0 + ux * radius, b.1 + uy * radius);
+    let p2 = (b.0 + vx * radius, b.1 + vy * radius);
+    let k = 0.552_284_8 * radius;
+    pb.move_to(a.0, a.1);
+    pb.line_to(p1.0, p1.1);
+    pb.cubic_to(p1.0 - ux * k, p1.1 - uy * k, p2.0 - vx * k, p2.1 - vy * k, p2.0, p2.1);
+    pb.line_to(c.0, c.1);
+}
+
 /// A four-point star with curved, pinched sides.
 fn spark(pb: &mut PathBuilder, cx: f32, cy: f32, r: f32) {
     let a = r * 0.07;
@@ -197,6 +253,25 @@ mod tests {
         assert_eq!((0..512).find(|&x| solid(x)), Some(51));
         assert_eq!((0..512).rfind(|&x| solid(x)), Some(460));
         assert!(pixel(256, 470)[3] > 0, "shadow below the tile");
+    }
+
+    #[test]
+    fn the_tray_icon_is_a_flat_menu_bar_glyph() {
+        let (rgba, side) = super::tray_icon_rgba(32);
+        assert_eq!(rgba.len(), (side * side * 4) as usize);
+        assert_eq!(rgba[3], 0, "the menu-bar glyph keeps a clear margin");
+        let mid = ((16 * side + 16) * 4) as usize;
+        let ink = if cfg!(target_os = "macos") { [0, 0, 0, 255] } else { [255, 255, 255, 255] };
+        assert_eq!(&rgba[mid..mid + 4], &ink, "the spark is flat ink, not the dock gradient");
+        let top = ((2 * side + side / 2) * 4) as usize;
+        assert_eq!(rgba[top + 3], 0, "there is no colour tile behind the glyph");
+        for px in rgba.chunks(4) {
+            assert_eq!(px[0], px[1], "a menu-bar icon is monochrome");
+            assert_eq!(px[1], px[2], "a menu-bar icon is monochrome");
+        }
+        let alpha = |x: u32, y: u32| rgba[((y * side + x) * 4 + 3) as usize];
+        assert_eq!(alpha(3, 3), 0, "the right-angle vertex is cut off by the arc");
+        assert!(alpha(6, 6) > 200, "the corner arc is filled");
     }
 
     #[test]

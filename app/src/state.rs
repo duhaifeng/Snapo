@@ -25,6 +25,8 @@ pub enum Popup {
     Theme,
     Help,
     Context,
+    /// Default still mode: region, window, or scrolling.
+    ShotMode,
 }
 
 #[derive(Clone)]
@@ -49,6 +51,8 @@ pub struct Overlay {
     pub windows: Vec<([f32; 4], String)>,
     pub error: String,
     pub mode: CaptureMode,
+    /// Window capture: a click on the outlined window takes that window.
+    pub pick_window: bool,
     pub preset: Option<[f32; 2]>,
     pub result: Option<OverlayDone>,
     pub grabs: Vec<crate::capture::screen::DisplayGrab>,
@@ -74,6 +78,7 @@ impl Default for Overlay {
             windows: Vec::new(),
             error: String::new(),
             mode: CaptureMode::Image,
+            pick_window: false,
             preset: None,
             result: None,
             grabs: Vec::new(),
@@ -121,8 +126,6 @@ pub struct App {
     pub popup_rect: Option<Rect>,
     pub anchor: Option<Rect>,
     pub opened_popup: bool,
-    /// Skip one frame of outside-click dismiss after the Capture panel opens.
-    pub capture_just_opened: bool,
     pub drag: Option<Drag>,
     pub preview: Option<Mark>,
     pub editing: Option<u64>,
@@ -140,7 +143,6 @@ pub struct App {
     pub current_id: String,
     pub persist: bool,
     pub thumbs: HashMap<String, TextureHandle>,
-    pub capture_open: bool,
     pub capture_mode: CaptureMode,
     pub delay_secs: u32,
     pub copy_after: bool,
@@ -184,8 +186,6 @@ pub struct App {
     pub arm_capture: bool,
     pub shoot_wait: u32,
     pub editor_home: Option<Pos2>,
-    pub capture_pos: Option<Pos2>,
-    pub capture_pin: bool,
     pub caps: crate::capture_prefs::CapturePrefs,
     pub cap_menu: u8,
 }
@@ -230,7 +230,6 @@ impl App {
             popup_rect: None,
             anchor: None,
             opened_popup: false,
-            capture_just_opened: false,
             drag: None,
             preview: None,
             editing: None,
@@ -252,7 +251,6 @@ impl App {
             current_id: String::new(),
             persist: screenshot.is_none(),
             thumbs: HashMap::new(),
-            capture_open: false,
             capture_mode: CaptureMode::Image,
             delay_secs: 0,
             copy_after: false,
@@ -294,8 +292,6 @@ impl App {
             arm_capture: false,
             shoot_wait: 0,
             editor_home: None,
-            capture_pos: None,
-            capture_pin: true,
             caps: crate::capture_prefs::CapturePrefs::default(),
             cap_menu: 0,
         };
@@ -312,9 +308,9 @@ impl App {
                 duration: 0.0,
                 video: String::new(),
             });
-        } else {
-            // A normal launch opens the blank reference picture, not whichever
-            // capture was saved last. Older pictures stay in the library.
+        } else if !app.open_latest_capture() {
+            // No saved screenshot or recording yet, so the welcome picture stays.
+            // Do not write that blank into the library.
             app.doc_name = "2026-11-25_18-36-35".into();
             app.image = Arc::new(RgbaImage::new(750, 600));
             app.scale = 2;
@@ -322,7 +318,6 @@ impl App {
             app.zoom = 0.72;
             app.pan = Vec2::ZERO;
             app.tool = Tool::Arrow;
-            app.capture_open = false;
             if let Some(existing) = app
                 .library
                 .items
@@ -331,7 +326,6 @@ impl App {
             {
                 app.current_id = existing.id.clone();
             } else {
-                // Do not write the blank reference into the person's library.
                 app.current_id = "current".into();
             }
         }
@@ -411,7 +405,6 @@ impl App {
             popup_rect: None,
             anchor: None,
             opened_popup: false,
-            capture_just_opened: false,
             drag: None,
             preview: None,
             editing: None,
@@ -429,7 +422,6 @@ impl App {
             current_id: "current".into(),
             persist: false,
             thumbs: HashMap::new(),
-            capture_open: false,
             capture_mode: CaptureMode::Image,
             delay_secs: 0,
             copy_after: false,
@@ -471,8 +463,6 @@ impl App {
             arm_capture: false,
             shoot_wait: 0,
             editor_home: None,
-            capture_pos: None,
-            capture_pin: true,
             caps: crate::capture_prefs::CapturePrefs::default(),
             cap_menu: 0,
         }

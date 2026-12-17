@@ -1,5 +1,5 @@
 use super::{click, drag, drag_one_frame, frame_once, key_press, right_click, step, type_text};
-use crate::model::{MarkKind, Tool};
+use crate::model::{CaptureMode, MarkKind, Tool};
 use crate::state::App;
 use egui::{Context, Event, Key, Modifiers, PointerButton, Pos2, Vec2};
 use image::Rgba;
@@ -380,6 +380,68 @@ fn menu_commands_follow_the_same_path_as_shortcuts() {
 }
 
 #[test]
+fn status_menu_starts_window_region_scroll_and_record() {
+    let mut app = App::for_test();
+    app.persist = true;
+    assert!(app.start_status_capture(crate::menu_bar::STATUS_WINDOW));
+    assert!(app.arm_capture);
+    assert_eq!(app.capture_mode, CaptureMode::Image);
+    assert_eq!(app.caps.selection, 1);
+    assert!(app.overlay.pick_window, "a window shot is taken by clicking the outlined window");
+
+    assert!(app.start_status_capture(crate::menu_bar::STATUS_REGION));
+    assert_eq!(app.capture_mode, CaptureMode::Image);
+    assert_eq!(app.caps.selection, 0);
+    assert!(!app.overlay.pick_window);
+
+    assert!(app.start_status_capture(crate::menu_bar::STATUS_SCROLL));
+    assert_eq!(app.capture_mode, CaptureMode::Scroll);
+    assert_eq!(app.caps.selection, 3);
+    assert!(!app.overlay.pick_window);
+
+    assert!(app.start_status_capture(crate::menu_bar::STATUS_RECORD));
+    assert_eq!(app.capture_mode, CaptureMode::Video);
+    assert_eq!(app.caps.selection, 3, "a region recording leaves the still mode alone");
+    assert!(app.overlay.preset.is_none());
+    assert!(app.arm_capture);
+    assert!(!app.overlay.pick_window);
+
+    app.arm_capture = false;
+    assert!(!app.start_status_capture("zoom-in"), "the status menu does not steal system-menu commands");
+    assert!(!app.arm_capture);
+}
+
+#[test]
+fn the_screenshot_menu_changes_the_default_mode() {
+    let (ctx, mut app, mut clock) = fresh();
+    click(&ctx, &mut app, &mut clock, Pos2::new(178.0, 62.5));
+    assert!(app.popup == crate::state::Popup::ShotMode);
+    click(&ctx, &mut app, &mut clock, Pos2::new(210.0, 137.0));
+    assert!(app.popup == crate::state::Popup::None);
+    assert_eq!(app.caps.selection, 1);
+    assert_eq!(app.caps.shot_mode_label(), "Window screenshot");
+    assert!(!app.arm_capture, "picking a default mode does not start a capture");
+}
+
+#[test]
+fn the_screenshot_button_uses_the_saved_mode() {
+    let mut app = App::for_test();
+    app.set_shot_mode(1);
+    app.start_still();
+    assert_eq!(app.caps.selection, 1);
+    assert_eq!(app.capture_mode, CaptureMode::Image);
+    assert!(!app.arm_capture);
+    app.set_shot_mode(3);
+    app.start_still();
+    assert_eq!(app.capture_mode, CaptureMode::Scroll);
+    app.start_video();
+    assert_eq!(app.capture_mode, CaptureMode::Video);
+    app.set_shot_mode(0);
+    assert_eq!(app.caps.selection, 0);
+    assert_eq!(app.capture_mode, CaptureMode::Video, "choosing a still mode does not start a recording");
+}
+
+#[test]
 fn global_hotkey_reports_the_platform_result() {
     let mut app = App::for_test();
     crate::menu_bar::install(&mut app);
@@ -648,6 +710,59 @@ fn deleting_a_library_item_can_be_undone() {
     app.library.purge_trash(&trashed.id);
     assert!(!dir.join("trash").join(format!("{id}.png")).exists(), "expiry removes the file for good");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn launch_selects_the_newest_screenshot_or_recording() {
+    let dir = std::env::temp_dir().join(format!("snapo-latest-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut app = App::for_test();
+    app.persist = true;
+    app.library = crate::library::Library::in_dir(dir.clone());
+    let older = image::RgbaImage::from_pixel(4, 4, Rgba([1, 2, 3, 255]));
+    let newer = image::RgbaImage::from_pixel(6, 5, Rgba([9, 8, 7, 255]));
+    app.library.upsert(
+        crate::library::Item {
+            id: "older-shot".into(),
+            name: "older".into(),
+            created: 10,
+            tags: Vec::new(),
+            width: 4,
+            height: 4,
+            scale: 1,
+            duration: 0.0,
+            video: String::new(),
+        },
+        &crate::render::png_bytes(&older),
+        &[],
+        &crate::model::Style::default(),
+    );
+    app.library.upsert(
+        crate::library::Item {
+            id: "newer-take".into(),
+            name: "newer take".into(),
+            created: 20,
+            tags: Vec::new(),
+            width: 6,
+            height: 5,
+            scale: 1,
+            duration: 4.0,
+            video: "missing.mp4".into(),
+        },
+        &crate::render::png_bytes(&newer),
+        &[],
+        &crate::model::Style::default(),
+    );
+    assert!(app.open_latest_capture());
+    assert_eq!(app.current_id, "newer-take");
+    assert_eq!(app.doc_name, "newer take");
+    assert_eq!(app.image.dimensions(), (6, 5));
+    assert!(!app.dirty, "opening a saved capture is not an unsaved edit");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let mut empty = App::for_test();
+    empty.persist = true;
+    assert!(!empty.open_latest_capture(), "a fresh library keeps the welcome picture");
 }
 
 #[test]

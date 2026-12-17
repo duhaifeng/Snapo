@@ -101,7 +101,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 
     draw_popups(app, ui);
-    crate::ui::capture_panel::show(app, ui);
     crate::ui::overlay::show(app, ui);
     crate::ui::video_chrome::show(app, ui);
     scroll_bar(app, ui, screen);
@@ -117,13 +116,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 app.popup_rect = None;
             }
         }
-    }
-    // Capture is a separate viewport: a click on this window means "elsewhere".
-    if app.capture_just_opened {
-        app.capture_just_opened = false;
-    } else if app.capture_open && ui.input(|i| i.pointer.any_click()) {
-        app.capture_open = false;
-        app.cap_menu = 0;
     }
 }
 

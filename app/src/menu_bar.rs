@@ -1,12 +1,21 @@
-//! The system menu and the background shortcut. Both call the same commands
-//! as the toolbar. If the operating system refuses the shortcut, the Capture
-//! panel says so.
+//! The system menu, the background shortcut, and the resident status icon.
+//! The menu and the shortcut call the same commands as the toolbar. The
+//! status icon stays in the macOS menu bar and the Ubuntu top panel; its
+//! menu starts a capture directly. Screenshot options live in Preferences.
 
-use std::sync::OnceLock;
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use muda::accelerator::{Accelerator, Code, Modifiers};
 use muda::{Menu, MenuEvent, MenuItem, Submenu};
 
+pub const STATUS_WINDOW: &str = "tray-shot-window";
+pub const STATUS_REGION: &str = "tray-shot-region";
+pub const STATUS_SCROLL: &str = "tray-shot-scroll";
+pub const STATUS_RECORD: &str = "tray-record-region";
+
+use crate::i18n::{t, Key};
 use crate::state::App;
 
 pub fn install(app: &mut App) {
@@ -26,21 +35,22 @@ pub fn install(app: &mut App) {
 }
 
 pub fn poll(app: &mut App, ctx: &egui::Context) {
-    while let Ok(event) = MenuEvent::receiver().try_recv() {
-        let id = event.id.0;
-        if id == "copy-flat" {
-            app.copy_all(ctx);
-        } else {
-            app.perform(&id);
+    ensure_status_item(app, ctx);
+    // Ubuntu delivers status-menu clicks on the GTK context. Winit does not
+    // pump that context, so a short wake keeps the icon's menu live.
+    #[cfg(target_os = "linux")]
+    if TRAY_ON.load(Ordering::Acquire) {
+        while gtk::events_pending() {
+            gtk::main_iteration_do(false);
         }
+        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+    }
+    for id in drain_menu_ids() {
+        dispatch(app, ctx, &id);
     }
     while let Ok(event) = global_hotkey::GlobalHotKeyEvent::receiver().try_recv() {
         if event.state == global_hotkey::HotKeyState::Pressed {
-            app.capture_open = !app.capture_open;
-            if app.capture_open {
-                app.capture_pin = true;
-                app.capture_just_opened = true;
-            }
+            app.start_still();
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
@@ -60,59 +70,59 @@ fn item(id: &str, text: &str, shortcut: Option<Accelerator>) -> MenuItem {
 
 fn install_menu() {
     let file = vec![
-        item("paste-image", "New from Clipboard", None),
-        item("new", "New", accel(Code::KeyN)),
-        item("save", "Save", accel(Code::KeyS)),
-        item("save-as", "Save As", None),
-        item("export", "Export", accel(Code::KeyE)),
-        item("copy-flat", "Copy Flattened", None),
-        item("close", "Close", accel(Code::KeyW)),
+        item("paste-image", t(Key::NewFromClipboard), None),
+        item("new", t(Key::New), accel(Code::KeyN)),
+        item("save", t(Key::Save), accel(Code::KeyS)),
+        item("save-as", t(Key::SaveAs), None),
+        item("export", t(Key::Export), accel(Code::KeyE)),
+        item("copy-flat", t(Key::CopyFlattened), None),
+        item("close", t(Key::Close), accel(Code::KeyW)),
     ];
     let edit = vec![
-        item("undo", "Undo", accel(Code::KeyZ)),
-        item("redo", "Redo", Some(Accelerator::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::KeyZ))),
-        item("cut", "Cut", accel(Code::KeyX)),
-        item("copy", "Copy", accel(Code::KeyC)),
-        item("paste", "Paste", accel(Code::KeyV)),
-        item("duplicate", "Duplicate", accel(Code::KeyD)),
-        item("delete", "Delete", None),
-        item("select-all", "Select All", accel(Code::KeyA)),
+        item("undo", t(Key::Undo), accel(Code::KeyZ)),
+        item("redo", t(Key::Redo), Some(Accelerator::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::KeyZ))),
+        item("cut", t(Key::Cut), accel(Code::KeyX)),
+        item("copy", t(Key::Copy), accel(Code::KeyC)),
+        item("paste", t(Key::Paste), accel(Code::KeyV)),
+        item("duplicate", t(Key::Duplicate), accel(Code::KeyD)),
+        item("delete", t(Key::Delete), None),
+        item("select-all", t(Key::SelectAll), accel(Code::KeyA)),
     ];
     let view = vec![
-        item("zoom-in", "Zoom In", Some(Accelerator::new(Some(Modifiers::SUPER), Code::Equal))),
-        item("zoom-out", "Zoom Out", accel(Code::Minus)),
-        item("fit", "Zoom to Fit", accel(Code::Digit0)),
-        item("actual", "Actual Size", accel(Code::Digit1)),
+        item("zoom-in", t(Key::ZoomIn), Some(Accelerator::new(Some(Modifiers::SUPER), Code::Equal))),
+        item("zoom-out", t(Key::ZoomOut), accel(Code::Minus)),
+        item("fit", t(Key::ZoomFit), accel(Code::Digit0)),
+        item("actual", t(Key::ActualSize), accel(Code::Digit1)),
     ];
     let image = vec![
-        item("crop", "Crop", None),
-        item("resize", "Resize Canvas", None),
-        item("flip-h", "Flip Horizontal", None),
-        item("flip-v", "Flip Vertical", None),
-        item("rotate", "Rotate", None),
+        item("crop", t(Key::Crop), None),
+        item("resize", t(Key::ResizeCanvas), None),
+        item("flip-h", t(Key::FlipH), None),
+        item("flip-v", t(Key::FlipV), None),
+        item("rotate", t(Key::Rotate), None),
     ];
     let tools = vec![
-        item("align-left", "Align Left", None),
-        item("align-center", "Align Center", None),
-        item("align-right", "Align Right", None),
-        item("distribute-h", "Distribute", None),
-        item("front", "Bring to Front", None),
-        item("to-back", "Send to Back", None),
-        item("group", "Group", None),
-        item("ungroup", "Ungroup", None),
-        item("lock", "Lock", None),
+        item("align-left", t(Key::AlignLeft), None),
+        item("align-center", t(Key::AlignCenter), None),
+        item("align-right", t(Key::AlignRight), None),
+        item("distribute-h", t(Key::Distribute), None),
+        item("front", t(Key::BringFront), None),
+        item("to-back", t(Key::SendBack), None),
+        item("group", t(Key::Group), None),
+        item("ungroup", t(Key::Ungroup), None),
+        item("lock", t(Key::Lock), None),
     ];
-    let window = vec![item("prefs", "Preferences", None)];
-    let help = vec![item("about", "About Snapo", None)];
+    let window = vec![item("prefs", t(Key::Preferences), None)];
+    let help = vec![item("about", t(Key::About), None)];
     let menu = Menu::new();
     for (title, items) in [
-        ("File", file),
-        ("Edit", edit),
-        ("View", view),
-        ("Image", image),
-        ("Tools", tools),
-        ("Window", window),
-        ("Help", help),
+        (t(Key::File), file),
+        (t(Key::Edit), edit),
+        (t(Key::View), view),
+        (t(Key::Image), image),
+        (t(Key::Tools), tools),
+        (t(Key::Window), window),
+        (t(Key::Help), help),
     ] {
         let refs: Vec<&dyn muda::IsMenuItem> = items.iter().map(|it| it as _).collect();
         if let Ok(sub) = Submenu::with_items(title, true, &refs) {
@@ -137,3 +147,105 @@ fn register_hotkey() -> Result<(), String> {
 }
 
 static MANAGER: OnceLock<global_hotkey::GlobalHotKeyManager> = OnceLock::new();
+static MENU_QUEUE: Mutex<VecDeque<MenuEvent>> = Mutex::new(VecDeque::new());
+static MENU_HANDLER: AtomicBool = AtomicBool::new(false);
+static TRAY_ON: AtomicBool = AtomicBool::new(false);
+static STATUS_TRIED: AtomicBool = AtomicBool::new(false);
+
+fn dispatch(app: &mut App, ctx: &egui::Context, id: &str) {
+    match id {
+        STATUS_WINDOW | STATUS_REGION | STATUS_SCROLL | STATUS_RECORD => {
+            // The capture prompt on Ubuntu only appears for the focused app,
+            // and the shot itself waits until this window has left the screen.
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            if app.start_status_capture(id) {
+                ctx.request_repaint();
+            }
+        }
+        "copy-flat" => app.copy_all(ctx),
+        other => app.perform(other),
+    }
+}
+
+fn drain_menu_ids() -> Vec<String> {
+    if MENU_HANDLER.load(Ordering::Acquire) {
+        let mut queue = MENU_QUEUE.lock().unwrap_or_else(|err| err.into_inner());
+        queue.drain(..).map(|event| event.id.0).collect()
+    } else {
+        let mut ids = Vec::new();
+        while let Ok(event) = MenuEvent::receiver().try_recv() {
+            ids.push(event.id.0);
+        }
+        ids
+    }
+}
+
+fn arm_menu_handler(ctx: egui::Context) {
+    if MENU_HANDLER.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    // A handler replaces the channel. Poll reads the queue instead, and the
+    // repaint wakes winit so a click is not stuck until the next keypress.
+    MenuEvent::set_event_handler(Some(move |event| {
+        if let Ok(mut queue) = MENU_QUEUE.lock() {
+            queue.push_back(event);
+        }
+        ctx.request_repaint();
+    }));
+}
+
+fn ensure_status_item(app: &mut App, ctx: &egui::Context) {
+    // The status item is created once the window is already on the run loop.
+    // Doing it during application startup leaves the button off the menu bar.
+    if !app.persist || app.frames < 3 || TRAY_ON.load(Ordering::Acquire) || STATUS_TRIED.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let ctx = ctx.clone();
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
+    let tray = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| install_status_item(ctx)));
+    std::panic::set_hook(previous);
+    if let Err(_) | Ok(Err(_)) = tray.as_ref() {
+        app.toast("The menu bar icon could not be installed. On Ubuntu install libayatana-appindicator3-1 and restart Snapo.");
+    }
+}
+
+fn install_status_item(ctx: egui::Context) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    gtk::init().map_err(|err| err.to_string())?;
+    arm_menu_handler(ctx);
+    let window = item(STATUS_WINDOW, t(Key::ModeWindow), None);
+    let region = item(STATUS_REGION, t(Key::ModeRegion), None);
+    let scroll = item(STATUS_SCROLL, t(Key::ModeScroll), None);
+    let record = item(STATUS_RECORD, t(Key::RecordRegion), None);
+    let shot = Submenu::with_items(t(Key::ShotMenu), true, &[&window, &region, &scroll]).map_err(|err| err.to_string())?;
+    let film = Submenu::with_items(t(Key::RecordMenu), true, &[&record]).map_err(|err| err.to_string())?;
+    let menu = Menu::new();
+    menu.append(&shot).map_err(|err| err.to_string())?;
+    menu.append(&film).map_err(|err| err.to_string())?;
+    let (rgba, side) = crate::brand::tray_icon_rgba(128);
+    let icon = tray_icon::Icon::from_rgba(rgba, side, side).map_err(|err| err.to_string())?;
+    let mut tray = tray_icon::TrayIconBuilder::new()
+        .with_id("snapo")
+        .with_tooltip("Snapo")
+        .with_icon(icon)
+        .with_menu(Box::new(menu))
+        .with_menu_on_left_click(true);
+    // A template follows the menu bar: black on a light bar, white on a dark one.
+    #[cfg(target_os = "macos")]
+    {
+        tray = tray.with_icon_as_template(true);
+    }
+    let tray = tray.build().map_err(|err| err.to_string())?;
+    // Dropping the icon removes it. It stays for the life of the process.
+    std::mem::forget(tray);
+    std::mem::forget(shot);
+    std::mem::forget(film);
+    std::mem::forget(window);
+    std::mem::forget(region);
+    std::mem::forget(scroll);
+    std::mem::forget(record);
+    TRAY_ON.store(true, Ordering::Release);
+    Ok(())
+}

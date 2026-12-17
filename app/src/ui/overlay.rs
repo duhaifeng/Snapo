@@ -142,6 +142,13 @@ fn paint_display(ui: &mut egui::Ui, overlay: &mut Overlay, index: usize, grab: &
                     return;
                 }
             }
+            if response.clicked() {
+                if let Some(win) = overlay.hover_window.filter(|_| overlay.pick_window) {
+                    overlay.selection = Some(win);
+                    accept(overlay, grab);
+                    return;
+                }
+            }
             if response.double_clicked() && overlay.selection.is_some() {
                 accept(overlay, grab);
             }

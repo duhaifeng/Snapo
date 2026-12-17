@@ -94,7 +94,6 @@ pub fn frame_outer() -> Color32 { c([66, 69, 85], [174, 181, 201]) }
 pub fn frame_inner() -> Color32 { Color32::from_white_alpha(if lit() { 120 } else { 5 }) }
 pub const WINDOW_R: f32 = 13.0;
 pub fn record() -> Color32 { Color32::from_rgb(236, 74, 95) }
-pub fn record_ring() -> Color32 { Color32::from_rgb(255, 186, 180) }
 pub fn text_strong() -> Color32 { c([246, 247, 255], [28, 31, 52]) }
 pub fn text_body() -> Color32 { c([223, 226, 241], [46, 50, 72]) }
 pub fn text_muted() -> Color32 { c([179, 184, 206], [86, 94, 118]) }
@@ -123,7 +122,6 @@ pub const S4: f32 = 4.0;
 pub const S8: f32 = 8.0;
 pub const S12: f32 = 12.0;
 pub const S16: f32 = 16.0;
-pub const S24: f32 = 24.0;
 pub const R4: f32 = 4.0;
 pub const R8: f32 = 8.0;
 pub const R12: f32 = 12.0;

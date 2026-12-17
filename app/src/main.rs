@@ -5,6 +5,7 @@ mod bench;
 mod brand;
 mod fx;
 mod harness;
+mod i18n;
 mod menu_bar;
 mod balloon;
 mod capture_prefs;

@@ -567,16 +567,6 @@ pub enum CaptureMode {
     Scroll,
 }
 
-impl CaptureMode {
-    pub fn label(self) -> &'static str {
-        match self {
-            CaptureMode::Image => "Image",
-            CaptureMode::Video => "Video",
-            CaptureMode::Scroll => "Panorama",
-        }
-    }
-}
-
 #[cfg(test)]
 #[path = "model_tests.rs"]
 mod tests;

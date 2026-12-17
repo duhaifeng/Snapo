@@ -14,11 +14,16 @@ serde_json = "1"
 arboard = "3"
 muda = "0.17.2"
 global-hotkey = "0.10.0"
+# Menu-bar / system-tray icon. libxdo is only for stock Copy/Paste items.
+tray-icon = { version = "0.21.3", default-features = false }
 ab_glyph = "0.2.32"
 tiny-skia = { version = "0.11.4", default-features = false, features = ["std", "simd"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = "5.19"
+# The tray icon is an AppIndicator. GTK has to be initialised and pumped,
+# because the indicator delivers menu clicks on the GTK context.
+gtk = "0.18"
 
 # egui and image decoding are very slow unoptimised; keep debug builds usable.
 [profile.dev]

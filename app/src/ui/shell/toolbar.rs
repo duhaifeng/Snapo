@@ -19,22 +19,41 @@ fn draw_toolbar(app: &mut App, ui: &mut egui::Ui, bar: Rect) {
     }
     let divider = |x| p.vline(x, center - 15.0..=center + 15.0, Stroke::new(1.0, ui::line()));
     divider(x - 19.0);
-    let capture = toolbar_item(ui, slot(x + 18.0, 56.0), "Capture", Icon::Camera, app.capture_open, false);
-    if capture.clicked() {
-        app.capture_open = !app.capture_open;
-        app.capture_pin = true;
-        if app.capture_open {
-            app.capture_just_opened = true;
+    // Packed so the tool row keeps its old coordinates. On a 1024-wide window
+    // those tools begin near x = 284, so this cluster has to finish before that.
+    let shot = slot(x + 6.0, 40.0);
+    let shot_hit = toolbar_item(ui, shot, crate::i18n::t(crate::i18n::Key::Shot), Icon::Camera, false, false);
+    if shot_hit.clicked() {
+        app.start_still();
+    }
+    let shortcut = if cfg!(target_os = "macos") { "Cmd Shift S" } else { "Ctrl Shift S" };
+    shot_hit.on_hover_text(format!("{}  ({shortcut})", app.caps.shot_mode_label()));
+    let caret = Rect::from_min_size(shot.right_top(), Vec2::new(16.0, shot.height()));
+    let caret_hit = ui.interact(caret, Id::unique("shot-mode"), Sense::click());
+    ax_button(&caret_hit, crate::i18n::t(crate::i18n::Key::ShotModeTip));
+    ui::control(p, caret, &caret_hit, app.popup == Popup::ShotMode);
+    paint_caret(p, caret, if app.popup == Popup::ShotMode { ui::select() } else { ui::label() });
+    if caret_hit.clicked() {
+        if app.popup == Popup::ShotMode {
+            app.popup = Popup::None;
+        } else {
+            app.open_popup(Popup::ShotMode, caret);
         }
     }
-    capture.on_hover_text("Capture  (Ctrl/Cmd Shift S)");
-    let create = slot(x + 72.0, 50.0);
+    caret_hit.on_hover_text(crate::i18n::t(crate::i18n::Key::ShotModeTip));
+    let record = slot(shot.center().x + 60.0, 40.0);
+    let record_hit = toolbar_item(ui, record, crate::i18n::t(crate::i18n::Key::Video), Icon::Video, false, false);
+    if record_hit.clicked() {
+        app.start_video();
+    }
+    record_hit.on_hover_text(crate::i18n::t(crate::i18n::Key::RecordTip));
+    let create = slot(record.center().x + 47.0, 42.0);
     let hit = toolbar_item(ui, create, "Create", Icon::Create, app.popup == Popup::Create, false);
     if hit.clicked() {
         app.open_popup(Popup::Create, create);
     }
     hit.on_hover_text("New picture");
-    divider(x + 106.0);
+    divider(create.right() + 3.0);
 
     let compact = bar.width() < 1100.0;
     let export = Rect::from_center_size(Pos2::new(bar.right() - 70.0, center), Vec2::new(108.0, 33.0));
@@ -122,9 +141,28 @@ fn toolbar_item(ui: &egui::Ui, rect: Rect, label: &str, icon: Icon, active: bool
     }
     let p = ui.painter();
     ui::control(p, rect, &hit, active);
-    let color = if active { ui::select() } else if icon == Icon::Camera { ui::rec() } else { ui::text() };
+    let color = if active {
+        ui::select()
+    } else if matches!(icon, Icon::Camera | Icon::Video) {
+        ui::rec()
+    } else {
+        ui::text()
+    };
     icons::paint(p, Rect::from_center_size(rect.center() - Vec2::new(0.0, 8.0), Vec2::splat(21.0)), icon, color);
     p.text(rect.center() + Vec2::new(0.0, 11.0), Align2::CENTER_CENTER, label,
         FontId::proportional(ui::T11), if active { ui::select() } else { ui::label() });
     hit
+}
+
+fn paint_caret(p: &egui::Painter, rect: Rect, color: egui::Color32) {
+    let c = rect.center();
+    p.add(egui::Shape::convex_polygon(
+        vec![
+            Pos2::new(c.x - 4.5, c.y - 2.0),
+            Pos2::new(c.x + 4.5, c.y - 2.0),
+            Pos2::new(c.x, c.y + 3.5),
+        ],
+        color,
+        Stroke::NONE,
+    ));
 }

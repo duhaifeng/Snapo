@@ -66,6 +66,11 @@ impl CapturePrefs {
         }
     }
 
+    /// The default still mode, in the language of the menus.
+    pub fn shot_mode_label(&self) -> &'static str {
+        crate::i18n::shot_mode(self.selection)
+    }
+
     pub fn effect_label(&self) -> &'static str {
         match self.effect {
             1 => "Border",

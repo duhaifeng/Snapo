@@ -53,6 +53,7 @@ pub fn install(ctx: &egui::Context) {
 pub enum Icon {
     Editor,
     Library,
+    #[allow(dead_code)] // The icon-font test still checks this glyph.
     Capture,
     Create,
     Favorites,
@@ -90,7 +91,9 @@ pub enum Icon {
     Camera,
     Video,
     Pencil,
+    #[allow(dead_code)] // The icon-font test still checks this glyph.
     ArrowUp,
+    #[allow(dead_code)] // The icon-font test still checks this glyph.
     Command,
     Pause,
     Play,

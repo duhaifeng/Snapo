@@ -48,9 +48,7 @@ pub fn show(app: &mut App, ui: &egui::Ui, p: &Painter, canvas: Rect) {
         p.text(center + vec2(13.0, 0.0), Align2::CENTER_CENTER, label, ui::strong(14.0), ink);
         if hit.clicked() {
             if primary {
-                app.capture_open = true;
-                app.capture_pin = true;
-                app.capture_just_opened = true;
+                app.start_still();
             } else {
                 app.paste_image();
             }

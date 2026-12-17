@@ -5,6 +5,32 @@ use crate::capture::{ScrollJob, VideoJob};
 use crate::model::*;
 
 impl App {
+    /// Remember which still the screenshot button runs, without starting one.
+    pub fn set_shot_mode(&mut self, selection: u8) {
+        self.caps.selection = selection;
+        if self.persist {
+            self.caps.save();
+        }
+    }
+
+    /// Start a still in the saved default mode.
+    pub fn start_still(&mut self) {
+        self.capture_mode = if self.caps.selection == 3 {
+            CaptureMode::Scroll
+        } else {
+            CaptureMode::Image
+        };
+        self.popup = Popup::None;
+        self.begin_capture();
+    }
+
+    /// Start a region recording. The still mode stays as it was.
+    pub fn start_video(&mut self) {
+        self.capture_mode = CaptureMode::Video;
+        self.popup = Popup::None;
+        self.begin_capture();
+    }
+
     pub fn begin_capture(&mut self) {
         // Tests and the screenshot run never touch the real screen.
         if self.screenshot.is_some() || !self.persist {
@@ -13,18 +39,27 @@ impl App {
         // The picture is taken a few frames later, after this window has left
         // the display. Opening the dim layer first is what made captures black.
         self.popup = Popup::None;
+        self.prefs_open = false;
+        self.cap_menu = 0;
         self.delay_secs = if self.caps.delay_on { self.caps.delay_secs.max(1) } else { 0 };
         self.copy_after = self.caps.copy || self.caps.share == 1;
         self.cursor_mark = self.caps.cursor;
         if self.capture_mode != CaptureMode::Video && self.caps.selection == 3 {
             self.capture_mode = CaptureMode::Scroll;
         }
-        self.preset = if self.caps.selection == 4 { Some([800.0, 600.0]) } else { None };
+        // Recording is always a region the user draws. The still mode
+        // (window, full screen, fixed size) does not apply to it.
+        self.preset = if self.capture_mode != CaptureMode::Video && self.caps.selection == 4 {
+            Some([800.0, 600.0])
+        } else {
+            None
+        };
         self.overlay = Overlay {
             open: false,
             countdown: self.delay_secs as f32,
             mode: self.capture_mode,
             preset: self.preset,
+            pick_window: self.capture_mode != CaptureMode::Video && self.caps.selection == 1,
             ..Overlay::default()
         };
         // GNOME only shows the screenshot prompt for the focused app. Ask now,
@@ -39,6 +74,31 @@ impl App {
         self.arm_capture = true;
         self.shoot_wait = 0;
         self.editor_hidden = false;
+    }
+
+    /// The menu-bar icon starts one of the four captures. The id is ignored
+    /// when it is not one of those items, so the system menu can share the
+    /// same event queue.
+    pub fn start_status_capture(&mut self, id: &str) -> bool {
+        if self.screenshot.is_some() || !self.persist {
+            return false;
+        }
+        if self.video_job.is_some() || self.scroll_job.is_some() {
+            self.toast("Finish the capture already running.");
+            return false;
+        }
+        match id {
+            crate::menu_bar::STATUS_WINDOW => self.caps.selection = 1,
+            crate::menu_bar::STATUS_REGION => self.caps.selection = 0,
+            crate::menu_bar::STATUS_SCROLL => self.caps.selection = 3,
+            crate::menu_bar::STATUS_RECORD => {
+                self.start_video();
+                return true;
+            }
+            _ => return false,
+        }
+        self.start_still();
+        true
     }
 
     /// A test hands in a picture that was taken before any overlay existed.
@@ -148,6 +208,9 @@ impl App {
             return;
         };
         self.overlay.windows = crate::capture::screen::window_rects(grab.image.width(), grab.image.height());
+        if self.overlay.mode == CaptureMode::Video {
+            return;
+        }
         if let Some(size) = self.overlay.preset {
             let scale = grab.image.width() as f32 / grab.size_pts[0].max(1.0);
             let w = (size[0] * scale).min(grab.image.width() as f32);
@@ -194,7 +257,6 @@ impl App {
             return;
         };
         self.overlay.open = false;
-        self.capture_open = false;
         match result {
             OverlayDone::Image(image) => {
                 if crate::tools::looks_blank(&image) {
@@ -571,7 +633,7 @@ impl App {
             self.poly.clear();
             self.tool = Tool::Move;
         } else if cmd && shift && ctx.input(|i| i.key_pressed(egui::Key::S)) {
-            self.begin_capture();
+            self.start_still();
         } else if cmd && ctx.input(|i| i.key_pressed(egui::Key::N)) {
             self.perform("new");
         } else if cmd && ctx.input(|i| i.key_pressed(egui::Key::W)) {

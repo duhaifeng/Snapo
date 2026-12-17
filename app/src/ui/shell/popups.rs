@@ -16,6 +16,7 @@ fn draw_popups(app: &mut App, ui: &mut egui::Ui) {
         Popup::Color => 256.0,
         Popup::Help => 280.0,
         Popup::Context => 220.0,
+        Popup::ShotMode => 210.0,
         _ => 180.0,
     };
     let mut rect = Rect::from_min_size(anchor.left_bottom() + Vec2::new(0.0, 6.0), Vec2::new(width, 40.0));
@@ -77,6 +78,7 @@ fn draw_popups(app: &mut App, ui: &mut egui::Ui) {
             }
         }
         Popup::Create => action_menu(app, ui, rect, &["Blank picture", "Paste picture", "Start capture"]),
+        Popup::ShotMode => shot_mode_menu(app, ui, rect),
         Popup::Export => action_menu(app, ui, rect, &["PNG…", "JPEG…", "Copy picture"]),
         Popup::Context => action_menu(app, ui, rect, &[
             "Align left",
@@ -143,7 +145,7 @@ fn action_menu(app: &mut App, ui: &mut egui::Ui, mut rect: Rect, items: &[&str])
         match label {
             "Blank picture" => app.new_blank(),
             "Paste picture" => app.paste_image(),
-            "Start capture" => app.begin_capture(),
+            "Start capture" => app.start_still(),
             "PNG…" => app.export_dialog(false),
             "JPEG…" => app.export_dialog(true),
             "Copy picture" => {
@@ -188,7 +190,7 @@ fn fit_zoom(app: &App, screen: Rect) -> f32 {
 }
 
 fn help_popup(app: &mut App, ui: &mut egui::Ui, mut rect: Rect) {
-    rect.max.y = rect.min.y + 168.0;
+    rect.max.y = rect.min.y + 192.0;
     paint_menu_bg(ui, rect);
     app.popup_rect = Some(rect);
     let lines = [
@@ -196,7 +198,8 @@ fn help_popup(app: &mut App, ui: &mut egui::Ui, mut rect: Rect) {
         "Cmd/Ctrl Z undo, Shift redo.",
         "Cmd/Ctrl C V copy and paste marks.",
         "Arrow keys nudge. Delete removes.",
-        "Cmd/Ctrl Shift S starts a capture.",
+        "Cmd/Ctrl Shift S starts a screenshot.",
+        "Screenshot options are in Preferences.",
         "Space drag pans. Cmd/Ctrl scroll zooms.",
     ];
     for (i, line) in lines.iter().enumerate() {
@@ -334,10 +337,40 @@ fn close_dialog(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+fn shot_mode_menu(app: &mut App, ui: &mut egui::Ui, mut rect: Rect) {
+    let items = [
+        (0u8, crate::i18n::t(crate::i18n::Key::ModeRegion)),
+        (1u8, crate::i18n::t(crate::i18n::Key::ModeWindow)),
+        (3u8, crate::i18n::t(crate::i18n::Key::ModeScroll)),
+    ];
+    rect.max.y = rect.min.y + items.len() as f32 * 28.0 + 8.0;
+    paint_menu_bg(ui, rect);
+    app.popup_rect = Some(rect);
+    for (i, (mode, label)) in items.into_iter().enumerate() {
+        let row = Rect::from_min_size(rect.min + Vec2::new(4.0, 4.0 + i as f32 * 28.0), Vec2::new(rect.width() - 8.0, 26.0));
+        if row_button(ui, row, label, app.caps.selection == mode) {
+            app.set_shot_mode(mode);
+            app.popup = Popup::None;
+        }
+    }
+}
+
 fn prefs_panel(app: &mut App, ui: &mut egui::Ui) {
-    let rect = Rect::from_center_size(ui.max_rect().center(), Vec2::new(390.0, 180.0));
+    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        if app.cap_menu != 0 {
+            app.cap_menu = 0;
+        } else {
+            app.prefs_open = false;
+        }
+    }
+    let rect = Rect::from_center_size(ui.max_rect().center(), Vec2::new(680.0, 448.0));
     paint_menu_bg(ui, rect);
     ui.painter().text(rect.min + Vec2::new(16.0, 24.0), Align2::LEFT_CENTER, "Preferences", ui::strong(16.0), ui::text());
+    let close = Rect::from_min_size(rect.right_top() + Vec2::new(-96.0, 12.0), Vec2::new(80.0, 28.0));
+    if row_button(ui, close, "Close", false) {
+        app.cap_menu = 0;
+        app.prefs_open = false;
+    }
     ui.painter().text(
         rect.min + Vec2::new(16.0, 56.0),
         Align2::LEFT_CENTER,
@@ -351,11 +384,13 @@ fn prefs_panel(app: &mut App, ui: &mut egui::Ui) {
         app.hotkey_note.clone()
     };
     let text = ui.painter().layout(note, FontId::proportional(12.0), ui::label(), rect.width() - 32.0);
-    ui.painter().galley(rect.min + Vec2::new(16.0, 78.0), text, ui::label());
-    let close = Rect::from_min_size(rect.min + Vec2::new(16.0, 136.0), Vec2::new(80.0, 28.0));
-    if row_button(ui, close, "Close", false) {
-        app.prefs_open = false;
-    }
+    let note_h = text.size().y;
+    ui.painter().galley(rect.min + Vec2::new(16.0, 74.0), text, ui::label());
+    let options = Rect::from_min_max(
+        Pos2::new(rect.left() + 16.0, rect.top() + 86.0 + note_h),
+        Pos2::new(rect.right() - 16.0, rect.bottom() - 12.0),
+    );
+    crate::ui::capture_panel::show_options(app, ui, options);
 }
 
 fn paint_menu_bg(ui: &egui::Ui, rect: Rect) {
