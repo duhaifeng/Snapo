@@ -51,7 +51,9 @@ pub fn install(ctx: &egui::Context) {
 /// Every icon the app draws, in one place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
+    #[allow(dead_code)] // The icon-font test still checks this glyph.
     Editor,
+    #[allow(dead_code)] // The icon-font test still checks this glyph.
     Library,
     #[allow(dead_code)] // The icon-font test still checks this glyph.
     Capture,
@@ -77,12 +79,16 @@ pub enum Icon {
     CutOut,
     Pixelate,
     Copy,
+    #[allow(dead_code)] // The icon-font test still checks this glyph.
     Export,
+    #[allow(dead_code)] // The icon-font test still checks this glyph.
     Help,
     Gear,
     GearSix,
     Sliders,
+    #[allow(dead_code)] // The icon-font test still checks this glyph.
     Tag,
+    #[allow(dead_code)] // The icon-font test still checks this glyph.
     Recent,
     Effects,
     Zoom,
@@ -205,10 +211,6 @@ pub fn paint(p: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
 
 pub fn chevron(p: &egui::Painter, r: Rect, c: Color32) { paint(p, r, Icon::Chevron, c); }
 pub fn copy(p: &egui::Painter, r: Rect, c: Color32) { paint(p, r, Icon::Copy, c); }
-pub fn export_mark(p: &egui::Painter, r: Rect, c: Color32) { paint(p, r, Icon::Export, c); }
-pub fn help(p: &egui::Painter, r: Rect, c: Color32) { paint(p, r, Icon::Help, c); }
-pub fn clock(p: &egui::Painter, r: Rect, c: Color32) { paint(p, r, Icon::Recent, c); }
-pub fn tag(p: &egui::Painter, r: Rect, c: Color32) { paint(p, r, Icon::Tag, c); }
 pub fn search(p: &egui::Painter, r: Rect, c: Color32) { paint(p, r, Icon::Zoom, c); }
 pub fn spark(p: &egui::Painter, r: Rect, c: Color32) { paint(p, r, Icon::Effects, c); }
 pub fn gear(p: &egui::Painter, r: Rect, c: Color32) { paint(p, r, Icon::Gear, c); }

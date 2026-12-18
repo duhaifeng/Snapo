@@ -1,4 +1,4 @@
-//! Title bar, toolbar, side panel, status and the recent tray.
+//! Title bar, toolbar, side panel, status and the screenshot list.
 
 use egui::{Align2, Color32, FontId, Id, Pos2, Rect, Sense, Stroke, Vec2};
 
@@ -58,31 +58,20 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     draw_title(app, ui, title);
     draw_toolbar(app, ui, toolbar);
 
-    let panel_w = if app.show_panel && app.tab == Tab::Editor {
-        app.panel_w
-    } else {
-        0.0
-    };
+    let panel_w = if app.show_panel { app.panel_w } else { 0.0 };
     let panel = Rect::from_min_max(Pos2::new(body.right() - panel_w, body.top()), body.right_bottom());
     let canvas_rect = Rect::from_min_max(body.left_top(), Pos2::new(panel.left(), body.bottom()));
 
-    match app.tab {
-        Tab::Editor => {
-            if app.movie.is_some() {
-                crate::ui::video_view::show(app, ui, canvas_rect);
-            } else {
-                canvas::show(app, ui, canvas_rect);
-            }
-            if panel_w > 0.0 {
-                draw_panel(app, ui, panel);
-            }
-            draw_status(app, ui, status);
-            draw_tray(app, ui, tray);
-        }
-        Tab::Library => {
-            crate::ui::library_view::show(app, ui, Rect::from_min_max(body.left_top(), screen.right_bottom()));
-        }
+    if app.movie.is_some() {
+        crate::ui::video_view::show(app, ui, canvas_rect);
+    } else {
+        canvas::show(app, ui, canvas_rect);
     }
+    if panel_w > 0.0 {
+        draw_panel(app, ui, panel);
+    }
+    draw_status(app, ui, status);
+    draw_tray(app, ui, tray);
 
     if !app.message.is_empty() && app.screenshot.is_none() {
         let p = ui.painter();
@@ -93,10 +82,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         p.galley(bar.min + Vec2::new(16.0, 8.0), message, ui::text());
         if app.message.starts_with("Deleted") && ui.interact(bar, Id::unique("toast-undo"), Sense::click()).clicked() {
             app.undo_delete();
-        }
-        if app.message.contains("Show in Library") && ui.interact(bar, Id::unique("toast-library"), Sense::click()).clicked() {
-            app.tab = crate::model::Tab::Library;
-            app.message.clear();
         }
     }
 
@@ -194,15 +179,7 @@ fn draw_title(app: &mut App, ui: &mut egui::Ui, title: Rect) {
         right -= 4.0;
     }
 
-    let help = Rect::from_center_size(Pos2::new(right - 12.0, title.center().y), Vec2::splat(16.0));
-    icons::help(&p, help, ui::text_muted());
-    let resp = ui.interact(help.expand(4.0), Id::unique("help"), Sense::click());
-    ax_button(&resp, "Help");
-    resp.clone().on_hover_text("Shortcuts");
-    if resp.clicked() {
-        app.open_popup(Popup::Help, help);
-    }
-    let theme = Rect::from_center_size(help.center() - Vec2::new(30.0, 0.0), Vec2::splat(26.0));
+    let theme = Rect::from_center_size(Pos2::new(right - 13.0, title.center().y), Vec2::splat(26.0));
     let hit = ui.interact(theme, Id::unique("appearance"), Sense::click());
     ax_button(&hit, "Appearance");
     ui::control(p, theme, &hit, app.popup == Popup::Theme);

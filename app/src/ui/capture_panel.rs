@@ -36,7 +36,6 @@ pub fn show_options(app: &mut App, ui: &mut egui::Ui, area: Rect) {
     if editor {
         app.prefs_open = false;
         app.cap_menu = 0;
-        app.tab = crate::model::Tab::Editor;
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
     }
 }

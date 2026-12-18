@@ -58,6 +58,7 @@ impl App {
         }
     }
 
+    #[cfg(test)]
     pub fn new_blank(&mut self) {
         self.doc_name = local_name();
         self.replace_image(RgbaImage::new(750, 600), None, 2);
@@ -165,15 +166,7 @@ impl App {
         self.pan = Vec2::ZERO;
         self.note_image();
         self.fit_pending = self.movie.is_none();
-        self.tab = Tab::Editor;
         self.bump();
-        self.tag_draft = self
-            .library
-            .items
-            .iter()
-            .find(|it| it.id == self.current_id)
-            .map(|it| it.tags.join(", "))
-            .unwrap_or_default();
         true
     }
 
@@ -200,20 +193,6 @@ impl App {
         self.thumbs.remove(&item.id);
         self.toast("Restored the picture.");
         true
-    }
-
-    pub fn save_tags(&mut self) {
-        if !self.persist || self.current_id.is_empty() {
-            return;
-        }
-        let tags = self
-            .tag_draft
-            .split(',')
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>();
-        self.library.set_tags(&self.current_id, tags);
-        self.toast("Tags saved.");
     }
 
     pub fn thumb(&mut self, ctx: &Context, id: &str) -> Option<TextureHandle> {

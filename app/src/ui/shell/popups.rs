@@ -77,9 +77,7 @@ fn draw_popups(app: &mut App, ui: &mut egui::Ui) {
                 }
             }
         }
-        Popup::Create => action_menu(app, ui, rect, &["Blank picture", "Paste picture", "Start capture"]),
         Popup::ShotMode => shot_mode_menu(app, ui, rect),
-        Popup::Export => action_menu(app, ui, rect, &["PNG…", "JPEG…", "Copy picture"]),
         Popup::Context => action_menu(app, ui, rect, &[
             "Align left",
             "Align center",
@@ -143,15 +141,6 @@ fn action_menu(app: &mut App, ui: &mut egui::Ui, mut rect: Rect, items: &[&str])
     if let Some(label) = chosen {
         app.popup = Popup::None;
         match label {
-            "Blank picture" => app.new_blank(),
-            "Paste picture" => app.paste_image(),
-            "Start capture" => app.start_still(),
-            "PNG…" => app.export_dialog(false),
-            "JPEG…" => app.export_dialog(true),
-            "Copy picture" => {
-                let ctx = ui.ctx().clone();
-                app.copy_all(&ctx);
-            }
             "Align left" => app.perform("align-left"),
             "Align center" => app.perform("align-center"),
             "Align right" => app.perform("align-right"),

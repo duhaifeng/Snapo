@@ -351,17 +351,13 @@ mod tests {
     }
 
     #[test]
-    fn zoom_and_library_keep_the_document() {
+    fn zoom_stays_on_the_editor() {
         let ctx = Context::default();
         let mut app = App::for_test();
         let mut clock = 0.0;
         let start = app.zoom;
         wheel(&ctx, &mut app, &mut clock, 80.0, true);
         assert!(app.zoom > start, "the wheel with the command key zooms in");
-        click(&ctx, &mut app, &mut clock, Pos2::new(75.0, 54.0));
-        assert_eq!(app.tab, crate::model::Tab::Library);
-        click(&ctx, &mut app, &mut clock, Pos2::new(25.0, 54.0));
-        assert_eq!(app.tab, crate::model::Tab::Editor);
     }
 }
 

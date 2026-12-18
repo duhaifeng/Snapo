@@ -414,12 +414,12 @@ fn status_menu_starts_window_region_scroll_and_record() {
 #[test]
 fn the_screenshot_menu_changes_the_default_mode() {
     let (ctx, mut app, mut clock) = fresh();
-    click(&ctx, &mut app, &mut clock, Pos2::new(178.0, 62.5));
+    click(&ctx, &mut app, &mut clock, Pos2::new(64.0, 62.5));
     assert!(app.popup == crate::state::Popup::ShotMode);
-    click(&ctx, &mut app, &mut clock, Pos2::new(210.0, 137.0));
+    click(&ctx, &mut app, &mut clock, Pos2::new(100.0, 137.0));
     assert!(app.popup == crate::state::Popup::None);
     assert_eq!(app.caps.selection, 1);
-    assert_eq!(app.caps.shot_mode_label(), "Window screenshot");
+    assert_eq!(app.caps.shot_mode_label(), "Window");
     assert!(!app.arm_capture, "picking a default mode does not start a capture");
 }
 
@@ -835,4 +835,27 @@ fn an_unsaved_document_is_in_recent_immediately() {
     let row = app.recent_ids();
     app.current_id = "newer".into();
     assert_eq!(app.recent_ids(), row, "selecting a recent picture does not shuffle the row");
+}
+
+#[test]
+fn font_row_changes_the_selected_text() {
+    let (ctx, mut app, mut clock) = fresh();
+    app.tool = Tool::Move;
+    let mut style = crate::model::Style::default();
+    style.font_size = 12.0;
+    app.marks.push(crate::model::Mark::make(
+        1,
+        MarkKind::Text {
+            rect: [40.0, 40.0, 420.0, 160.0],
+            text: "Hello".into(),
+        },
+        style,
+    ));
+    app.selected = vec![1];
+    let small = app.flat().pixels().filter(|p| p.0[3] > 20).count();
+    drag(&ctx, &mut app, &mut clock, Pos2::new(990.0, 358.0), Pos2::new(1080.0, 358.0));
+    let size = app.marks[0].style.font_size;
+    let big = app.flat().pixels().filter(|p| p.0[3] > 20).count();
+    assert!(size > 40.0, "the font row sets the letter size, got {size}");
+    assert!(big > small, "larger letters leave more ink, {small} -> {big}");
 }

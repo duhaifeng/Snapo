@@ -1,10 +1,9 @@
-//! The editor window: toolbar, canvas, side panel, library and capture.
+//! The editor window: toolbar, canvas, side panel and capture.
 
 mod assets;
 mod canvas;
 mod capture_panel;
 pub mod icons;
-mod library_view;
 mod overlay;
 mod shell;
 mod video_chrome;

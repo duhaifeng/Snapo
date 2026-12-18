@@ -243,11 +243,10 @@ impl App {
         if self.caps.preview && self.caps.open_in == 0 {
             self.doc_name = local_name();
             self.replace_image(image, None, scale);
-            self.tab = Tab::Editor;
             self.fit_pending = true;
         } else {
             self.archive_capture(&image, scale);
-            self.toast("Saved to the library. Show in Library");
+            self.toast("Saved.");
             self.toast_left = 5.0;
         }
     }
@@ -544,7 +543,6 @@ impl App {
         self.player.timeline = crate::video_edit::Timeline::new(info.duration);
         self.player.fps = if info.fps > 1.0 { info.fps } else { 30.0 };
         self.player.muted = true;
-        self.tab = crate::model::Tab::Editor;
         self.doc_name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("video").to_string();
         self.marks.clear();
         self.selected.clear();
@@ -581,7 +579,7 @@ impl App {
             };
             self.library.upsert(item, &bytes, &[], &self.style);
         }
-        self.toast(format!("Saved the video. Show in Library. {:.1}s", info.duration));
+        self.toast(format!("Saved the video. {:.1}s", info.duration));
         self.toast_left = 6.0;
     }
 

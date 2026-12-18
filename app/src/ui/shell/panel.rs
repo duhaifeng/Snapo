@@ -54,8 +54,13 @@ fn draw_panel(app: &mut App, ui: &mut egui::Ui, panel: Rect) {
             update_selection(app);
         }
     }
-    property_slider(app, ui, row(266.0, 28.0), false);
-    property_slider(app, ui, row(308.0, 28.0), true);
+    // Width does not change a letter. While a text box is selected, that row sets the font size.
+    let font = app.tool == Tool::Text
+        || app.selected.iter().any(|id| {
+            app.marks.iter().any(|m| m.id == *id && matches!(m.kind, MarkKind::Text { .. }))
+        });
+    property_slider(app, ui, row(266.0, 28.0), if font { Prop::Font } else { Prop::Width });
+    property_slider(app, ui, row(308.0, 28.0), Prop::Opacity);
 
     let button = Rect::from_center_size(inset.center_bottom() - Vec2::new(0.0, 34.0), Vec2::new(inset.width(), 32.0));
     let resp = ui.interact(button, Id::unique("select-all"), Sense::click());
@@ -75,9 +80,19 @@ fn update_selection(app: &mut App) {
     }
 }
 
-fn property_slider(app: &mut App, ui: &egui::Ui, row: Rect, opacity: bool) {
+enum Prop {
+    Width,
+    Opacity,
+    Font,
+}
+
+fn property_slider(app: &mut App, ui: &egui::Ui, row: Rect, kind: Prop) {
     let p = ui.painter();
-    let (label, min, max, unit) = if opacity { ("Opacity", 5.0, 100.0, "%") } else { ("Width", 1.0, 32.0, " px") };
+    let (label, min, max, unit) = match kind {
+        Prop::Opacity => ("Opacity", 5.0, 100.0, "%"),
+        Prop::Width => ("Width", 1.0, 32.0, " px"),
+        Prop::Font => ("Font", 10.0, 64.0, " px"),
+    };
     let track = Rect::from_min_max(row.left_top() + Vec2::new(64.0, 0.0), row.right_bottom() - Vec2::new(60.0, 0.0));
     let hit = ui.interact(track.expand2(Vec2::new(5.0, 0.0)), Id::unique(("property", label)), Sense::click_and_drag());
     if !app.selected.is_empty() && (hit.clicked() || hit.drag_started()) {
@@ -85,10 +100,28 @@ fn property_slider(app: &mut App, ui: &egui::Ui, row: Rect, opacity: bool) {
     }
     if let Some(point) = hit.interact_pointer_pos().filter(|_| hit.clicked() || hit.dragged() || hit.drag_stopped()) {
         let new = egui::remap_clamp(point.x, track.x_range(), min..=max).round();
-        if opacity { app.style.opacity = new; } else { app.style.width = new; }
+        if matches!(kind, Prop::Font) && app.selected.len() == 1 {
+            if let Some(mark) = app.marks.iter().find(|m| m.id == app.selected[0]) {
+                app.style = mark.style.clone();
+            }
+        }
+        match kind {
+            Prop::Opacity => app.style.opacity = new,
+            Prop::Width => app.style.width = new,
+            Prop::Font => app.style.font_size = new,
+        }
         update_selection(app);
     }
-    let value = if opacity { app.style.opacity } else { app.style.width };
+    let value = match kind {
+        Prop::Opacity => app.style.opacity,
+        Prop::Width => app.style.width,
+        Prop::Font => app
+            .selected
+            .first()
+            .and_then(|id| app.marks.iter().find(|m| m.id == *id))
+            .map(|m| m.style.font_size)
+            .unwrap_or(app.style.font_size),
+    };
     hit.widget_info(|| egui::WidgetInfo::slider(true, value as f64, label));
     let at = Pos2::new(egui::remap_clamp(value, min..=max, track.x_range()), row.center().y);
     p.text(row.left_center(), Align2::LEFT_CENTER, label, FontId::proportional(13.0), ui::label());
@@ -148,26 +181,17 @@ fn draw_status(app: &mut App, ui: &mut egui::Ui, bar: Rect) {
     let p = ui.painter();
     p.rect_filled(bar, 0.0, ui::header());
     p.hline(bar.x_range(), bar.top(), Stroke::new(1.0, ui::line()));
-    let recent = Rect::from_min_size(Pos2::new(bar.left() + 18.0, bar.top()), Vec2::new(76.0, bar.height()));
-    let tag = Rect::from_min_size(Pos2::new(recent.right() + 12.0, bar.top()), Vec2::new(52.0, bar.height()));
-    let recent_on = app.tray == TrayTab::Recent;
-    let active = if recent_on { recent } else { tag };
-    crate::brand::gradient_band(p, Rect::from_min_size(active.left_bottom() - Vec2::new(0.0, 2.0), Vec2::new(active.width(), 2.0)));
-    icons::clock(&p, Rect::from_center_size(Pos2::new(recent.left() + 10.0, recent.center().y), Vec2::splat(14.0)), if recent_on { ui::select() } else { ui::label() });
-    p.text(Pos2::new(recent.left() + 22.0, recent.center().y), Align2::LEFT_CENTER, "Recent", FontId::proportional(12.0), if recent_on { ui::select() } else { ui::label() });
-    let tag_color = if recent_on { ui::label() } else { ui::select() };
-    icons::tag(p, Rect::from_center_size(Pos2::new(tag.left() + 8.0, tag.center().y), Vec2::splat(15.0)), tag_color);
-    p.text(Pos2::new(tag.left() + 20.0, tag.center().y), Align2::LEFT_CENTER, "Tag", FontId::proportional(12.0), tag_color);
-    let recent_r = ui.interact(recent, Id::unique("tray-recent"), Sense::click());
-    ax_button(&recent_r, "Recent");
-    if recent_r.clicked() {
-        app.tray = TrayTab::Recent;
-    }
-    let tag_r = ui.interact(tag, Id::unique("tray-tag"), Sense::click());
-    ax_button(&tag_r, "Tag");
-    if tag_r.clicked() {
-        app.tray = TrayTab::Tag;
-    }
+    let shots = crate::i18n::t(crate::i18n::Key::ScreenshotList);
+    let text_w = p.layout_no_wrap(shots.to_owned(), FontId::proportional(12.0), ui::select()).size().x;
+    let recent = Rect::from_min_size(
+        Pos2::new(bar.left() + 18.0, bar.top()),
+        Vec2::new(22.0 + text_w + 8.0, bar.height()),
+    );
+    crate::brand::gradient_band(p, Rect::from_min_size(recent.left_bottom() - Vec2::new(0.0, 2.0), Vec2::new(recent.width(), 2.0)));
+    icons::paint(p, Rect::from_center_size(Pos2::new(recent.left() + 10.0, recent.center().y), Vec2::splat(14.0)), Icon::Camera, ui::select());
+    p.text(Pos2::new(recent.left() + 22.0, recent.center().y), Align2::LEFT_CENTER, shots, FontId::proportional(12.0), ui::select());
+    let recent_r = ui.interact(recent, Id::unique("tray-shots"), Sense::hover());
+    ax_label(&recent_r, shots);
 
     let mid = bar.center();
     let percent = Rect::from_center_size(mid - Vec2::new(62.0, 0.0), Vec2::new(90.0, 28.0));
@@ -212,32 +236,20 @@ fn draw_status(app: &mut App, ui: &mut egui::Ui, bar: Rect) {
 fn draw_tray(app: &mut App, ui: &mut egui::Ui, tray: Rect) {
     let p = ui.painter();
     p.rect_filled(tray, ui::window_corners(false, true), ui::chrome());
-    if app.tray == TrayTab::Tag {
-        let field = Rect::from_min_size(tray.min + Vec2::new(12.0, 16.0), Vec2::new(280.0, 28.0));
-        let mut text = app.tag_draft.clone();
-        egui::Area::new(Id::unique("tags"))
-            .fixed_pos(field.min)
-            .show(ui.ctx(), |ui| {
-                ui.add(egui::TextEdit::singleline(&mut text).desired_width(220.0).hint_text("tag, another"));
-                if ui.button("Save tags").clicked() {
-                    app.tag_draft = text.clone();
-                    app.save_tags();
-                }
-            });
-        if text != app.tag_draft {
-            app.tag_draft = text;
-        }
-        return;
-    }
     let mut x = tray.left() + 16.0;
     let mut ids = app.recent_ids();
     if canvas::is_start(app) {
         ids.retain(|id| id != "current");
     }
     if ids.is_empty() {
-        icons::clock(p, Rect::from_center_size(tray.center() - Vec2::new(0.0, 13.0), Vec2::splat(22.0)), ui::muted());
-        p.text(tray.center() + Vec2::new(0.0, 13.0), Align2::CENTER_CENTER,
-            "Your recent captures will appear here", FontId::proportional(13.0), ui::muted());
+        icons::paint(p, Rect::from_center_size(tray.center() - Vec2::new(0.0, 13.0), Vec2::splat(22.0)), Icon::Camera, ui::muted());
+        p.text(
+            tray.center() + Vec2::new(0.0, 13.0),
+            Align2::CENTER_CENTER,
+            crate::i18n::t(crate::i18n::Key::ScreenshotsEmpty),
+            FontId::proportional(13.0),
+            ui::muted(),
+        );
     }
     for id in ids {
         let rect = Rect::from_min_size(Pos2::new(x, tray.top() + 14.0), Vec2::new(140.0, 87.0));
@@ -264,7 +276,24 @@ fn draw_tray(app: &mut App, ui: &mut egui::Ui, tray: Rect) {
             Stroke::new(if selected { 2.0 } else { 1.0 }, if selected || hit.hovered() { ui::select() } else { ui::line() }),
             egui::StrokeKind::Inside,
         );
-        if hit.clicked() && app.persist && !selected {
+        let can_delete = app.persist && app.library.items.iter().any(|it| it.id == id);
+        let del = Rect::from_min_size(rect.right_top() + Vec2::new(-24.0, 4.0), Vec2::splat(20.0));
+        let mut trashed = false;
+        if can_delete {
+            let del_hit = ui.interact(del, Id::unique(("shot-trash", &id)), Sense::click());
+            p.rect_filled(del, 5.0, if del_hit.hovered() { ui::record() } else { Color32::from_black_alpha(170) });
+            icons::paint(p, del.shrink(3.0), Icon::Trash, Color32::WHITE);
+            if del_hit
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(crate::i18n::t(crate::i18n::Key::MoveToTrash))
+                .clicked()
+            {
+                app.delete_item(&id);
+                trashed = true;
+            }
+        }
+        let on_delete = can_delete && hit.interact_pointer_pos().is_some_and(|pos| del.contains(pos));
+        if !trashed && !on_delete && hit.clicked() && app.persist && !selected {
             app.load_id(&id);
         }
         x += 148.0;

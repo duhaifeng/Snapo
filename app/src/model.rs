@@ -549,18 +549,6 @@ impl History {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tab {
-    Editor,
-    Library,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TrayTab {
-    Recent,
-    Tag,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CaptureMode {
     Image,
     Video,

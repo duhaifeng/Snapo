@@ -125,6 +125,22 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, canvas: Rect) {
         if crate::fx::is_effect(&mark.kind) {
             continue;
         }
+        // The text field draws the glyphs while editing. The raster would sit
+        // under it as a second, different copy.
+        if app.editing == Some(mark.id) {
+            match &mark.kind {
+                MarkKind::Text { .. } => continue,
+                MarkKind::Callout { .. } => {
+                    let mut ghost = mark.clone();
+                    if let MarkKind::Callout { text, .. } = &mut ghost.kind {
+                        text.clear();
+                    }
+                    paint_mark(&painter, &view, ui.ctx(), &ghost);
+                    continue;
+                }
+                _ => {}
+            }
+        }
         paint_mark(&painter, &view, ui.ctx(), mark);
     }
     if let Some(mark) = &app.preview {
@@ -147,7 +163,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, canvas: Rect) {
         if let Some(mark) = app.marks.iter().find(|m| m.id == *id) {
             if mark.uses_box_handles() {
                 let r = view.rect_screen(mark.edit_rect());
-                painter.rect_stroke(r, 2.0, Stroke::new(1.0, ui::select()), egui::StrokeKind::Outside);
+                if matches!(mark.kind, MarkKind::Text { .. } | MarkKind::Callout { .. }) {
+                    dashed_rect(&painter, r, ui::select());
+                } else {
+                    painter.rect_stroke(r, 2.0, Stroke::new(1.0, ui::select()), egui::StrokeKind::Outside);
+                }
             }
             for p in mark.guide_points() {
                 let hr = Rect::from_center_size(view.to_screen(p), Vec2::splat(7.0));
@@ -166,9 +186,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, canvas: Rect) {
     }
     doc_handles(&painter, view.image);
 
-    if app.tab == Tab::Editor {
-        interact(app, ui, canvas, &view);
-    }
+    interact(app, ui, canvas, &view);
     inline_text(app, ui, &view, canvas);
     if app.tool == Tool::Fill && app.screenshot.is_none() {
         let bar = Rect::from_min_size(canvas.min + Vec2::new(16.0, canvas.height() - 36.0), Vec2::new(240.0, 22.0));
@@ -344,40 +362,65 @@ fn paint_mark(painter: &egui::Painter, view: &View, ctx: &egui::Context, mark: &
     }
 }
 
+/// A hollow dashed rectangle. The same outline is used while typing and after,
+/// so the text box does not change shape when editing ends.
+fn dashed_rect(painter: &egui::Painter, rect: Rect, color: Color32) {
+    let stroke = Stroke::new(1.0, color);
+    let dash = 5.0;
+    let gap = 3.0;
+    let corners = [rect.left_top(), rect.right_top(), rect.right_bottom(), rect.left_bottom()];
+    for i in 0..4 {
+        let a = corners[i];
+        let b = corners[(i + 1) % 4];
+        let delta = b - a;
+        let len = delta.length();
+        if len < 1.0 {
+            continue;
+        }
+        let step = delta / len;
+        let mut dist = 0.0;
+        while dist < len {
+            let end = (dist + dash).min(len);
+            painter.line_segment([a + step * dist, a + step * end], stroke);
+            dist += dash + gap;
+        }
+    }
+}
+
 fn inline_text(app: &mut App, ui: &mut egui::Ui, view: &View, canvas: Rect) {
     let Some(id) = app.editing else {
         return;
     };
-    let Some(rect) = app.marks.iter().find(|m| m.id == id).and_then(|m| match &m.kind {
-        MarkKind::Text { rect, .. } | MarkKind::Callout { rect, .. } => Some(*rect),
+    let Some((rect, ink, mark_size)) = app.marks.iter().find(|m| m.id == id).and_then(|m| match &m.kind {
+        MarkKind::Text { rect, .. } | MarkKind::Callout { rect, .. } => {
+            let ink = crate::paint::with_alpha(m.style.rgba, m.style.opacity);
+            Some((*rect, ink, m.style.font_size))
+        }
         _ => None,
     }) else {
         return;
     };
     let screen = view.rect_screen(rect);
-    let mut origin = screen.min;
-    origin.x = origin.x.clamp(canvas.left(), (canvas.right() - 80.0).max(canvas.left()));
-    origin.y = origin.y.clamp(canvas.top(), (canvas.bottom() - 36.0).max(canvas.top()));
     let mut text = app.edit_text.clone();
-    egui::Area::new(Id::unique("inline-text"))
+    let color = Color32::from_rgba_unmultiplied(ink[0], ink[1], ink[2], ink[3]);
+    let font_id = egui::FontId::proportional((mark_size * view.zoom).max(1.0));
+    egui::Area::new(Id::unique(("inline-text", id)))
         .order(egui::Order::Foreground)
-        .fixed_pos(origin)
-        .constrain_to(canvas)
+        .fixed_pos(screen.min)
+        .constrain(false)
         .show(ui.ctx(), |ui| {
             ui.set_clip_rect(canvas);
-            ui.set_min_width(screen.width().max(120.0).min(canvas.width()));
-            let mark_size = app
-                .marks
-                .iter()
-                .find(|m| m.id == id)
-                .map(|m| m.style.font_size)
-                .unwrap_or(app.style.font_size);
+            let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap: f32| {
+                let job = egui::text::LayoutJob::simple(buf.as_str().to_owned(), font_id.clone(), color, wrap);
+                ui.fonts_mut(|f| f.layout_job(job))
+            };
             let resp = ui.add(
                 egui::TextEdit::multiline(&mut text)
                     .id(Id::unique(("inline-edit", id)))
-                    .desired_width(screen.width().max(140.0))
-                    .desired_rows(2)
-                    .font(egui::FontId::proportional((mark_size * view.zoom).max(8.0))),
+                    .frame(egui::Frame::NONE)
+                    .desired_width(screen.width().max(8.0))
+                    .min_size(Vec2::new(screen.width().max(8.0), screen.height().max(8.0)))
+                    .layouter(&mut layouter),
             );
             // Requesting focus every frame cancels an IME composition, so Chinese never arrives.
             if !resp.has_focus() {

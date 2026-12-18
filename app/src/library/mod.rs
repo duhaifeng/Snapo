@@ -136,13 +136,6 @@ impl Library {
         self.save_index();
     }
 
-    pub fn set_tags(&mut self, id: &str, tags: Vec<String>) {
-        if let Some(item) = self.items.iter_mut().find(|it| it.id == id) {
-            item.tags = tags;
-        }
-        self.save_index();
-    }
-
     pub fn remove(&mut self, id: &str) {
         self.items.retain(|it| it.id != id);
         let _ = std::fs::remove_file(self.image_path(id));

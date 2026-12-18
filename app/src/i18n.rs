@@ -65,6 +65,9 @@ pub enum Key {
     ModeFull,
     ModeFixed,
     RecordRegion,
+    ScreenshotList,
+    ScreenshotsEmpty,
+    MoveToTrash,
 }
 
 pub fn t(key: Key) -> &'static str {
@@ -206,12 +209,15 @@ fn en(key: Key) -> &'static str {
         Key::RecordMenu => "Recording",
         Key::ShotModeTip => "Screenshot mode",
         Key::RecordTip => "Record the screen",
-        Key::ModeRegion => "Region screenshot",
-        Key::ModeWindow => "Window screenshot",
-        Key::ModeScroll => "Scrolling screenshot",
+        Key::ModeRegion => "Region",
+        Key::ModeWindow => "Window",
+        Key::ModeScroll => "Scrolling",
         Key::ModeFull => "Full screen screenshot",
         Key::ModeFixed => "Fixed size",
         Key::RecordRegion => "Region recording",
+        Key::ScreenshotList => "Screenshot List",
+        Key::ScreenshotsEmpty => "Your screenshots will appear here",
+        Key::MoveToTrash => "Move to Trash",
     }
 }
 
@@ -265,12 +271,15 @@ fn zh(key: Key) -> &'static str {
         Key::RecordMenu => "录屏",
         Key::ShotModeTip => "切换默认截屏模式",
         Key::RecordTip => "录制屏幕",
-        Key::ModeRegion => "区域截屏",
-        Key::ModeWindow => "窗口截屏",
-        Key::ModeScroll => "滚动截屏",
+        Key::ModeRegion => "区域",
+        Key::ModeWindow => "窗口",
+        Key::ModeScroll => "滚动",
         Key::ModeFull => "全屏截屏",
         Key::ModeFixed => "固定尺寸",
         Key::RecordRegion => "区域录屏",
+        Key::ScreenshotList => "截图列表",
+        Key::ScreenshotsEmpty => "截图会显示在这里",
+        Key::MoveToTrash => "移入回收站",
     }
 }
 
@@ -278,7 +287,7 @@ fn zh(key: Key) -> &'static str {
 mod tests {
     use super::*;
 
-    const KEYS: [Key; 54] = [
+    const KEYS: [Key; 57] = [
         Key::File,
         Key::NewFromClipboard,
         Key::New,
@@ -333,6 +342,9 @@ mod tests {
         Key::ModeFull,
         Key::ModeFixed,
         Key::RecordRegion,
+        Key::ScreenshotList,
+        Key::ScreenshotsEmpty,
+        Key::MoveToTrash,
     ];
 
     fn is_han(ch: char) -> bool {

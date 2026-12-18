@@ -5,23 +5,10 @@ fn draw_toolbar(app: &mut App, ui: &mut egui::Ui, bar: Rect) {
     p.rect_filled(bar, 0.0, ui::header());
     let center = bar.center().y;
     let slot = |x, width| Rect::from_center_size(Pos2::new(x, center), Vec2::new(width, 47.0));
-    let mut x = bar.left() + 36.0;
-    for (tab, label, icon) in [
-        (Tab::Editor, "Editor", Icon::Editor),
-        (Tab::Library, "Library", Icon::Library),
-    ] {
-        let hit = toolbar_item(ui, slot(x, 52.0), label, icon, app.tab == tab, false);
-        if hit.clicked() {
-            app.tab = tab;
-            app.popup = Popup::None;
-        }
-        x += 54.0;
-    }
     let divider = |x| p.vline(x, center - 15.0..=center + 15.0, Stroke::new(1.0, ui::line()));
-    divider(x - 19.0);
-    // Packed so the tool row keeps its old coordinates. On a 1024-wide window
-    // those tools begin near x = 284, so this cluster has to finish before that.
-    let shot = slot(x + 6.0, 40.0);
+    // The tool row stays on its old coordinates. On a 1024-wide window those
+    // tools begin near x = 284, so this cluster has to finish before that.
+    let shot = slot(bar.left() + 36.0, 40.0);
     let shot_hit = toolbar_item(ui, shot, crate::i18n::t(crate::i18n::Key::Shot), Icon::Camera, false, false);
     if shot_hit.clicked() {
         app.start_still();
@@ -47,27 +34,20 @@ fn draw_toolbar(app: &mut App, ui: &mut egui::Ui, bar: Rect) {
         app.start_video();
     }
     record_hit.on_hover_text(crate::i18n::t(crate::i18n::Key::RecordTip));
-    let create = slot(record.center().x + 47.0, 42.0);
-    let hit = toolbar_item(ui, create, "Create", Icon::Create, app.popup == Popup::Create, false);
-    if hit.clicked() {
-        app.open_popup(Popup::Create, create);
-    }
-    hit.on_hover_text("New picture");
-    divider(create.right() + 3.0);
+    divider(record.right() + 8.0);
 
-    let compact = bar.width() < 1100.0;
-    let export = Rect::from_center_size(Pos2::new(bar.right() - 70.0, center), Vec2::new(108.0, 33.0));
-    let copy_width = if compact { 36.0 } else { 94.0 };
-    let copy = Rect::from_min_size(export.min - Vec2::new(copy_width + 10.0, 0.0), Vec2::new(copy_width, export.height()));
+    let copy_width = if bar.width() < 1100.0 { 36.0 } else { 94.0 };
+    let copy = Rect::from_min_size(Pos2::new(bar.right() - copy_width - 16.0, center - 16.5), Vec2::new(copy_width, 33.0));
     let tools = [
         Tool::Favorites, Tool::Arrow, Tool::Text, Tool::Callout, Tool::Shape,
         Tool::Stamp, Tool::Fill, Tool::Move, Tool::Selection, Tool::Blur,
     ];
     // Reserve the wider labels before centering the entire tool group.
-    let left = x + 116.0;
-    let right = copy.left() - 10.0;
+    let left = bar.left() + 260.0;
+    // The drawing tools keep the gap the export button used to leave.
+    let right = bar.right() - copy_width - 144.0;
     let step = ((right - left - 18.0) / 11.0).min(47.0);
-    x = (left + right - step * 11.0 - 18.0) * 0.5;
+    let mut x = (left + right - step * 11.0 - 18.0) * 0.5;
     for tool in tools {
         let w = step + if matches!(tool, Tool::Favorites | Tool::Selection) { 9.0 } else { 0.0 };
         let rect = slot(x + w * 0.5, w - 1.0);
@@ -111,25 +91,13 @@ fn draw_toolbar(app: &mut App, ui: &mut egui::Ui, bar: Rect) {
     p.rect_stroke(copy, ui::R8, Stroke::new(1.0, ui::line()), egui::StrokeKind::Inside);
     let icon = copy.left_center() + Vec2::new(18.0, 0.0);
     icons::copy(p, Rect::from_center_size(icon, Vec2::splat(17.0)), ui::text());
-    if !compact {
+    if copy_width > 36.0 {
         p.text(icon + Vec2::new(14.0, 0.0), Align2::LEFT_CENTER, "Copy All", FontId::proportional(13.0), ui::text());
     }
     if hit.clicked() {
         app.copy_all(ui.ctx());
     }
     hit.on_hover_text("Copy the flattened picture");
-
-    let hit = ui.interact(export, Id::unique("export"), Sense::click());
-    ax_button(&hit, "Export");
-    p.rect_filled(export, ui::R8, if hit.hovered() || app.popup == Popup::Export { ui::accent_deep() } else { ui::accent() });
-    let icon = export.left_center() + Vec2::new(19.0, 0.0);
-    icons::export_mark(p, Rect::from_center_size(icon, Vec2::splat(17.0)), ui::on_accent());
-    p.text(icon + Vec2::new(15.0, 0.0), Align2::LEFT_CENTER, "Export", ui::strong(13.0), ui::on_accent());
-    icons::chevron(p, Rect::from_center_size(export.right_center() - Vec2::new(16.0, 0.0), Vec2::splat(13.0)), ui::on_accent());
-    if hit.clicked() {
-        app.open_popup(Popup::Export, export);
-    }
-    hit.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Export the picture");
 }
 
 fn toolbar_item(ui: &egui::Ui, rect: Rect, label: &str, icon: Icon, active: bool, tool: bool) -> egui::Response {
