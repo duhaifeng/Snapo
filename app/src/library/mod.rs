@@ -244,6 +244,149 @@ pub fn image_save_dir() -> PathBuf {
     read_image_save_dir(&home, &home)
 }
 
+pub fn same_dir(a: &std::path::Path, b: &std::path::Path) -> bool {
+    if a == b {
+        return true;
+    }
+    let Ok(a) = std::fs::canonicalize(a) else {
+        return false;
+    };
+    std::fs::canonicalize(b).is_ok_and(|b| a == b)
+}
+
+fn write_index(dir: &std::path::Path, items: &[Item]) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let text = serde_json::to_string_pretty(items).map_err(|e| e.to_string())?;
+    let path = dir.join("library.json");
+    let tmp = dir.join("library.json.tmp");
+    std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+}
+
+/// Move indexed screenshots from `from` into `to`. Each record is the picture,
+/// its sidecar, and the video file named on the card. `on_step(done, total)`
+/// runs once up front and again after every record. Returns `(moved, kept)`.
+pub fn move_records(
+    from: &std::path::Path,
+    to: &std::path::Path,
+    on_step: &mut dyn FnMut(usize, usize),
+) -> Result<(usize, usize), String> {
+    if same_dir(from, to) {
+        on_step(0, 0);
+        return Ok((0, 0));
+    }
+    let source: Vec<Item> = std::fs::read(from.join("library.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    let mut dest: Vec<Item> = std::fs::read(to.join("library.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    let total = source.len();
+    on_step(0, total);
+    if total == 0 {
+        return Ok((0, 0));
+    }
+    std::fs::create_dir_all(to.join("images")).map_err(|e| e.to_string())?;
+    let shift = |src: &std::path::Path, dst: &std::path::Path| -> Result<(), String> {
+        if let Some(parent) = dst.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        if std::fs::rename(src, dst).is_ok() {
+            return Ok(());
+        }
+        std::fs::copy(src, dst).map_err(|e| e.to_string())?;
+        std::fs::remove_file(src).map_err(|e| e.to_string())
+    };
+    let mut stay = vec![true; source.len()];
+    let mut moved = 0usize;
+    let mut kept = 0usize;
+    for i in 0..source.len() {
+        let item = &source[i];
+        let png_name = format!("{}.png", item.id);
+        let src_png = from.join("images").join(&png_name);
+        if !src_png.is_file() {
+            stay[i] = false;
+            on_step(i + 1, total);
+            continue;
+        }
+        let dst_png = to.join("images").join(&png_name);
+        if dest.iter().any(|it| it.id == item.id) || dst_png.is_file() {
+            kept += 1;
+            on_step(i + 1, total);
+            continue;
+        }
+        let mut names = vec![png_name, format!("{}.json", item.id)];
+        if !item.video.is_empty() {
+            names.push(item.video.clone());
+        }
+        let blocked = names.iter().any(|name| {
+            let src = from.join("images").join(name);
+            let dst = to.join("images").join(name);
+            src.is_file() && dst.is_file()
+        });
+        if blocked {
+            kept += 1;
+            on_step(i + 1, total);
+            continue;
+        }
+        let mut shifted = Vec::new();
+        let mut failed = None;
+        for name in &names {
+            let src = from.join("images").join(name);
+            if !src.is_file() {
+                continue;
+            }
+            let dst = to.join("images").join(name);
+            if let Err(err) = shift(&src, &dst) {
+                failed = Some(err);
+                break;
+            }
+            shifted.push(name.clone());
+        }
+        if let Some(err) = failed {
+            for name in shifted.iter().rev() {
+                let _ = shift(&to.join("images").join(name), &from.join("images").join(name));
+            }
+            let left: Vec<Item> = source
+                .iter()
+                .enumerate()
+                .filter(|(n, _)| stay[*n])
+                .map(|(_, it)| it.clone())
+                .collect();
+            let _ = write_index(from, &left);
+            return Err(err);
+        }
+        dest.insert(0, item.clone());
+        if let Err(err) = write_index(to, &dest) {
+            dest.remove(0);
+            for name in shifted.iter().rev() {
+                let _ = shift(&to.join("images").join(name), &from.join("images").join(name));
+            }
+            let left: Vec<Item> = source
+                .iter()
+                .enumerate()
+                .filter(|(n, _)| stay[*n])
+                .map(|(_, it)| it.clone())
+                .collect();
+            let _ = write_index(from, &left);
+            return Err(err);
+        }
+        stay[i] = false;
+        moved += 1;
+        on_step(i + 1, total);
+    }
+    let left: Vec<Item> = source
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| stay[*i])
+        .map(|(_, it)| it)
+        .collect();
+    write_index(from, &left)?;
+    Ok((moved, kept))
+}
+
 /// Remember `dir` for the next launch. Choosing the default folder clears the override.
 pub fn write_image_save_dir(dir: &std::path::Path) -> bool {
     let home = data_dir();
@@ -327,5 +470,83 @@ mod tests {
         std::fs::write(save_dir_file(&home), "/no/such/snapo/folder\n").unwrap();
         assert_eq!(read_image_save_dir(&home, &fallback), fallback);
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    fn sample(id: &str, video: bool) -> Item {
+        Item {
+            id: id.into(),
+            name: id.into(),
+            created: 10,
+            tags: Vec::new(),
+            width: 2,
+            height: 2,
+            scale: 1,
+            duration: 0.0,
+            video: if video { format!("{id}.mp4") } else { String::new() },
+        }
+    }
+
+    fn plant(dir: &std::path::Path, item: &Item, png: &[u8]) {
+        let images = dir.join("images");
+        std::fs::create_dir_all(&images).unwrap();
+        std::fs::write(images.join(format!("{}.png", item.id)), png).unwrap();
+        std::fs::write(images.join(format!("{}.json", item.id)), b"{}").unwrap();
+        if !item.video.is_empty() {
+            std::fs::write(images.join(&item.video), b"video").unwrap();
+        }
+    }
+
+    #[test]
+    fn records_move_into_the_new_folder_and_report_each_step() {
+        let root = std::env::temp_dir().join(format!("snapo-move-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let from = root.join("old");
+        let to = root.join("new");
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        let first = sample("a", false);
+        let second = sample("b", true);
+        plant(&from, &first, b"one");
+        plant(&from, &second, b"two");
+        write_index(&from, &[first.clone(), second.clone()]).unwrap();
+
+        let mut steps = Vec::new();
+        let (moved, kept) = move_records(&from, &to, &mut |done, total| steps.push((done, total))).unwrap();
+        assert_eq!((moved, kept), (2, 0));
+        assert_eq!(steps, vec![(0, 2), (1, 2), (2, 2)]);
+        assert_eq!(std::fs::read(to.join("images/a.png")).unwrap(), b"one");
+        assert_eq!(std::fs::read(to.join("images/b.mp4")).unwrap(), b"video");
+        assert!(!from.join("images/a.png").exists());
+        assert!(!from.join("images/b.json").exists());
+        let left: Vec<Item> = serde_json::from_slice(&std::fs::read(from.join("library.json")).unwrap()).unwrap();
+        let dest: Vec<Item> = serde_json::from_slice(&std::fs::read(to.join("library.json")).unwrap()).unwrap();
+        assert!(left.is_empty());
+        assert_eq!(dest.len(), 2);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_record_already_in_the_new_folder_stays_put() {
+        let root = std::env::temp_dir().join(format!("snapo-move-keep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let from = root.join("old");
+        let to = root.join("new");
+        let kept_item = sample("a", false);
+        let moved_item = sample("b", false);
+        plant(&from, &kept_item, b"old-a");
+        plant(&from, &moved_item, b"old-b");
+        plant(&to, &kept_item, b"new-a");
+        write_index(&from, &[kept_item.clone(), moved_item.clone()]).unwrap();
+        write_index(&to, &[kept_item.clone()]).unwrap();
+
+        let (moved, kept) = move_records(&from, &to, &mut |_, _| {}).unwrap();
+        assert_eq!((moved, kept), (1, 1));
+        assert_eq!(std::fs::read(to.join("images/a.png")).unwrap(), b"new-a");
+        assert_eq!(std::fs::read(from.join("images/a.png")).unwrap(), b"old-a");
+        assert_eq!(std::fs::read(to.join("images/b.png")).unwrap(), b"old-b");
+        let left: Vec<Item> = serde_json::from_slice(&std::fs::read(from.join("library.json")).unwrap()).unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].id, "a");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

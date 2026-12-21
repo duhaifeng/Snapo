@@ -236,7 +236,7 @@ impl App {
         self.set_ink([(value >> 16) as u8, (value >> 8) as u8, value as u8, 255]);
     }
 
-    /// Paint with `rgba`. A selected callout keeps its font and picks up the new colour on the fill and the letters.
+    /// Paint with `rgba`. A selected callout keeps its font and fill, and picks up the new colour on the letters.
     pub fn set_ink(&mut self, rgba: [u8; 4]) {
         if self.selected.len() == 1 {
             if let Some(mark) = self.marks.iter().find(|m| m.id == self.selected[0] && matches!(m.kind, MarkKind::Callout { .. })) {

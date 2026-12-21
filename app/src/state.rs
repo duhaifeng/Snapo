@@ -15,7 +15,6 @@ use crate::model::*;
 pub enum Popup {
     None,
     More,
-    Shape,
     Stamp,
     Color,
     Zoom,
@@ -153,7 +152,6 @@ pub struct App {
     pub preview: Option<Mark>,
     pub editing: Option<u64>,
     pub edit_text: String,
-    pub poly: Vec<[f32; 2]>,
     pub marquee: Option<[f32; 4]>,
     pub message: String,
     pub screenshot: Option<PathBuf>,
@@ -228,6 +226,26 @@ pub struct App {
     pub accent: u8,
     /// 0 shortcuts, 1 appearance, 2 about.
     pub settings_tab: u8,
+    /// Asked after the save folder changes, while old records are still in place.
+    pub save_move: Option<SaveMove>,
+}
+
+enum SaveMoveNote {
+    Step(usize, usize),
+    Done(Result<(usize, usize), String>),
+}
+
+pub struct SaveMove {
+    pub from: PathBuf,
+    pub to: PathBuf,
+    pub count: usize,
+    pub done: usize,
+    pub total: usize,
+    /// Painted fraction, chasing `done / total` so a fast move still shows the bar.
+    pub shown: f32,
+    pub moving: bool,
+    pub(crate) outcome: Option<Result<(usize, usize), String>>,
+    rx: Option<std::sync::mpsc::Receiver<SaveMoveNote>>,
 }
 
 impl App {
@@ -272,7 +290,6 @@ impl App {
             preview: None,
             editing: None,
             edit_text: String::new(),
-            poly: Vec::new(),
             marquee: None,
             message: String::new(),
             screenshot: screenshot.clone(),
@@ -341,6 +358,7 @@ impl App {
             keys: crate::shortcuts::Shortcuts::default(),
             accent: 0,
             settings_tab: 0,
+            save_move: None,
         };
         if screenshot.is_some() {
             app.current_id = "current".into();
@@ -429,23 +447,159 @@ impl App {
         self.save_settings();
     }
 
-    /// Switch the folder new screenshots are written to, and reload that library.
+    /// Switch the folder new screenshots are written to. When the old folder
+    /// still has records, ask before moving them. `library::move_records` does the move.
     pub fn use_save_dir(&mut self, dir: std::path::PathBuf) {
-        if !self.persist {
+        if !self.persist || self.save_move.is_some() {
             return;
         }
+        let from = self.library.dir.clone();
         if !crate::library::write_image_save_dir(&dir) {
             self.toast("Could not use that folder.");
             return;
         }
-        let dir = crate::library::image_save_dir();
-        if dir == self.library.dir {
+        let to = crate::library::image_save_dir();
+        if crate::library::same_dir(&to, &from) {
             return;
         }
-        self.library = Library::in_dir(dir.clone());
+        let count = self.library.items.len();
+        if count == 0 {
+            self.switch_library(to.clone());
+            self.toast(format!("Images will be saved to {}", to.display()));
+            return;
+        }
+        self.save_move = Some(SaveMove {
+            from,
+            to,
+            count,
+            done: 0,
+            total: count,
+            shown: 0.0,
+            moving: false,
+            outcome: None,
+            rx: None,
+        });
+    }
+
+    pub fn accept_record_move(&mut self) {
+        let Some(job) = self.save_move.as_mut() else {
+            return;
+        };
+        if job.moving {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let from = job.from.clone();
+        let to = job.to.clone();
+        job.moving = true;
+        job.done = 0;
+        job.shown = 0.0;
+        job.outcome = None;
+        job.rx = Some(rx);
+        std::thread::spawn(move || {
+            let result = crate::library::move_records(&from, &to, &mut |done, total| {
+                let _ = tx.send(SaveMoveNote::Step(done, total));
+            });
+            let _ = tx.send(SaveMoveNote::Done(result));
+        });
+    }
+
+    pub fn decline_record_move(&mut self) {
+        let Some(job) = self.save_move.take() else {
+            return;
+        };
+        if job.moving {
+            self.save_move = Some(job);
+            return;
+        }
+        let to = job.to;
+        self.switch_library(to.clone());
+        self.toast(format!("Images will be saved to {}", to.display()));
+    }
+
+    pub fn poll_save_move(&mut self) {
+        let notes = {
+            let Some(job) = &self.save_move else {
+                return;
+            };
+            let Some(rx) = &job.rx else {
+                return;
+            };
+            let mut notes = Vec::new();
+            let mut saw_done = false;
+            loop {
+                match rx.try_recv() {
+                    Ok(note) => {
+                        saw_done = saw_done || matches!(note, SaveMoveNote::Done(_));
+                        notes.push(note);
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        if !saw_done {
+                            notes.push(SaveMoveNote::Done(Err("The move stopped before it finished.".into())));
+                        }
+                        break;
+                    }
+                }
+            }
+            notes
+        };
+        if notes.is_empty() {
+            return;
+        }
+        let mut finished = None;
+        if let Some(job) = &mut self.save_move {
+            for note in notes {
+                match note {
+                    SaveMoveNote::Step(done, total) => {
+                        job.done = done;
+                        job.total = total;
+                    }
+                    SaveMoveNote::Done(result) => {
+                        finished = Some(result);
+                    }
+                }
+            }
+        }
+        let Some(result) = finished else {
+            return;
+        };
+        if let Some(job) = &mut self.save_move {
+            job.outcome = Some(result);
+            job.rx = None;
+        }
+    }
+
+    pub fn complete_save_move(&mut self) {
+        let Some(job) = self.save_move.take() else {
+            return;
+        };
+        let Some(result) = job.outcome else {
+            self.save_move = Some(job);
+            return;
+        };
+        let from = job.from;
+        let to = job.to;
+        self.switch_library(to.clone());
+        if let Some(path) = self.movie.clone() {
+            if let Ok(rest) = path.strip_prefix(&from) {
+                let next = to.join(rest);
+                if next.is_file() {
+                    self.movie = Some(next);
+                }
+            }
+        }
+        match result {
+            Ok((moved, kept)) => self.toast(crate::i18n::moved_records(moved, kept)),
+            Err(err) => self.toast(crate::i18n::move_records_failed(&err)),
+        }
+    }
+
+    fn switch_library(&mut self, dir: PathBuf) {
+        self.library = Library::in_dir(dir);
         self.thumbs.clear();
         self.load_quicks();
-        self.toast(format!("Images will be saved to {}", dir.display()));
+        self.save_move = None;
     }
 
     pub fn set_theme(&mut self, mode: u8, name: &'static str) {
@@ -502,7 +656,6 @@ impl App {
             preview: None,
             editing: None,
             edit_text: String::new(),
-            poly: Vec::new(),
             marquee: None,
             message: String::new(),
             screenshot: None,
@@ -567,6 +720,7 @@ impl App {
             keys: crate::shortcuts::Shortcuts::default(),
             accent: 0,
             settings_tab: 0,
+            save_move: None,
         }
     }
 
@@ -575,7 +729,7 @@ impl App {
         self.toast_left = 2.5;
     }
 
-    /// Commit the words being typed. An empty box is thrown away.
+    /// Commit the words being typed. An empty text box is thrown away. An empty callout stays.
     pub fn finish_editing(&mut self) {
         let Some(id) = self.editing.take() else {
             return;
@@ -585,7 +739,7 @@ impl App {
             .iter()
             .find(|m| m.id == id)
             .map(|m| match &m.kind {
-                MarkKind::Text { text, .. } | MarkKind::Callout { text, .. } => text.trim().is_empty(),
+                MarkKind::Text { text, .. } => text.trim().is_empty(),
                 _ => false,
             })
             .unwrap_or(false);

@@ -74,10 +74,8 @@ fn draw_toolbar(app: &mut App, ui: &mut egui::Ui, bar: Rect) {
             app.tool = tool;
             app.tool_locked = false;
             app.popup = Popup::None;
-            match tool {
-                Tool::Shape => app.open_popup(Popup::Shape, rect),
-                Tool::Stamp => app.open_popup(Popup::Stamp, rect),
-                _ => {}
+            if tool == Tool::Stamp {
+                app.open_popup(Popup::Stamp, rect);
             }
         }
         let letter = app.keys.tool_hint(tool);

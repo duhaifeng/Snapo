@@ -396,7 +396,12 @@ fn appearance_tab(app: &mut App, ui: &mut egui::Ui) {
     section_title(ui, tr(Txt::SavePath));
     let (row, _) = ui.allocate_exact_size(vec2(w, 64.0), Sense::hover());
     card(&p, row, 12.0);
-    let custom = app.library.dir != crate::library::data_dir();
+    let shown = app
+        .save_move
+        .as_ref()
+        .map(|job| job.to.clone())
+        .unwrap_or_else(|| app.library.dir.clone());
+    let custom = shown != crate::library::data_dir();
     let change = tr(Txt::Change).to_string();
     let change_w = (p.layout_no_wrap(change.clone(), FontId::proportional(13.0), ui::text()).size().x + 28.0).max(64.0);
     let change_rect = Rect::from_min_size(pos2(row.right() - 14.0 - change_w, row.center().y - 15.0), vec2(change_w, 30.0));
@@ -408,7 +413,7 @@ fn appearance_tab(app: &mut App, ui: &mut egui::Ui) {
         None
     };
     let text_right = default_rect.map(|r| r.left()).unwrap_or(change_rect.left()) - 12.0;
-    let path = app.library.dir.display().to_string();
+    let path = shown.display().to_string();
     let galley = p.layout_no_wrap(path, FontId::proportional(13.0), ui::text());
     let path_clip = Rect::from_min_max(pos2(row.left() + 18.0, row.top() + 6.0), pos2(text_right, row.center().y + 2.0));
     p.with_clip_rect(path_clip).galley(pos2(path_clip.left(), row.center().y - 10.0 - galley.size().y * 0.5), galley, ui::text());
@@ -421,7 +426,7 @@ fn appearance_tab(app: &mut App, ui: &mut egui::Ui) {
         ui::control(&p, btn, &hit, false);
         p.rect_stroke(btn, ui::R8, Stroke::new(1.0, ui::line()), egui::StrokeKind::Inside);
         p.text(btn.center(), Align2::CENTER_CENTER, tr(Txt::SavePathDefault), FontId::proportional(13.0), ui::text());
-        if hit.clicked() {
+        if hit.clicked() && app.save_move.is_none() {
             app.use_save_dir(crate::library::data_dir());
         }
     }
@@ -430,11 +435,139 @@ fn appearance_tab(app: &mut App, ui: &mut egui::Ui) {
     ui::control(&p, change_rect, &hit, false);
     p.rect_stroke(change_rect, ui::R8, Stroke::new(1.0, ui::line()), egui::StrokeKind::Inside);
     p.text(change_rect.center(), Align2::CENTER_CENTER, change, FontId::proportional(13.0), ui::text());
-    if hit.clicked() {
+    if hit.clicked() && app.save_move.is_none() {
         if let Some(dir) = crate::state::pick_folder() {
             app.use_save_dir(dir);
         }
     }
+}
+
+fn draw_save_move(app: &mut App, ui: &mut egui::Ui) {
+    app.poll_save_move();
+    let dt = (ui.input(|i| i.stable_dt) as f32).min(0.05);
+    let mut caught_up = false;
+    if let Some(job) = app.save_move.as_mut() {
+        if job.moving {
+            let actual = if job.total == 0 { 1.0 } else { job.done as f32 / job.total as f32 };
+            job.shown = (job.shown + dt * 2.2).min(actual);
+            caught_up = job.outcome.is_some() && job.shown + 0.001 >= actual;
+        }
+    }
+    let Some(job) = &app.save_move else {
+        return;
+    };
+    let mut moving = job.moving;
+    let shown = job.shown;
+    let total = job.total;
+    let count = job.count;
+    if moving {
+        ui.ctx().request_repaint();
+    }
+    let screen = ui.max_rect();
+    let _block = ui.interact(screen, Id::unique("save-move-dim"), Sense::click());
+    if !moving {
+        let no = tr(Txt::MoveRecordsNo).to_string();
+        let yes = tr(Txt::MoveRecordsYes).to_string();
+        let question = crate::i18n::move_records_prompt(count);
+        let p = ui.painter().clone();
+        let wrapped = p.layout(question, FontId::proportional(13.5), ui::text(), 392.0);
+        let card_h = 36.0 + wrapped.size().y + 74.0;
+        let card = Rect::from_center_size(screen.center(), vec2(440.0, card_h));
+        let yes_w = (p.layout_no_wrap(yes.clone(), FontId::proportional(13.0), ui::on_accent()).size().x + 28.0).max(72.0);
+        let no_w = (p.layout_no_wrap(no.clone(), FontId::proportional(13.0), ui::text()).size().x + 28.0).max(72.0);
+        let yes_rect = Rect::from_min_size(pos2(card.right() - 20.0 - yes_w, card.bottom() - 20.0 - 32.0), vec2(yes_w, 32.0));
+        let no_rect = Rect::from_min_size(pos2(yes_rect.left() - 8.0 - no_w, yes_rect.top()), vec2(no_w, 32.0));
+        let yes_hit = ui.interact(yes_rect, Id::unique("save-move-yes"), Sense::click());
+        let no_hit = ui.interact(no_rect, Id::unique("save-move-no"), Sense::click());
+        if yes_hit.clicked() {
+            app.accept_record_move();
+            moving = true;
+        } else if no_hit.clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            app.decline_record_move();
+            return;
+        }
+        if !moving {
+            paint_move_ask(ui, card, &wrapped, &no_rect, &yes_rect, &no_hit, &yes_hit, &no, &yes);
+            return;
+        }
+    }
+    let done = if total == 0 { 0 } else { (shown * total as f32).round() as usize };
+    paint_move_progress(ui, screen, done, total, shown);
+    if caught_up {
+        app.complete_save_move();
+    }
+}
+
+fn paint_move_ask(
+    ui: &mut egui::Ui,
+    card: Rect,
+    wrapped: &egui::Galley,
+    no_rect: &Rect,
+    yes_rect: &Rect,
+    no_hit: &egui::Response,
+    yes_hit: &egui::Response,
+    no: &str,
+    yes: &str,
+) {
+    let p = ui.painter();
+    p.rect_filled(ui.max_rect(), 0.0, Color32::from_black_alpha(120));
+    ui::shadow(p, card, 16);
+    p.rect_filled(card, 16.0, ui::popup());
+    p.rect_stroke(card, 16.0, Stroke::new(1.0, ui::line()), egui::StrokeKind::Inside);
+    p.text(
+        card.left_top() + vec2(24.0, 28.0),
+        Align2::LEFT_CENTER,
+        tr(Txt::MoveRecordsTitle),
+        ui::strong(16.0),
+        ui::text_strong(),
+    );
+    p.galley(pos2(card.left() + 24.0, card.top() + 48.0), wrapped.clone().into(), ui::text());
+    ui::control(p, *no_rect, no_hit, false);
+    p.rect_stroke(*no_rect, ui::R8, Stroke::new(1.0, ui::line()), egui::StrokeKind::Inside);
+    p.text(no_rect.center(), Align2::CENTER_CENTER, no, FontId::proportional(13.0), ui::text());
+    p.rect_filled(*yes_rect, ui::R8, ui::accent());
+    p.text(yes_rect.center(), Align2::CENTER_CENTER, yes, FontId::proportional(13.0), ui::on_accent());
+    if yes_hit.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    ax_button(no_hit, no);
+    ax_button(yes_hit, yes);
+}
+
+fn paint_move_progress(ui: &mut egui::Ui, screen: Rect, done: usize, total: usize, shown: f32) {
+    ui.ctx().request_repaint();
+    let card = Rect::from_center_size(screen.center(), vec2(420.0, 118.0));
+    let p = ui.painter();
+    p.rect_filled(screen, 0.0, Color32::from_black_alpha(120));
+    ui::shadow(p, card, 16);
+    p.rect_filled(card, 16.0, ui::popup());
+    p.rect_stroke(card, 16.0, Stroke::new(1.0, ui::line()), egui::StrokeKind::Inside);
+    p.text(
+        card.left_top() + vec2(22.0, 32.0),
+        Align2::LEFT_CENTER,
+        tr(Txt::MovingRecords),
+        ui::strong(16.0),
+        ui::text_strong(),
+    );
+    let label = if total == 0 { "0 / 0".to_string() } else { format!("{done} / {total}") };
+    p.text(
+        card.left_top() + vec2(22.0, 56.0),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(12.0),
+        ui::muted(),
+    );
+    let track = Rect::from_min_size(card.left_top() + vec2(22.0, 78.0), vec2(card.width() - 44.0, 8.0));
+    p.rect_filled(track, 4.0, ui::surface_4());
+    let progress = shown.clamp(0.0, 1.0);
+    let fill = if progress > 0.0 {
+        Rect::from_min_size(track.min, vec2((track.width() * progress.clamp(0.0, 1.0)).max(8.0), track.height()))
+    } else {
+        let t = (ui.input(|i| i.time) as f32 * 0.7).fract();
+        let w = track.width() * 0.28;
+        Rect::from_min_size(pos2(track.left() + (track.width() - w) * t, track.top()), vec2(w, track.height()))
+    };
+    p.rect_filled(fill, 4.0, ui::accent());
 }
 
 fn about_tab(ui: &mut egui::Ui) {

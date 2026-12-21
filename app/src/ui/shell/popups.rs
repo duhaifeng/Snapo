@@ -12,6 +12,7 @@ fn draw_popups(app: &mut App, ui: &mut egui::Ui) {
     if app.settings_open {
         settings_panel(app, ui);
     }
+    draw_save_move(app, ui);
     let popup = app.popup;
     let Some(anchor) = app.anchor else {
         return;
@@ -49,27 +50,6 @@ fn draw_popups(app: &mut App, ui: &mut egui::Ui) {
             ("Cut-out", Tool::CutOut),
             ("Pixelate", Tool::Pixelate),
         ]),
-        Popup::Shape => {
-            let kinds = [
-                ShapeKind::Rect,
-                ShapeKind::RoundRect,
-                ShapeKind::Ellipse,
-                ShapeKind::Line,
-                ShapeKind::Polygon,
-            ];
-            let h = kinds.len() as f32 * 28.0 + 8.0;
-            rect.max.y = rect.min.y + h;
-            paint_menu_bg(ui, rect);
-            app.popup_rect = Some(rect);
-            for (i, kind) in kinds.into_iter().enumerate() {
-                let row = Rect::from_min_size(rect.min + Vec2::new(4.0, 4.0 + i as f32 * 28.0), Vec2::new(rect.width() - 8.0, 26.0));
-                if row_button(ui, row, kind.label(), app.shape_kind == kind) {
-                    app.shape_kind = kind;
-                    app.tool = Tool::Shape;
-                    app.popup = Popup::None;
-                }
-            }
-        }
         Popup::Stamp => {
             let h = StampKind::ALL.len() as f32 * 28.0 + 8.0;
             rect.max.y = rect.min.y + h;

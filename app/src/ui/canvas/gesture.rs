@@ -199,6 +199,7 @@ fn draft(app: &mut App, a: [f32; 2], b: [f32; 2]) -> Mark {
     }
     if app.tool == Tool::Callout {
         style = style.as_callout();
+        style.fill[3] = 0;
         style.align = 1;
     }
     let kind = match app.tool {

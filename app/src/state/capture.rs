@@ -888,7 +888,6 @@ impl App {
             self.popup = Popup::None;
             self.drag = None;
             self.preview = None;
-            self.poly.clear();
             self.tool = Tool::Move;
         } else if self.keys.hit(ctx, "shot") {
             self.start_still();
@@ -962,9 +961,6 @@ impl App {
         if ctx.input(|i| i.key_pressed(egui::Key::OpenBracket) && i.modifiers.command) {
             self.reorder(false);
         }
-        if self.tool == Tool::Shape && self.shape_kind == ShapeKind::Polygon && ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
-            self.finish_polygon();
-        }
     }
 
     fn read_shortcut(&mut self, ctx: &Context) {
@@ -1013,30 +1009,6 @@ impl App {
             }
             None => {}
         }
-    }
-
-    pub fn finish_polygon(&mut self) {
-        if self.poly.len() < 3 {
-            self.poly.clear();
-            return;
-        }
-        self.push_undo();
-        let pts = std::mem::take(&mut self.poly);
-        let a = pts[0];
-        let b = *pts.last().unwrap_or(&a);
-        let id = self.alloc_id();
-        let style = self.style.clone();
-        self.marks.push(Mark::make(
-            id,
-            MarkKind::Shape {
-                kind: ShapeKind::Polygon,
-                a,
-                b,
-                points: pts,
-            },
-            style,
-        ));
-        self.bump();
     }
 
     pub fn open_popup(&mut self, popup: Popup, anchor: Rect) {

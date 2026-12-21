@@ -37,7 +37,7 @@ fn draw_mark_body(image: &mut RgbaImage, mark: &Mark) {
         MarkKind::Callout { .. } => {
             crate::balloon::stamp(image, mark);
         }
-        MarkKind::Shape { kind, a, b, points } => match kind {
+        MarkKind::Shape { kind, a, b, .. } => match kind {
             ShapeKind::Rect => stroke_rect(image, *a, *b, color, mark, 0.0),
             ShapeKind::RoundRect => stroke_rect(image, *a, *b, color, mark, mark.style.corner),
             ShapeKind::Ellipse => stroke_ellipse(image, *a, *b, color, mark),
@@ -48,21 +48,6 @@ fn draw_mark_body(image: &mut RgbaImage, mark: &Mark) {
                     paint::line(image, a[0], a[1], b[0], b[1], color, mark.style.width);
                 }
             }
-            ShapeKind::Polygon => {
-                if points.len() >= 2 {
-                    for pair in points.windows(2) {
-                        paint::line(
-                            image,
-                            pair[0][0],
-                            pair[0][1],
-                            pair[1][0],
-                            pair[1][1],
-                            color,
-                            mark.style.width,
-                        );
-                    }
-                }
-            }
         },
         MarkKind::Stamp { kind, rect } => draw_stamp(image, *kind, *rect, color),
         MarkKind::Blur { .. } | MarkKind::Highlight { .. } | MarkKind::Spotlight { .. } | MarkKind::Magnify { .. } => {
@@ -70,9 +55,11 @@ fn draw_mark_body(image: &mut RgbaImage, mark: &Mark) {
         }
         MarkKind::Step { center, n, radius } => {
             paint::disc(image, center[0], center[1], *radius, color);
-            paint::disc(image, center[0], center[1], (*radius - mark.style.width.max(2.0)).max(1.0), [255, 255, 255, 255]);
-            let label = n.to_string();
-            stamp_glyph(image, &label, center[0], center[1], *radius, color);
+            let hole = (*radius - mark.style.width.max(2.0)).max(1.0);
+            if hole < *radius {
+                paint::disc(image, center[0], center[1], hole, [255, 255, 255, 255]);
+            }
+            stamp_glyph(image, &n.to_string(), center[0], center[1], *radius, color, Some(&mark.style));
         }
         MarkKind::Pen { pts } => {
             for pair in pts.windows(2) {
@@ -175,11 +162,22 @@ fn stroke_ellipse(image: &mut RgbaImage, a: [f32; 2], b: [f32; 2], color: [u8; 4
     }
 }
 
-fn stamp_glyph(image: &mut RgbaImage, glyph: &str, cx: f32, cy: f32, r: f32, ink: [u8; 4]) {
-    let mut style = crate::model::Style::default();
-    style.font_size = (r * 0.9).max(10.0);
+fn stamp_glyph(
+    image: &mut RgbaImage,
+    glyph: &str,
+    cx: f32,
+    cy: f32,
+    r: f32,
+    ink: [u8; 4],
+    font: Option<&crate::model::Style>,
+) {
+    let mut style = font.cloned().unwrap_or_else(|| {
+        let mut fitted = crate::model::Style::default();
+        fitted.font_size = (r * 0.9).max(10.0);
+        fitted
+    });
     style.align = 1;
-    let laid = crate::text_draw::layout(glyph, &style, r * 2.0, ink);
+    let laid = crate::text_draw::layout(glyph, &style, (r * 2.0).max(style.font_size), ink);
     crate::text_draw::blit(
         image,
         (cx - laid.image.width() as f32 * 0.5).round() as i32,
@@ -236,11 +234,11 @@ fn draw_stamp(image: &mut RgbaImage, kind: StampKind, rect: [f32; 4], color: [u8
         }
         StampKind::Bang => {
             paint::disc(image, cx, cy, r, color);
-            stamp_glyph(image, "!", cx, cy, r, [255, 255, 255, 255]);
+            stamp_glyph(image, "!", cx, cy, r, [255, 255, 255, 255], None);
         }
         StampKind::Question => {
             paint::disc(image, cx, cy, r, color);
-            stamp_glyph(image, "?", cx, cy, r, [255, 255, 255, 255]);
+            stamp_glyph(image, "?", cx, cy, r, [255, 255, 255, 255], None);
         }
         StampKind::Pin => {
             paint::disc(image, cx, cy - r * 0.25, r * 0.55, color);
@@ -289,6 +287,69 @@ mod tests {
         let out = flatten(&base, &[mark]);
         assert_eq!(out.dimensions(), (12, 8));
         assert_ne!(out.get_pixel(2, 2).0, [1, 2, 3, 255]);
+    }
+
+    #[test]
+    fn step_width_changes_the_ring_and_font_size_changes_the_digit() {
+        let base = RgbaImage::from_pixel(80, 80, Rgba([0, 0, 0, 255]));
+        let mut style = Style::default();
+        style.rgba = [231, 16, 16, 255];
+        style.width = 4.0;
+        style.font_size = 11.0;
+        let thin = flatten(
+            &base,
+            &[Mark::make(
+                1,
+                MarkKind::Step {
+                    center: [40.0, 40.0],
+                    n: 8,
+                    radius: 22.0,
+                },
+                style.clone(),
+            )],
+        );
+        style.width = 14.0;
+        let thick = flatten(
+            &base,
+            &[Mark::make(
+                1,
+                MarkKind::Step {
+                    center: [40.0, 40.0],
+                    n: 8,
+                    radius: 22.0,
+                },
+                style.clone(),
+            )],
+        );
+        // 16px from the centre: inside the thin hole, on the thick ring.
+        assert_eq!(thin.get_pixel(56, 40).0, [255, 255, 255, 255]);
+        assert!(thick.get_pixel(56, 40).0[0] > 180 && thick.get_pixel(56, 40).0[1] < 80);
+
+        style.width = 4.0;
+        style.font_size = 32.0;
+        let large = flatten(
+            &base,
+            &[Mark::make(
+                1,
+                MarkKind::Step {
+                    center: [40.0, 40.0],
+                    n: 8,
+                    radius: 22.0,
+                },
+                style,
+            )],
+        );
+        let ink = |image: &RgbaImage| {
+            image
+                .enumerate_pixels()
+                .filter(|(x, y, p)| {
+                    let dx = *x as f32 - 40.0;
+                    let dy = *y as f32 - 40.0;
+                    dx * dx + dy * dy < 15.0 * 15.0 && p.0[0] > 150 && p.0[1] < 80
+                })
+                .count()
+        };
+        assert!(ink(&large) > ink(&thin), "a larger font paints more of the digit");
     }
 
     #[test]

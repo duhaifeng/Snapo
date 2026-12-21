@@ -84,6 +84,10 @@ pub enum Key {
     SavePath,
     SavePathHint,
     SavePathDefault,
+    MoveRecordsTitle,
+    MoveRecordsYes,
+    MoveRecordsNo,
+    MovingRecords,
     Version,
     Change,
     PressKeys,
@@ -107,6 +111,29 @@ pub enum Key {
 
 pub fn t(key: Key) -> &'static str {
     text(lang(), key)
+}
+
+pub fn move_records_prompt(n: usize) -> String {
+    match lang() {
+        Lang::En => format!("Move {n} records from the previous folder into the new one?"),
+        Lang::Zh => format!("是否把原文件夹的 {n} 条记录移到新目录？"),
+    }
+}
+
+pub fn moved_records(moved: usize, kept: usize) -> String {
+    match lang() {
+        Lang::En if kept == 0 => format!("Moved {moved} records into the new folder"),
+        Lang::En => format!("Moved {moved} records. {kept} stayed because the new folder already has them."),
+        Lang::Zh if kept == 0 => format!("已将 {moved} 条记录移到新目录"),
+        Lang::Zh => format!("已移动 {moved} 条记录，{kept} 条在新目录里已存在，仍留在原文件夹"),
+    }
+}
+
+pub fn move_records_failed(err: &str) -> String {
+    match lang() {
+        Lang::En => format!("Could not move records: {err}"),
+        Lang::Zh => format!("移动记录失败：{err}"),
+    }
 }
 
 pub fn text(lang: Lang, key: Key) -> &'static str {
@@ -291,6 +318,10 @@ fn en(key: Key) -> &'static str {
         Key::SavePath => "Save location",
         Key::SavePathHint => "Screenshots are stored in this folder",
         Key::SavePathDefault => "Default",
+        Key::MoveRecordsTitle => "Move existing records?",
+        Key::MoveRecordsYes => "Move",
+        Key::MoveRecordsNo => "Don't move",
+        Key::MovingRecords => "Moving records",
         Key::Version => "Version",
         Key::Change => "Change",
         Key::PressKeys => "Press keys",
@@ -388,6 +419,10 @@ fn zh(key: Key) -> &'static str {
         Key::SavePath => "保存路径",
         Key::SavePathHint => "截图会保存到这个文件夹",
         Key::SavePathDefault => "默认",
+        Key::MoveRecordsTitle => "移动原有记录？",
+        Key::MoveRecordsYes => "移动",
+        Key::MoveRecordsNo => "不移动",
+        Key::MovingRecords => "正在移动记录",
         Key::Version => "版本",
         Key::Change => "更改",
         Key::PressKeys => "请按键",
@@ -414,7 +449,7 @@ fn zh(key: Key) -> &'static str {
 mod tests {
     use super::*;
 
-    const KEYS: [Key; 92] = [
+    const KEYS: [Key; 96] = [
         Key::File,
         Key::NewFromClipboard,
         Key::New,
@@ -488,6 +523,10 @@ mod tests {
         Key::SavePath,
         Key::SavePathHint,
         Key::SavePathDefault,
+        Key::MoveRecordsTitle,
+        Key::MoveRecordsYes,
+        Key::MoveRecordsNo,
+        Key::MovingRecords,
         Key::Version,
         Key::Change,
         Key::PressKeys,

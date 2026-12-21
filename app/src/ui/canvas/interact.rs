@@ -136,9 +136,6 @@ fn interact(app: &mut App, ui: &mut egui::Ui, canvas: Rect, view: &View) {
                 app.bump();
             }
             Tool::Text | Tool::Step | Tool::Stamp => {}
-            Tool::Shape if app.shape_kind == ShapeKind::Polygon => {
-                app.poly.push(image_pt);
-            }
             Tool::Favorites => app.apply_quick(app.quick_index),
             _ => {
                 let origin = press_image(ui, view, image_pt);

@@ -390,23 +390,23 @@ fn paint_mark(painter: &egui::Painter, view: &View, ctx: &egui::Context, mark: &
             let (origin, image) = crate::balloon::raster(mark);
             paint_raster(painter, view, ctx, &format!("balloon-{}", mark.id), origin, &image);
         }
-        MarkKind::Shape { a, b, .. } => {
-            let r = view.rect_screen(norm_rect(*a, *b));
-            if mark.style.fill[3] > 0 {
-                let fill = crate::paint::with_alpha(mark.style.fill, mark.style.opacity);
-                painter.rect_filled(r, 2.0, Color32::from_rgba_unmultiplied(fill[0], fill[1], fill[2], fill[3]));
-            }
-            painter.rect_stroke(r, 2.0, stroke, egui::StrokeKind::Middle);
-        }
+        MarkKind::Shape { kind, a, b, .. } => paint_shape(painter, view, mark, *kind, *a, *b, stroke),
         MarkKind::Step { center, n, radius } => {
-            painter.circle_filled(view.to_screen(*center), radius * view.zoom, color);
-            painter.text(
-                view.to_screen(*center),
-                egui::Align2::CENTER_CENTER,
-                n.to_string(),
-                egui::FontId::proportional(12.0),
-                Color32::WHITE,
-            );
+            let at = view.to_screen(*center);
+            painter.circle_filled(at, radius * view.zoom, color);
+            let hole = (*radius - mark.style.width.max(2.0)).max(1.0);
+            if hole < *radius {
+                painter.circle_filled(at, hole * view.zoom, Color32::WHITE);
+            }
+            let mut style = mark.style.clone();
+            style.align = 1;
+            let label = n.to_string();
+            let laid = crate::text_draw::layout(&label, &style, (radius * 2.0).max(8.0), ink);
+            let origin = [
+                center[0] - laid.image.width() as f32 * 0.5,
+                center[1] - laid.image.height() as f32 * 0.5,
+            ];
+            paint_raster(painter, view, ctx, &format!("step-{}", mark.id), origin, &laid.image);
         }
         MarkKind::Pen { pts } => {
             for pair in pts.windows(2) {
@@ -418,6 +418,51 @@ fn paint_mark(painter: &egui::Painter, view: &View, ctx: &egui::Context, mark: &
 
 /// A hollow dashed rectangle. The same outline is used while typing and after,
 /// so the text box does not change shape when editing ends.
+fn paint_shape(
+    painter: &egui::Painter,
+    view: &View,
+    mark: &Mark,
+    kind: ShapeKind,
+    a: [f32; 2],
+    b: [f32; 2],
+    stroke: Stroke,
+) {
+    let fill = if mark.style.fill[3] > 0 {
+        let ink = crate::paint::with_alpha(mark.style.fill, mark.style.opacity);
+        Some(Color32::from_rgba_unmultiplied(ink[0], ink[1], ink[2], ink[3]))
+    } else {
+        None
+    };
+    match kind {
+        ShapeKind::Line => {
+            painter.line_segment([view.to_screen(a), view.to_screen(b)], stroke);
+        }
+        ShapeKind::Ellipse => {
+            let r = view.rect_screen(norm_rect(a, b));
+            let radius = Vec2::new(r.width() * 0.5, r.height() * 0.5);
+            if let Some(fill) = fill {
+                painter.add(egui::Shape::ellipse_filled(r.center(), radius, fill));
+            }
+            painter.add(egui::Shape::ellipse_stroke(r.center(), radius, stroke));
+        }
+        ShapeKind::Rect | ShapeKind::RoundRect => {
+            let rect = norm_rect(a, b);
+            let r = view.rect_screen(rect);
+            let radius = if kind == ShapeKind::RoundRect {
+                (crate::paint::corner_inset(rect[2], rect[3], mark.style.corner) * view.zoom)
+                    .min(r.width() * 0.5)
+                    .min(r.height() * 0.5)
+            } else {
+                0.0
+            };
+            if let Some(fill) = fill {
+                painter.rect_filled(r, radius, fill);
+            }
+            painter.rect_stroke(r, radius, stroke, egui::StrokeKind::Middle);
+        }
+    }
+}
+
 fn dashed_rect(painter: &egui::Painter, rect: Rect, color: Color32) {
     let stroke = Stroke::new(1.0, color);
     let dash = 5.0;

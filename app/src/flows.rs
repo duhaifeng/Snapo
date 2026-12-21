@@ -1,5 +1,5 @@
 use super::{click, drag, drag_one_frame, frame_once, key_press, right_click, step, type_text};
-use crate::model::{CaptureMode, MarkKind, Tool};
+use crate::model::{CaptureMode, MarkKind, ShapeKind, Tool};
 use crate::state::App;
 use egui::{Context, Event, Key, Modifiers, PointerButton, Pos2, Vec2};
 use image::Rgba;
@@ -480,6 +480,26 @@ fn the_toolbar_cursor_switch_is_what_the_next_shot_uses() {
 }
 
 #[test]
+fn the_properties_panel_picks_the_shape() {
+    let (ctx, mut app, mut clock) = fresh();
+    click(&ctx, &mut app, &mut clock, Pos2::new(424.5, 62.5));
+    assert_eq!(app.tool, Tool::Shape);
+    click(&ctx, &mut app, &mut clock, Pos2::new(1060.6, 156.0));
+    assert_eq!(app.shape_kind, ShapeKind::Ellipse);
+    drag(&ctx, &mut app, &mut clock, at(80.0, 80.0), at(240.0, 180.0));
+    match &app.marks.last().unwrap().kind {
+        MarkKind::Shape { kind: ShapeKind::Ellipse, .. } => {}
+        other => panic!("ellipse was stored as {other:?}"),
+    }
+    click(&ctx, &mut app, &mut clock, Pos2::new(1000.4, 156.0));
+    assert_eq!(app.shape_kind, ShapeKind::RoundRect);
+    match &app.marks.last().unwrap().kind {
+        MarkKind::Shape { kind: ShapeKind::RoundRect, .. } => {}
+        other => panic!("the selected shape follows the properties choice, got {other:?}"),
+    }
+}
+
+#[test]
 fn the_screenshot_button_uses_the_saved_mode() {
     let mut app = App::for_test();
     app.set_shot_mode(2);
@@ -755,12 +775,12 @@ fn hello_export_matches_the_canvas_raster() {
 }
 
 #[test]
-fn callout_is_a_light_balloon_and_export_matches() {
+fn callout_is_a_clear_balloon_and_export_matches() {
     let (ctx, mut app, mut clock) = fresh();
-    click(&ctx, &mut app, &mut clock, Pos2::new(521.0, 54.0));
+    app.tool = Tool::Callout;
     drag(&ctx, &mut app, &mut clock, at(120.0, 80.0), at(320.0, 200.0));
     let mark = app.marks[0].clone();
-    assert!(mark.style.fill[3] > 200, "the balloon is filled");
+    assert_eq!(mark.style.fill[3], 0, "the balloon interior is clear");
     assert!(mark.style.width < 3.0, "the outline is thin");
     let MarkKind::Callout { rect, tail, .. } = &mark.kind else {
         panic!("callout");
@@ -787,7 +807,12 @@ fn callout_is_a_light_balloon_and_export_matches() {
         }
     }
     assert!(ink > 50, "the balloon paints pixels");
-    click(&ctx, &mut app, &mut clock, Pos2::new(546.0, 54.0));
+    key_press(&ctx, &mut app, &mut clock, Key::Escape, false, false);
+    assert!(
+        app.marks.iter().any(|m| matches!(&m.kind, MarkKind::Callout { text, .. } if text.trim().is_empty())),
+        "an empty callout stays"
+    );
+    app.tool = Tool::Shape;
     drag(&ctx, &mut app, &mut clock, at(40.0, 40.0), at(140.0, 120.0));
     let shape = app.marks.last().unwrap();
     assert_eq!(shape.style.fill[3], 0, "a new shape is an outline");
@@ -797,7 +822,7 @@ fn callout_is_a_light_balloon_and_export_matches() {
 #[test]
 fn callout_uses_the_chosen_color_and_font() {
     let (ctx, mut app, mut clock) = fresh();
-    click(&ctx, &mut app, &mut clock, Pos2::new(521.0, 54.0));
+    app.tool = Tool::Callout;
     assert_eq!(app.tool, Tool::Callout);
     app.style.rgba = [0, 128, 64, 255];
     app.style.font_size = 36.0;
@@ -808,8 +833,7 @@ fn callout_uses_the_chosen_color_and_font() {
     assert_eq!(mark.style.text_rgba, [0, 128, 64, 255], "the letters are the chosen colour");
     assert_eq!(mark.style.font_size, 36.0, "the chosen font size is kept");
     assert_eq!(mark.style.font_family, 1, "the chosen typeface is kept");
-    assert!(mark.style.fill[3] > 200, "the balloon stays filled");
-    assert!(mark.style.fill[0] < 250 && mark.style.fill[1] < 250, "the fill is a tint, not a white box");
+    assert_eq!(mark.style.fill[3], 0, "the balloon interior stays clear");
     if let MarkKind::Callout { text, .. } = &mut app.marks[0].kind {
         *text = "Hi".into();
     }
@@ -823,7 +847,7 @@ fn callout_uses_the_chosen_color_and_font() {
     assert_eq!(app.marks[0].style.text_rgba, [20, 40, 200, 255]);
     assert_eq!(app.marks[0].style.rgba, [20, 40, 200, 255]);
     assert_eq!(app.marks[0].style.font_size, 48.0, "a new colour keeps the font");
-    assert!(app.marks[0].style.fill[2] > app.marks[0].style.fill[0], "the fill follows the new colour");
+    assert_eq!(app.marks[0].style.fill[3], 0, "a new colour does not fill the balloon");
 }
 
 #[test]

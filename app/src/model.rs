@@ -85,13 +85,24 @@ impl Tool {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum ShapeKind {
     Rect,
     RoundRect,
     Ellipse,
     Line,
-    Polygon,
+}
+
+impl<'de> Deserialize<'de> for ShapeKind {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(deserializer)?;
+        Ok(match name.as_str() {
+            "RoundRect" => ShapeKind::RoundRect,
+            "Ellipse" => ShapeKind::Ellipse,
+            "Line" | "Polygon" => ShapeKind::Line,
+            _ => ShapeKind::Rect,
+        })
+    }
 }
 
 impl ShapeKind {
@@ -101,7 +112,6 @@ impl ShapeKind {
             ShapeKind::RoundRect => "Rounded",
             ShapeKind::Ellipse => "Ellipse",
             ShapeKind::Line => "Line",
-            ShapeKind::Polygon => "Polygon",
         }
     }
 }
@@ -173,12 +183,6 @@ fn default_ink() -> [u8; 4] {
     [40, 44, 48, 255]
 }
 
-/// A light tint of `ink`, so a balloon reads as that colour instead of a white box.
-fn tint_fill(ink: [u8; 4]) -> [u8; 4] {
-    let mix = |c: u8| -> u8 { ((u16::from(c) * 32 + 255 * 68) / 100) as u8 };
-    [mix(ink[0]), mix(ink[1]), mix(ink[2]), 235]
-}
-
 impl Default for Style {
     fn default() -> Self {
         Self {
@@ -204,12 +208,12 @@ impl Default for Style {
 }
 
 impl Style {
-    /// Balloon fill and letters follow the chosen ink. Font size and face stay as set.
-    /// The arrow's thick stroke is too heavy for a balloon, so that default becomes a thin outline.
+    /// Letters follow the chosen ink. The interior stays as set, which is clear by default.
+    /// Font size and face stay as set. The arrow's thick stroke is too heavy for a balloon,
+    /// so that default becomes a thin outline.
     pub fn as_callout(&self) -> Self {
         let mut style = self.clone();
         style.text_rgba = style.rgba;
-        style.fill = tint_fill(style.rgba);
         if (style.width - crate::paint::ARROW_STROKE).abs() < 0.01 {
             style.width = 1.5;
         }

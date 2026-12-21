@@ -19,7 +19,16 @@ fn draw_panel(app: &mut App, ui: &mut egui::Ui, panel: Rect) {
     icons::paint(p, Rect::from_center_size(title.left_center() + Vec2::new(9.0, 0.0), Vec2::splat(18.0)), Icon::Sliders, ui::label());
     p.text(title.left_center() + Vec2::new(26.0, 0.0), Align2::LEFT_CENTER, "Tool Properties", ui::strong(14.0), ui::text_strong());
     p.text(Pos2::new(right, y(26.0)), Align2::RIGHT_CENTER, app.tool.label(), FontId::proportional(12.0), ui::select());
-    let color = row(68.0, 28.0);
+    // The shape picker sits right under the title, so everything below it moves down.
+    let shaping = app.tool == Tool::Shape
+        || app.selected.iter().any(|id| {
+            app.marks.iter().any(|m| m.id == *id && matches!(m.kind, MarkKind::Shape { .. }))
+        });
+    let shift = if shaping { 46.0 } else { 0.0 };
+    if shaping {
+        shape_choices(app, ui, row(64.0, 34.0));
+    }
+    let color = row(68.0 + shift, 28.0);
     p.text(color.left_center(), Align2::LEFT_CENTER, "Color", FontId::proportional(13.0), ui::label());
     let field = Rect::from_min_size(color.right_top() - Vec2::new(116.0, 0.0), Vec2::new(116.0, 28.0));
     let hit = ui.interact(field, Id::unique("color-well"), Sense::click());
@@ -46,7 +55,7 @@ fn draw_panel(app: &mut App, ui: &mut egui::Ui, panel: Rect) {
         app.open_popup(Popup::Color, field);
     }
     for (i, ink) in SWATCHES.into_iter().enumerate() {
-        let at = Pos2::new(left + 12.0 + i as f32 * (inset.width() - 24.0) / 7.0, y(107.0));
+        let at = Pos2::new(left + 12.0 + i as f32 * (inset.width() - 24.0) / 7.0, y(107.0 + shift));
         let hit = ui.interact(Rect::from_center_size(at, Vec2::splat(26.0)), Id::unique(("ink", i)), Sense::click());
         let color = Color32::from_rgb(ink[0], ink[1], ink[2]);
         p.circle_filled(at, if hit.hovered() { 11.0 } else { 9.5 }, color);
@@ -61,14 +70,27 @@ fn draw_panel(app: &mut App, ui: &mut egui::Ui, panel: Rect) {
         }
     }
     // Width does not change a letter. While text or a callout is selected, that row sets the font size.
+    // A step has both a ring and a digit, so it keeps Width and adds Font.
     let font = matches!(app.tool, Tool::Text | Tool::Callout)
         || app.selected.iter().any(|id| {
             app.marks
                 .iter()
                 .any(|m| m.id == *id && matches!(m.kind, MarkKind::Text { .. } | MarkKind::Callout { .. }))
         });
-    property_slider(app, ui, row(155.0, 28.0), if font { Prop::Font } else { Prop::Width });
-    property_slider(app, ui, row(197.0, 28.0), Prop::Opacity);
+    let step = matches!(app.tool, Tool::Step)
+        || app.selected.iter().any(|id| {
+            app.marks
+                .iter()
+                .any(|m| m.id == *id && matches!(m.kind, MarkKind::Step { .. }))
+        });
+    if step {
+        property_slider(app, ui, row(155.0 + shift, 28.0), Prop::Width);
+        property_slider(app, ui, row(197.0 + shift, 28.0), Prop::Font);
+        property_slider(app, ui, row(239.0 + shift, 28.0), Prop::Opacity);
+    } else {
+        property_slider(app, ui, row(155.0 + shift, 28.0), if font { Prop::Font } else { Prop::Width });
+        property_slider(app, ui, row(197.0 + shift, 28.0), Prop::Opacity);
+    }
 
     let button = Rect::from_center_size(inset.center_bottom() - Vec2::new(0.0, 34.0), Vec2::new(inset.width(), 32.0));
     let resp = ui.interact(button, Id::unique("select-all"), Sense::click());
@@ -78,6 +100,67 @@ fn draw_panel(app: &mut App, ui: &mut egui::Ui, panel: Rect) {
     p.text(button.center(), Align2::CENTER_CENTER, label, FontId::proportional(13.0), ui::text());
     if resp.clicked() {
         app.select_all_family();
+    }
+}
+
+fn shape_choices(app: &mut App, ui: &egui::Ui, area: Rect) {
+    let kinds = [ShapeKind::Rect, ShapeKind::RoundRect, ShapeKind::Ellipse, ShapeKind::Line];
+    let chosen = app
+        .selected
+        .first()
+        .and_then(|id| app.marks.iter().find(|m| m.id == *id))
+        .and_then(|m| match &m.kind {
+            MarkKind::Shape { kind, .. } => Some(*kind),
+            _ => None,
+        })
+        .unwrap_or(app.shape_kind);
+    let gap = 8.0;
+    let w = (area.width() - gap * 3.0) / 4.0;
+    let p = ui.painter();
+    for (i, kind) in kinds.into_iter().enumerate() {
+        let rect = Rect::from_min_size(area.min + Vec2::new(i as f32 * (w + gap), 0.0), Vec2::new(w, area.height()));
+        let hit = ui.interact(rect, Id::unique(("shape-kind", kind.label())), Sense::click());
+        ax_check(&hit, kind.label(), chosen == kind);
+        let on = chosen == kind;
+        p.rect_filled(rect, ui::R8, if on { ui::tint() } else if hit.hovered() { ui::button_hover() } else { ui::button() });
+        // A small drawing of the shape instead of its name. The name is the hover tip.
+        let ink = if on { ui::select() } else { ui::text() };
+        let stroke = Stroke::new(1.8, ink);
+        let art = Rect::from_center_size(rect.center(), Vec2::new(w - 16.0, area.height() - 14.0).min(Vec2::new(30.0, 20.0)));
+        match kind {
+            ShapeKind::Rect => {
+                p.rect_stroke(art, 0.0, stroke, egui::StrokeKind::Middle);
+            }
+            ShapeKind::RoundRect => {
+                p.rect_stroke(art, 6.0, stroke, egui::StrokeKind::Middle);
+            }
+            ShapeKind::Ellipse => {
+                p.add(egui::Shape::ellipse_stroke(art.center(), art.size() * 0.5, stroke));
+            }
+            ShapeKind::Line => {
+                p.line_segment([art.left_bottom(), art.right_top()], stroke);
+            }
+        }
+        hit.clone().on_hover_text(kind.label());
+        if hit.clicked() && chosen != kind {
+            let touches = app.selected.iter().any(|id| {
+                app.marks.iter().any(|m| m.id == *id && matches!(m.kind, MarkKind::Shape { .. }))
+            });
+            if touches {
+                app.push_undo();
+            }
+            app.shape_kind = kind;
+            for mark in &mut app.marks {
+                if app.selected.contains(&mark.id) {
+                    if let MarkKind::Shape { kind: slot, .. } = &mut mark.kind {
+                        *slot = kind;
+                    }
+                }
+            }
+            if touches {
+                app.bump();
+            }
+        }
     }
 }
 
