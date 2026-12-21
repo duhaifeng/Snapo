@@ -1,0 +1,79 @@
+app/src/capture/mod.rs
+  s_01cfbd4eb12245::t_15eb82ed57b1e5 28-29
+  s_01cfbd4eb12245::t_621c6c750c8bbb 32-33
+app/src/ui/video_chrome.rs
+  s_01cfbd4eb12245::t_b50c4cd0b5db9d 314,316-319,321-350,352-356
+  s_01cfbd4eb12245::t_4b27926cf7d2fe 4
+  s_01cfbd4eb12245::t_4b7f1f5a30db58 187,190-192,194-197,199-203
+  s_01cfbd4eb12245::t_d5d1a8e2585b8e 357,359-369,372-391
+  s_01cfbd4eb12245::t_2d8406c066a85a 273
+  s_01cfbd4eb12245::t_8555ed2c056dd9 3,217-223,225,235-237,239-242,249-251,255-258
+  s_01cfbd4eb12245::t_96ef4589e02f4a 306,308,312-313
+  s_01cfbd4eb12245::t_30d3437e357e31 358
+  s_01cfbd4eb12245::t_8104884f1fa83d 209,232,238,259-272,274,280,287-294,296-297,304-305,307,309-311
+  s_01cfbd4eb12245::t_e0f6c91df2ff3c 320
+  s_01cfbd4eb12245::t_c33a9dd46a2c3b 351
+  s_01cfbd4eb12245::t_d15027c3711f04 435-437
+  s_01cfbd4eb12245::t_1a9ba76c5513ff 298-301
+  s_01cfbd4eb12245::t_b29e1921bf72d2 302-303
+  s_01cfbd4eb12245::t_33fa2c92f7b98b 189,198
+  s_01cfbd4eb12245::t_447b308df6f5e3 193,224,246-247
+  s_01cfbd4eb12245::t_35392cadd4e6fe 275-279,281-286
+  s_01cfbd4eb12245::t_6ffbf4d9568751 315
+app/src/capture/stitch.rs
+  s_01cfbd4eb12245::t_00c4c987444b67 694-698
+  s_01cfbd4eb12245::t_3193ea26488a46 692
+  s_01cfbd4eb12245::t_61ed100c3550e9 858,860
+app/src/capture_prefs.rs
+  s_01cfbd4eb12245::t_46a06008aec7d2 38-40,44-45
+  s_01cfbd4eb12245::t_bf98963c5f5580 60
+  s_01cfbd4eb12245::t_c10aaa7c0d967b 46-47
+app/src/ui/shell/settings.rs
+  s_01cfbd4eb12245::t_966a5dc626a65e 376-394
+app/src/ui/overlay.rs
+  s_01cfbd4eb12245::t_5c7affb98500a1 335-336,338
+  s_01cfbd4eb12245::t_efdfb8653b1560 495
+  s_01cfbd4eb12245::t_2635438cfc5784 466
+  s_01cfbd4eb12245::t_caef2ae5564b8c 267-271
+  s_01cfbd4eb12245::t_1415845171cb08 430-438
+  s_01cfbd4eb12245::t_3e226bc49a2002 510-511
+  s_01cfbd4eb12245::t_91910fe3cad473 279-280
+  s_01cfbd4eb12245::t_dd76b91c0eb58d 457,460-465,467-468
+  s_01cfbd4eb12245::t_6a2196ce181ea7 424-429,439-456,458-459,469-479,483-484,486,488,491-494,496-497
+app/src/i18n.rs
+  s_01cfbd4eb12245::t_56b55103e0474b 422-423
+  s_01cfbd4eb12245::t_603ff1928850e5 247-248
+  s_01cfbd4eb12245::t_ad376823ab717d 361
+  s_01cfbd4eb12245::t_22633a03f099a1 74-75
+  s_01cfbd4eb12245::t_27dbbf56217acb 333-334
+app/src/capture/scroll.rs
+  s_01cfbd4eb12245::t_91bea9e29b18a0 83
+  s_01cfbd4eb12245::t_55919e3de8cf50 255
+  s_01cfbd4eb12245::t_a14df9bae81862 212
+  s_01cfbd4eb12245::t_4d71caa8fb9230 213-217,223
+  s_01cfbd4eb12245::t_15fa7e91c20c4b 422-423,426-432
+  s_01cfbd4eb12245::t_9e9c8a09a2a596 31-32
+app/src/state/capture.rs
+  s_01cfbd4eb12245::t_fd314a1a0567cd 423-441
+  s_01cfbd4eb12245::t_aaa8a3a6ae89bd 153-157
+  s_01cfbd4eb12245::t_65b1569ea082fb 68
+  s_01cfbd4eb12245::t_0f0f0fc8f75fe4 451
+  s_01cfbd4eb12245::t_73dfde896c2cf4 335
+  s_01cfbd4eb12245::t_9b2533d66a217d 338
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "e9da716069c292e12bae7f5f5365f0809ffc2f96",
+  "prompts": {},
+  "sessions": {
+    "s_01cfbd4eb12245": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "18a61f81-47bc-47a7-a2d8-9283e32e5ff6",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "duhaifeng <duhaifeng@jd.com>"
+    }
+  }
+}
