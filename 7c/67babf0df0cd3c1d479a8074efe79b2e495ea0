@@ -1,0 +1,120 @@
+app/src/i18n.rs
+  s_fbecaf5e4db62b::t_0cc71e05cb924c 87-90
+  s_fbecaf5e4db62b::t_5c51cef84f27e9 321-324
+  s_fbecaf5e4db62b::t_2d583fe835c61f 526-529
+  s_fbecaf5e4db62b::t_75c0dbca8d7e99 116-138
+  s_fbecaf5e4db62b::t_6f229c1498e636 422-425
+  s_fbecaf5e4db62b::t_0d9a87cd95894a 452
+app/src/model.rs
+  s_a3f643e9d2cd67::t_c18d6753d1e039 88,94-105
+  s_c445e3b7d1b7f9::t_0c9f65742d4225 211-213
+app/src/render/mod.rs
+  s_db8b83bd3e3cfa::t_e9f44c3e541769 241
+  s_a3f643e9d2cd67::t_23f46942e7e8c9 40
+  s_db8b83bd3e3cfa::t_1a622f43cb86e9 58-62
+  s_db8b83bd3e3cfa::t_344d9d8964dc9e 293-354
+  s_db8b83bd3e3cfa::t_f08fad4dd78dc9 237
+  s_db8b83bd3e3cfa::t_dfbf16f6f0d7f0 165-178,180
+  s_db8b83bd3e3cfa::t_6f0bf4d8a65114 292
+app/src/library/mod.rs
+  s_fbecaf5e4db62b::t_df49e82774ee5a 474-551
+  s_fbecaf5e4db62b::t_69e49c46e22677 247-389
+app/src/state.rs
+  s_fbecaf5e4db62b::t_90a16160f5a743 723
+  s_fbecaf5e4db62b::t_99ac4b95177b8e 244-245
+  s_fbecaf5e4db62b::t_8636e72d656e67 361
+  s_c445e3b7d1b7f9::t_0e031a5b204e7d 732,742
+  s_fbecaf5e4db62b::t_e56b59798be8c8 450-451,453,456,461-476,478,480-495,498-528,530-531,536-537,541-557,561-566,574,580-590,592-599,602
+  s_fbecaf5e4db62b::t_d1574d678782f7 477,479
+  s_fbecaf5e4db62b::t_44eb8a503631fe 247
+  s_fbecaf5e4db62b::t_ac6ca63d9986f1 529,532-535,538-540
+  s_fbecaf5e4db62b::t_c48fb22ed2adbb 229-243,246,248
+  s_fbecaf5e4db62b::t_39d56073b7a1c0 496-497
+  s_fbecaf5e4db62b::t_f50e7d36854914 558-560,567-573,575-578
+app/src/state/arrange.rs
+  s_c445e3b7d1b7f9::t_1ec1a916860aff 239
+app/src/ui/shell/toolbar.rs
+  s_a3f643e9d2cd67::t_acb0535a44be91 77-78
+app/src/ui/shell/panel.rs
+  s_db8b83bd3e3cfa::t_f3a21fe21a4092 73,80-93
+  s_a3f643e9d2cd67::t_5aa82d6f252f6d 106
+  s_a3f643e9d2cd67::t_4e5203d24ff5c1 117-118,121,126-144
+  s_a3f643e9d2cd67::t_172d636bfa04d5 22-31
+  s_a3f643e9d2cd67::t_3eea2baffccb94 58
+  s_a3f643e9d2cd67::t_68e5fea8dbdfca 107-116,119-120,122-125,145-166
+app/src/ui/canvas/gesture.rs
+  s_c445e3b7d1b7f9::t_f48a851309a098 202
+app/src/ui/shell/settings.rs
+  s_fbecaf5e4db62b::t_cd74662618995a 562
+  s_fbecaf5e4db62b::t_5683b6c396603b 524
+  s_fbecaf5e4db62b::t_4b1a497c78df73 447-455,460
+  s_fbecaf5e4db62b::t_22d70c9a605bc6 429,438,445-446,456-459,461-466,468-479,482-493,499-523,525-529,533-536,538-561,563-571
+  s_fbecaf5e4db62b::t_5a43678c0d784a 494-498
+  s_fbecaf5e4db62b::t_6607665a646cda 537
+  s_fbecaf5e4db62b::t_f339493f04d659 399-404
+  s_fbecaf5e4db62b::t_76627b0cc6852c 480-481
+  s_fbecaf5e4db62b::t_9e17a1a8233ee9 530-532
+  s_fbecaf5e4db62b::t_eb333db0f51325 467
+  s_fbecaf5e4db62b::t_cb868d0108444d 416
+  s_fbecaf5e4db62b::t_7c086f1f2da21d 572
+app/src/flows.rs
+  s_c445e3b7d1b7f9::t_8f8316c93af4be 825
+  s_a3f643e9d2cd67::t_b1ea299abc326e 2
+  s_c445e3b7d1b7f9::t_919681ee3b4256 850
+  s_c445e3b7d1b7f9::t_ebfd4bf12a8de5 780
+  s_a3f643e9d2cd67::t_044aa3e67d8265 494
+  s_c445e3b7d1b7f9::t_f1c72a272338df 778,783
+  s_a3f643e9d2cd67::t_258b75393a7902 487
+  s_a3f643e9d2cd67::t_0be1607fd8c66e 484,488-493,495-497,499-501
+  s_c445e3b7d1b7f9::t_7cac4130a4f17a 810-814
+  s_a3f643e9d2cd67::t_f2c6e2f14c66fb 483,485-486,498
+  s_c445e3b7d1b7f9::t_309866c0113ce1 815
+  s_c445e3b7d1b7f9::t_eb0c120fb7c1f1 836
+  s_fbecaf5e4db62b::t_b5f7525b3bbb65 482
+app/src/ui/canvas.rs
+  s_a3f643e9d2cd67::t_9d08db5a79fac4 393
+  s_db8b83bd3e3cfa::t_277635d89dc82f 395-409
+  s_a3f643e9d2cd67::t_f3cdbd451d1039 421-465
+app/src/ui/shell/popups.rs
+  s_fbecaf5e4db62b::t_508f1ff72dcffc 15
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "7c67babf0df0cd3c1d479a8074efe79b2e495ea0",
+  "prompts": {},
+  "sessions": {
+    "s_a3f643e9d2cd67": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "e474740c-05c0-476c-8276-3f7bfba5d2be",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "duhaifeng <duhaifeng@jd.com>"
+    },
+    "s_c445e3b7d1b7f9": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "dca63ff4-b760-4512-868b-aa2e12417006",
+        "model": "grok-4.7"
+      },
+      "human_author": "duhaifeng <duhaifeng@jd.com>"
+    },
+    "s_db8b83bd3e3cfa": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "8d3c0510-5b1d-451f-bc41-253a651759c1",
+        "model": "grok-4.7"
+      },
+      "human_author": "duhaifeng <duhaifeng@jd.com>"
+    },
+    "s_fbecaf5e4db62b": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "a2a07a47-791f-4fd4-a389-50255dda482d",
+        "model": "grok-4.7"
+      },
+      "human_author": "duhaifeng <duhaifeng@jd.com>"
+    }
+  }
+}
