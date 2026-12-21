@@ -1,6 +1,6 @@
 use egui::{Context, Rect, Vec2};
 
-use super::{guess_scale, local_name, App, Overlay, OverlayDone, Popup};
+use super::{guess_scale, local_name, App, Overlay, OverlayDone, Popup, WindowGallery, WindowShot};
 #[cfg(test)]
 use super::crop_region;
 use crate::capture::{ScrollJob, VideoJob};
@@ -20,6 +20,10 @@ impl App {
 
     /// Start a still in the saved default mode.
     pub fn start_still(&mut self) {
+        if self.caps.selection == 1 {
+            self.start_window_shot();
+            return;
+        }
         self.capture_mode = if self.caps.selection == 3 {
             CaptureMode::Scroll
         } else {
@@ -27,6 +31,175 @@ impl App {
         };
         self.popup = Popup::None;
         self.begin_capture();
+    }
+
+    /// Remember window mode and list every on-screen window as a thumbnail.
+    /// The one the user picks is then captured into the editor.
+    pub fn start_window_shot(&mut self) {
+        self.set_shot_mode(1);
+        self.popup = Popup::None;
+        self.capture_mode = CaptureMode::Image;
+        if self.screenshot.is_some() || !self.persist || cfg!(test) {
+            return;
+        }
+        if self.gallery.is_some() || self.video_job.is_some() || self.scroll_job.is_some() || self.arm_capture {
+            self.toast("Finish the capture already running.");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!(
+            "snapo-windows-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        if std::fs::create_dir_all(&dir).is_err() {
+            self.toast("The window list could not be started.");
+            return;
+        }
+        match crate::capture::screen::begin_window_gallery(&dir) {
+            Ok(()) => {
+                self.gallery = Some(WindowGallery {
+                    grab_path: dir.join("chosen.png"),
+                    dir,
+                    loading: true,
+                    shots: Vec::new(),
+                    selected: None,
+                    grab: None,
+                });
+            }
+            Err(err) => {
+                let _ = std::fs::remove_dir_all(&dir);
+                self.toast(err);
+            }
+        }
+    }
+
+    pub(crate) fn cancel_window_pick(&mut self) {
+        if let Some(mut gallery) = self.gallery.take() {
+            crate::capture::screen::cancel_window_gallery();
+            if let Some(mut child) = gallery.grab.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            let _ = std::fs::remove_dir_all(&gallery.dir);
+        }
+    }
+
+    pub fn choose_window(&mut self, index: usize) {
+        let Some(gallery) = self.gallery.as_mut() else { return };
+        if gallery.loading || gallery.grab.is_some() || index >= gallery.shots.len() {
+            return;
+        }
+        gallery.selected = Some(index);
+    }
+
+    pub fn confirm_window(&mut self) {
+        let Some(gallery) = self.gallery.as_mut() else { return };
+        if gallery.grab.is_some() {
+            return;
+        }
+        let Some(index) = gallery.selected else {
+            self.toast("Choose a window.");
+            return;
+        };
+        let Some(id) = gallery.shots.get(index).map(|shot| shot.id) else { return };
+        let path = gallery.grab_path.clone();
+        match crate::capture::screen::capture_window_id(id, &path) {
+            Ok(child) => {
+                if let Some(gallery) = self.gallery.as_mut() {
+                    gallery.grab = Some(child);
+                }
+            }
+            Err(err) => self.toast(err),
+        }
+    }
+
+    /// Thumbnails arrive on a background helper. The chosen window is captured after OK.
+    pub(crate) fn poll_window_pick(&mut self, ctx: &egui::Context) {
+        let Some(loading) = self.gallery.as_ref().map(|gallery| gallery.loading) else { return };
+        if loading {
+            match crate::capture::screen::poll_window_gallery() {
+                crate::capture::screen::WindowPickerUpdate::Running => {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(80));
+                }
+                crate::capture::screen::WindowPickerUpdate::Ready => {
+                    let dir = self.gallery.as_ref().map(|gallery| gallery.dir.clone()).unwrap_or_default();
+                    let shots = read_window_manifest(&dir);
+                    if let Some(gallery) = self.gallery.as_mut() {
+                        gallery.selected = if shots.is_empty() { None } else { Some(0) };
+                        gallery.shots = shots;
+                        gallery.loading = false;
+                    }
+                    ctx.request_repaint();
+                }
+                crate::capture::screen::WindowPickerUpdate::Cancelled => self.cancel_window_pick(),
+                crate::capture::screen::WindowPickerUpdate::Failed(err) => {
+                    self.cancel_window_pick();
+                    self.toast(err);
+                }
+            }
+            return;
+        }
+        // Thumbnails land in the folder one by one (written by picker.swift, ending with a
+        // file named "done"). Read a few per frame so the grid fills in without a stall.
+        if let Some(gallery) = self.gallery.as_mut() {
+            let dir = gallery.dir.clone();
+            let finished = dir.join("done").exists();
+            let mut read = 0;
+            let mut missing = false;
+            for shot in gallery.shots.iter_mut().filter(|shot| shot.pixels.is_none() && shot.thumb.is_none()) {
+                let path = dir.join(format!("{}.png", shot.id));
+                if read < 6 && path.is_file() {
+                    shot.pixels = image::open(&path).ok().map(|img| img.to_rgba8());
+                    read += 1;
+                }
+                missing |= shot.pixels.is_none();
+            }
+            if read > 0 {
+                ctx.request_repaint();
+            } else if missing && !finished {
+                ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            }
+        }
+        let mut child = match self.gallery.as_mut().and_then(|gallery| gallery.grab.take()) {
+            Some(child) => child,
+            None => return,
+        };
+        match child.try_wait() {
+            Ok(None) => {
+                if let Some(gallery) = self.gallery.as_mut() {
+                    gallery.grab = Some(child);
+                }
+                ctx.request_repaint_after(std::time::Duration::from_millis(80));
+            }
+            Ok(Some(status)) if status.success() => {
+                let path = self.gallery.as_ref().map(|gallery| gallery.grab_path.clone()).unwrap_or_default();
+                match image::open(&path) {
+                    Ok(img) => {
+                        let image = img.to_rgba8();
+                        let blank = crate::tools::looks_blank(&image);
+                        self.cancel_window_pick();
+                        self.doc_name = local_name();
+                        self.present_still(image, guess_scale());
+                        if blank {
+                            self.toast(crate::capture::screen::permission_hint());
+                        }
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                        ctx.request_repaint();
+                    }
+                    Err(err) => {
+                        self.cancel_window_pick();
+                        self.toast(format!("could not read the window picture: {err}"));
+                    }
+                }
+            }
+            _ => {
+                self.cancel_window_pick();
+                self.toast("The window could not be captured.");
+            }
+        }
     }
 
     /// Start a region recording. The still mode stays as it was.
@@ -37,6 +210,7 @@ impl App {
     }
 
     pub fn begin_capture(&mut self) {
+        self.cancel_window_pick();
         // Tests and the screenshot run never touch the real screen.
         if self.screenshot.is_some() || !self.persist {
             return;
@@ -268,8 +442,14 @@ impl App {
             self.caps.save_folder(&image);
         }
         if self.caps.preview && self.caps.open_in == 0 {
+            // Keep annotations on the picture being left. The new screenshot is
+            // the floor of undo: Cmd+Z must not walk back through earlier shots.
+            if self.persist && self.library.items.iter().any(|it| it.id == self.current_id) {
+                self.remember();
+            }
             self.doc_name = local_name();
             self.replace_image(image, None, scale);
+            self.history.clear();
             self.fit_pending = true;
         } else {
             self.archive_capture(&image, scale);
@@ -866,6 +1046,30 @@ impl App {
     }
 }
 
+fn read_window_manifest(dir: &std::path::Path) -> Vec<WindowShot> {
+    let text = std::fs::read_to_string(dir.join("manifest.txt")).unwrap_or_default();
+    let mut shots = Vec::new();
+    for line in text.lines() {
+        let mut parts = line.splitn(4, '\t');
+        let Some(id) = parts.next().and_then(|text| text.parse::<u32>().ok()) else { continue };
+        let owner = parts.next().unwrap_or("").to_string();
+        let title = parts.next().unwrap_or("").to_string();
+        let file = parts.next().unwrap_or("");
+        if file.is_empty() {
+            continue;
+        }
+        // The pictures come later (poll_window_pick); the grid shows the names at once.
+        shots.push(WindowShot {
+            id,
+            owner,
+            title,
+            pixels: None,
+            thumb: None,
+        });
+    }
+    shots
+}
+
 #[cfg(test)]
 mod tests {
     use super::App;
@@ -895,5 +1099,39 @@ mod tests {
         assert!(!app.arm_capture, "esc stops a shot that has not been taken yet");
         assert!(!app.overlay.open);
         assert_eq!(app.shoot_wait, 0);
+    }
+
+    #[test]
+    fn undo_does_not_remove_consecutive_screenshots() {
+        let mut app = App::for_test();
+        let first = image::RgbaImage::from_pixel(8, 8, image::Rgba([1, 0, 0, 255]));
+        let second = image::RgbaImage::from_pixel(8, 8, image::Rgba([0, 2, 0, 255]));
+        app.present_still(first, 1);
+        app.present_still(second, 1);
+        assert_eq!(app.image.get_pixel(0, 0).0, [0, 2, 0, 255]);
+
+        app.push_undo();
+        let id = app.alloc_id();
+        app.marks.push(crate::model::Mark::make(
+            id,
+            crate::model::MarkKind::Text {
+                rect: [1.0, 1.0, 4.0, 4.0],
+                text: "note".into(),
+            },
+            crate::model::Style::default(),
+        ));
+
+        app.undo();
+        assert!(app.marks.is_empty(), "undo still removes the annotation");
+        assert_eq!(app.image.get_pixel(0, 0).0, [0, 2, 0, 255]);
+
+        app.undo();
+        app.undo();
+        assert_eq!(
+            app.image.get_pixel(0, 0).0,
+            [0, 2, 0, 255],
+            "further undo must not delete the screenshots"
+        );
+        assert!(!app.history.can_undo());
     }
 }

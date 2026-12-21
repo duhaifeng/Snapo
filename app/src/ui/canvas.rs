@@ -260,6 +260,37 @@ fn paint_effects(app: &mut App, painter: &egui::Painter, view: &View, ctx: &egui
     }
 }
 
+/// 从尖端往回取一段，当作箭头方向。最后一段在弯曲后太短，不能用。
+fn arrow_tangent(pts: &[Pos2]) -> Option<Vec2> {
+    let tip = *pts.last()?;
+    let mut fallback = None;
+    for p in pts.iter().rev().skip(1) {
+        let dir = tip - *p;
+        if dir.length_sq() < 0.25 {
+            continue;
+        }
+        fallback = Some(dir);
+        if dir.length_sq() >= 36.0 {
+            return Some(dir);
+        }
+    }
+    fallback
+}
+
+fn paint_arrow_head(painter: &egui::Painter, tip: Pos2, dir: Vec2, stroke: Stroke, size: f32) {
+    let len = dir.length();
+    if len < 0.5 {
+        return;
+    }
+    let u = dir / len;
+    let head_len = (stroke.width * (0.7 + size * 0.85)).max(8.0);
+    let half = head_len * 0.42;
+    let base = tip - u * head_len;
+    let side = Vec2::new(-u.y, u.x) * half;
+    painter.line_segment([tip, base + side], stroke);
+    painter.line_segment([tip, base - side], stroke);
+}
+
 fn arrow_screen(view: &View, a: [f32; 2], b: [f32; 2], bend: Option<[f32; 2]>, curved: bool) -> Vec<Pos2> {
     if let Some(c) = bend {
         (0..=16)
@@ -331,8 +362,10 @@ fn paint_mark(painter: &egui::Painter, view: &View, ctx: &egui::Context, mark: &
             for pair in pts.windows(2) {
                 painter.line_segment([pair[0], pair[1]], stroke);
             }
-            if let (Some(prev), Some(end)) = (pts.iter().rev().nth(1), pts.last()) {
-                painter.arrow(*prev, *end - *prev, stroke);
+            // 箭头大小跟线宽走。弯曲后最后一段很短，按那段长度算会把箭头缩没。
+            if let Some(dir) = arrow_tangent(&pts) {
+                let tip = pts[pts.len() - 1];
+                paint_arrow_head(painter, tip, dir, stroke, mark.style.end_size);
             }
         }
         MarkKind::Text { rect, text } => {

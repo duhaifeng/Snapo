@@ -130,14 +130,11 @@ fn quick_style_and_colour_picker() {
     let _ = std::fs::remove_dir_all(&dir);
     app.persist = true;
     app.library = crate::library::Library::in_dir(dir.clone());
-    click(&ctx, &mut app, &mut clock, Pos2::new(1089.0, 271.0));
+    click(&ctx, &mut app, &mut clock, Pos2::new(1089.0, 160.0));
     assert!(app.popup == crate::state::Popup::Color);
     let blue = app.popup_rect.unwrap().min + Vec2::new(161.0, 23.0);
     click(&ctx, &mut app, &mut clock, blue);
     assert_eq!(app.marks[0].style.rgba, [0, 124, 199, 255]);
-    click(&ctx, &mut app, &mut clock, Pos2::new(1127.0, 162.0));
-    assert!(app.quick.len() > 1, "the plus stores the current look");
-    assert!(dir.join("styles.json").exists(), "quick styles survive a restart");
     app.hex_draft = "00FF00".into();
     app.apply_hex("00FF00");
     assert_eq!(app.marks[0].style.rgba[1], 255);
@@ -359,6 +356,48 @@ fn documents_prompt_and_sidecar_roundtrip() {
 }
 
 #[test]
+fn placed_controls_are_stored_beside_the_picture() {
+    let dir = std::env::temp_dir().join(format!("snapo-marks-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut app = App::for_test();
+    app.persist = true;
+    app.library = crate::library::Library::in_dir(dir.clone());
+    app.image = std::sync::Arc::new(image::RgbaImage::from_pixel(4, 4, Rgba([1, 2, 3, 255])));
+    app.library.upsert(
+        crate::library::Item {
+            id: "shot".into(),
+            name: "shot".into(),
+            created: 1,
+            tags: Vec::new(),
+            width: 4,
+            height: 4,
+            scale: 1,
+            duration: 0.0,
+            video: String::new(),
+        },
+        &crate::render::png_bytes(&app.image),
+        &[],
+        &app.style,
+    );
+    app.current_id = "shot".into();
+    app.marks.push(crate::model::Mark::make(
+        1,
+        MarkKind::Arrow { a: [0.0, 0.0], b: [3.0, 3.0], bend: None },
+        app.style.clone(),
+    ));
+    let pixel = app.image.get_pixel(0, 0).0;
+    app.bump();
+    app.flush_marks();
+    let mut again = App::for_test();
+    again.persist = true;
+    again.library = crate::library::Library::in_dir(dir.clone());
+    assert!(again.load_id("shot"));
+    assert_eq!(again.marks.len(), 1, "a restart opens the controls that were placed");
+    assert_eq!(again.image.get_pixel(0, 0).0, pixel, "the picture is not flattened");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn menu_commands_follow_the_same_path_as_shortcuts() {
     let (ctx, mut app, mut clock) = fresh();
     click(&ctx, &mut app, &mut clock, Pos2::new(570.0, 54.0));
@@ -411,11 +450,33 @@ fn the_screenshot_menu_changes_the_default_mode() {
     let (ctx, mut app, mut clock) = fresh();
     click(&ctx, &mut app, &mut clock, Pos2::new(64.0, 62.5));
     assert!(app.popup == crate::state::Popup::ShotMode);
-    click(&ctx, &mut app, &mut clock, Pos2::new(100.0, 137.0));
+    click(&ctx, &mut app, &mut clock, Pos2::new(100.0, 165.0));
     assert!(app.popup == crate::state::Popup::None);
     assert_eq!(app.caps.selection, 3);
-    assert_eq!(app.caps.shot_mode_label(), "Scrolling");
+    assert_eq!(crate::i18n::shot_mode(app.caps.selection), "Scrolling");
     assert!(!app.arm_capture, "picking a default mode does not start a capture");
+    click(&ctx, &mut app, &mut clock, Pos2::new(64.0, 62.5));
+    assert!(app.popup == crate::state::Popup::ShotMode);
+    click(&ctx, &mut app, &mut clock, Pos2::new(100.0, 137.0));
+    assert!(app.popup == crate::state::Popup::None);
+    assert_eq!(app.caps.selection, 1);
+    assert_eq!(crate::i18n::shot_mode(app.caps.selection), "Window");
+    assert!(app.gallery.is_none(), "tests do not open the window picker");
+    assert!(!app.arm_capture);
+}
+
+#[test]
+fn the_toolbar_cursor_switch_is_what_the_next_shot_uses() {
+    let (ctx, mut app, mut clock) = fresh();
+    assert!(app.caps.cursor);
+    click(&ctx, &mut app, &mut clock, Pos2::new(152.0, 62.5));
+    assert!(!app.caps.cursor, "the toolbar switch turns the pointer off");
+    app.persist = true;
+    app.start_still();
+    assert!(!app.cursor_mark, "the next screenshot leaves the pointer out");
+    app.arm_capture = false;
+    click(&ctx, &mut app, &mut clock, Pos2::new(152.0, 62.5));
+    assert!(app.caps.cursor, "clicking again puts the pointer back");
 }
 
 #[test]
@@ -429,6 +490,12 @@ fn the_screenshot_button_uses_the_saved_mode() {
     app.set_shot_mode(3);
     app.start_still();
     assert_eq!(app.capture_mode, CaptureMode::Scroll);
+    app.set_shot_mode(1);
+    app.start_still();
+    assert_eq!(app.caps.selection, 1);
+    assert_eq!(app.capture_mode, CaptureMode::Image);
+    assert!(app.gallery.is_none());
+    assert!(!app.arm_capture, "tests do not open the system window picker");
     app.start_video();
     assert_eq!(app.capture_mode, CaptureMode::Video);
     app.set_shot_mode(0);
@@ -967,7 +1034,7 @@ fn font_row_changes_the_selected_text() {
     ));
     app.selected = vec![1];
     let small = app.flat().pixels().filter(|p| p.0[3] > 20).count();
-    drag(&ctx, &mut app, &mut clock, Pos2::new(990.0, 358.0), Pos2::new(1080.0, 358.0));
+    drag(&ctx, &mut app, &mut clock, Pos2::new(990.0, 247.0), Pos2::new(1080.0, 247.0));
     let size = app.marks[0].style.font_size;
     let big = app.flat().pixels().filter(|p| p.0[3] > 20).count();
     assert!(size > 40.0, "the font row sets the letter size, got {size}");

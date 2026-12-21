@@ -19,7 +19,6 @@ pub enum Popup {
     Stamp,
     Color,
     Zoom,
-    Effects,
     Theme,
     Help,
     Context,
@@ -106,6 +105,25 @@ pub struct DocTile {
     pub handle: TextureHandle,
 }
 
+/// One on-screen window in the picker grid.
+pub struct WindowShot {
+    pub id: u32,
+    pub owner: String,
+    pub title: String,
+    pub pixels: Option<RgbaImage>,
+    pub thumb: Option<TextureHandle>,
+}
+
+/// Thumbnails of the open windows, then the full capture of the one the user picks.
+pub struct WindowGallery {
+    pub dir: PathBuf,
+    pub loading: bool,
+    pub shots: Vec<WindowShot>,
+    pub selected: Option<usize>,
+    pub grab: Option<std::process::Child>,
+    pub grab_path: PathBuf,
+}
+
 pub struct App {
     pub doc_name: String,
     pub image: Arc<RgbaImage>,
@@ -176,6 +194,8 @@ pub struct App {
     pub fill_tolerance: u8,
     pub effect_cache: HashMap<u64, (u64, TextureHandle)>,
     pub dirty: bool,
+    /// Marks changed since the sidecar was last written.
+    marks_unsaved: bool,
     pub close_prompt: bool,
     pub docs: Vec<crate::state::DocBuf>,
     pub doc_index: usize,
@@ -188,11 +208,15 @@ pub struct App {
     pub crop_rect: Option<[f32; 4]>,
     pub hex_draft: String,
     pub toast_left: f32,
+    /// How long the Copy All button stays on the "Copied!" look.
+    pub copy_left: f32,
     pub arm_capture: bool,
     /// Milliseconds left for the editor to leave the screen before a shot.
     pub shoot_wait: u32,
     /// The shot being taken on a worker thread: pictures and the window list.
     pub shoot_rx: Option<std::sync::mpsc::Receiver<(Result<Vec<crate::capture::screen::DisplayGrab>, String>, Vec<([f32; 4], String)>)>>,
+    /// Thumbnail grid of the on-screen windows.
+    pub gallery: Option<WindowGallery>,
     pub editor_home: Option<Pos2>,
     pub caps: crate::capture_prefs::CapturePrefs,
     pub cap_menu: u8,
@@ -291,6 +315,7 @@ impl App {
             fill_tolerance: 18,
             effect_cache: HashMap::new(),
             dirty: false,
+            marks_unsaved: false,
             close_prompt: false,
             docs: Vec::new(),
             doc_index: 0,
@@ -302,9 +327,11 @@ impl App {
             crop_rect: None,
             hex_draft: "E71010".into(),
             toast_left: 0.0,
+            copy_left: 0.0,
             arm_capture: false,
             shoot_wait: 0,
             shoot_rx: None,
+            gallery: None,
             editor_home: None,
             caps: crate::capture_prefs::CapturePrefs::default(),
             cap_menu: 0,
@@ -402,6 +429,25 @@ impl App {
         self.save_settings();
     }
 
+    /// Switch the folder new screenshots are written to, and reload that library.
+    pub fn use_save_dir(&mut self, dir: std::path::PathBuf) {
+        if !self.persist {
+            return;
+        }
+        if !crate::library::write_image_save_dir(&dir) {
+            self.toast("Could not use that folder.");
+            return;
+        }
+        let dir = crate::library::image_save_dir();
+        if dir == self.library.dir {
+            return;
+        }
+        self.library = Library::in_dir(dir.clone());
+        self.thumbs.clear();
+        self.load_quicks();
+        self.toast(format!("Images will be saved to {}", dir.display()));
+    }
+
     pub fn set_theme(&mut self, mode: u8, name: &'static str) {
         self.theme_mode = mode;
         self.theme_name = name;
@@ -495,6 +541,7 @@ impl App {
             fill_tolerance: 18,
             effect_cache: HashMap::new(),
             dirty: false,
+            marks_unsaved: false,
             close_prompt: false,
             docs: Vec::new(),
             doc_index: 0,
@@ -506,9 +553,11 @@ impl App {
             crop_rect: None,
             hex_draft: "E71010".into(),
             toast_left: 0.0,
+            copy_left: 0.0,
             arm_capture: false,
             shoot_wait: 0,
             shoot_rx: None,
+            gallery: None,
             editor_home: None,
             caps: crate::capture_prefs::CapturePrefs::default(),
             cap_menu: 0,
@@ -564,6 +613,10 @@ impl App {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f32(self.toast_left.min(0.2)));
             }
         }
+        if self.copy_left > 0.0 {
+            self.copy_left = (self.copy_left - dt).max(0.0);
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
         if self.editing.is_some() || self.overlay.countdown > 0.0 {
             ctx.request_repaint_after(std::time::Duration::from_millis(400));
         }
@@ -573,6 +626,7 @@ impl App {
     pub fn bump(&mut self) {
         self.content_gen = self.content_gen.wrapping_add(1);
         self.dirty = true;
+        self.marks_unsaved = true;
     }
 
     pub fn snap(&self) -> Snap {
@@ -641,6 +695,52 @@ mod arrange;
 mod frame;
 
 pub use arrange::DocBuf;
+
+pub fn pick_folder() -> Option<PathBuf> {
+    let raw = {
+        #[cfg(target_os = "macos")]
+        {
+            let out = std::process::Command::new("osascript")
+                .arg("-e")
+                .arg("POSIX path of (choose folder with prompt \"Save images\")")
+                .output()
+                .ok()?;
+            if !out.status.success() {
+                return None;
+            }
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let script = "Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description='Save images'; if($d.ShowDialog() -eq 'OK'){ $d.SelectedPath }";
+            let out = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-Command", script])
+                .output()
+                .ok()?;
+            if !out.status.success() {
+                return None;
+            }
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            let out = std::process::Command::new("zenity")
+                .args(["--file-selection", "--directory", "--title=Save images"])
+                .output()
+                .ok()?;
+            if !out.status.success() {
+                return None;
+            }
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        }
+    };
+    if raw.is_empty() {
+        return None;
+    }
+    let path = if raw.len() > 1 { raw.trim_end_matches(['/', '\\']) } else { raw.as_str() };
+    let dir = PathBuf::from(path);
+    dir.is_dir().then_some(dir)
+}
 
 fn pick_save_path(name: &str) -> Option<PathBuf> {
     let safe = name.replace('"', "");

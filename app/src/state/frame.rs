@@ -30,7 +30,9 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        // Do not leave a recorder or scroll stream running after the window is gone.
+        self.flush_marks();
+        // Do not leave a recorder, scroll stream, or window picker running after the window is gone.
+        self.cancel_window_pick();
         self.scroll_job = None;
         if let Some(child) = self.video_job.as_ref().and_then(|job| job.child.as_ref()) {
             crate::capture::screen::interrupt_movie(child);
@@ -43,6 +45,7 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // Runs even when the window is hidden or another app is in front.
         crate::menu_bar::poll(self, ctx);
+        self.poll_window_pick(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -60,7 +63,7 @@ impl eframe::App for App {
         if self.frames < 45 {
             ctx.request_repaint();
         }
-        if std::env::var_os("SNAPO_FRAMELOG").is_some() && self.drag.is_some() {
+        if std::env::var_os("SNAPO_FRAMELOG").is_some() && (self.drag.is_some() || self.video_job.is_some()) {
             let ms = ctx.input(|i| i.unstable_dt) * 1000.0;
             eprintln!("snapo_frame_ms {ms:.3}");
         }

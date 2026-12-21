@@ -59,10 +59,18 @@ pub enum Key {
     RecordMenu,
     ShotModeTip,
     RecordTip,
+    Cursor,
+    CursorTip,
     ModeRegion,
     ModeScroll,
     ModeFull,
     ModeFixed,
+    ModeFullShort,
+    ModeScrollShort,
+    ModeFixedShort,
+    CaptureRegion,
+    CaptureWindow,
+    CaptureScroll,
     RecordRegion,
     ScreenshotList,
     ScreenshotsEmpty,
@@ -73,6 +81,9 @@ pub enum Key {
     AccentColor,
     Magnifier,
     MagnifierHint,
+    SavePath,
+    SavePathHint,
+    SavePathDefault,
     Version,
     Change,
     PressKeys,
@@ -107,12 +118,35 @@ pub fn text(lang: Lang, key: Key) -> &'static str {
 
 pub fn shot_mode(selection: u8) -> &'static str {
     let key = match selection {
+        1 => Key::Window,
         2 => Key::ModeFull,
         3 => Key::ModeScroll,
         4 => Key::ModeFixed,
         _ => Key::ModeRegion,
     };
     t(key)
+}
+
+/// Short name drawn under the toolbar camera.
+pub fn shot_button_label(selection: u8) -> &'static str {
+    let key = match selection {
+        1 => Key::Window,
+        2 => Key::ModeFullShort,
+        3 => Key::ModeScrollShort,
+        4 => Key::ModeFixedShort,
+        _ => Key::ModeRegion,
+    };
+    t(key)
+}
+
+/// Hover text for the toolbar camera, before the shortcut.
+pub fn shot_hover_label(selection: u8) -> &'static str {
+    match selection {
+        1 => t(Key::CaptureWindow),
+        3 => t(Key::CaptureScroll),
+        2 | 4 => shot_mode(selection),
+        _ => t(Key::CaptureRegion),
+    }
 }
 
 pub fn lang() -> Lang {
@@ -232,10 +266,18 @@ fn en(key: Key) -> &'static str {
         Key::RecordMenu => "Recording",
         Key::ShotModeTip => "Screenshot mode",
         Key::RecordTip => "Record the screen",
+        Key::Cursor => "Cursor",
+        Key::CursorTip => "Include the pointer in the picture.",
         Key::ModeRegion => "Region",
         Key::ModeScroll => "Scrolling",
         Key::ModeFull => "Full screen screenshot",
         Key::ModeFixed => "Fixed size",
+        Key::ModeFullShort => "Full",
+        Key::ModeScrollShort => "Scroll",
+        Key::ModeFixedShort => "Fixed",
+        Key::CaptureRegion => "Region capture",
+        Key::CaptureWindow => "Window capture",
+        Key::CaptureScroll => "Scrolling capture",
         Key::RecordRegion => "Region recording",
         Key::ScreenshotList => "Screenshot List",
         Key::ScreenshotsEmpty => "Your screenshots will appear here",
@@ -246,6 +288,9 @@ fn en(key: Key) -> &'static str {
         Key::AccentColor => "Accent",
         Key::Magnifier => "Magnifier",
         Key::MagnifierHint => "Show it beside the crosshair while capturing",
+        Key::SavePath => "Save location",
+        Key::SavePathHint => "Screenshots are stored in this folder",
+        Key::SavePathDefault => "Default",
         Key::Version => "Version",
         Key::Change => "Change",
         Key::PressKeys => "Press keys",
@@ -318,10 +363,18 @@ fn zh(key: Key) -> &'static str {
         Key::RecordMenu => "录屏",
         Key::ShotModeTip => "切换默认截屏模式",
         Key::RecordTip => "录制屏幕",
+        Key::Cursor => "鼠标",
+        Key::CursorTip => "截图时带上鼠标指针。",
         Key::ModeRegion => "区域",
         Key::ModeScroll => "滚动",
         Key::ModeFull => "全屏截屏",
         Key::ModeFixed => "固定尺寸",
+        Key::ModeFullShort => "全屏",
+        Key::ModeScrollShort => "滚动",
+        Key::ModeFixedShort => "固定",
+        Key::CaptureRegion => "区域截屏",
+        Key::CaptureWindow => "窗口截屏",
+        Key::CaptureScroll => "滚动截屏",
         Key::RecordRegion => "区域录屏",
         Key::ScreenshotList => "截图列表",
         Key::ScreenshotsEmpty => "截图会显示在这里",
@@ -332,6 +385,9 @@ fn zh(key: Key) -> &'static str {
         Key::AccentColor => "主题颜色",
         Key::Magnifier => "放大镜",
         Key::MagnifierHint => "截图时在十字准星旁边显示",
+        Key::SavePath => "保存路径",
+        Key::SavePathHint => "截图会保存到这个文件夹",
+        Key::SavePathDefault => "默认",
         Key::Version => "版本",
         Key::Change => "更改",
         Key::PressKeys => "请按键",
@@ -358,7 +414,7 @@ fn zh(key: Key) -> &'static str {
 mod tests {
     use super::*;
 
-    const KEYS: [Key; 81] = [
+    const KEYS: [Key; 92] = [
         Key::File,
         Key::NewFromClipboard,
         Key::New,
@@ -407,10 +463,18 @@ mod tests {
         Key::RecordMenu,
         Key::ShotModeTip,
         Key::RecordTip,
+        Key::Cursor,
+        Key::CursorTip,
         Key::ModeRegion,
         Key::ModeScroll,
         Key::ModeFull,
         Key::ModeFixed,
+        Key::ModeFullShort,
+        Key::ModeScrollShort,
+        Key::ModeFixedShort,
+        Key::CaptureRegion,
+        Key::CaptureWindow,
+        Key::CaptureScroll,
         Key::RecordRegion,
         Key::ScreenshotList,
         Key::ScreenshotsEmpty,
@@ -421,6 +485,9 @@ mod tests {
         Key::AccentColor,
         Key::Magnifier,
         Key::MagnifierHint,
+        Key::SavePath,
+        Key::SavePathHint,
+        Key::SavePathDefault,
         Key::Version,
         Key::Change,
         Key::PressKeys,
@@ -444,6 +511,21 @@ mod tests {
 
     fn is_han(ch: char) -> bool {
         matches!(ch as u32, 0x3400..=0x9FFF | 0xF900..=0xFAFF)
+    }
+
+    #[test]
+    fn the_toolbar_camera_names_region_and_scrolling() {
+        assert_eq!(shot_button_label(0), "Region");
+        assert_eq!(shot_button_label(1), "Window");
+        assert_eq!(shot_button_label(3), "Scroll");
+        assert_ne!(shot_button_label(0), shot_button_label(3));
+        assert_eq!(shot_hover_label(0), "Region capture");
+        assert_eq!(shot_hover_label(1), "Window capture");
+        assert_eq!(shot_hover_label(3), "Scrolling capture");
+        assert_eq!(text(Lang::Zh, Key::CaptureWindow), "窗口截屏");
+        assert_eq!(text(Lang::Zh, Key::ModeScrollShort), "滚动");
+        assert_eq!(text(Lang::Zh, Key::CaptureScroll), "滚动截屏");
+        assert_eq!(text(Lang::Zh, Key::CaptureRegion), "区域截屏");
     }
 
     #[test]

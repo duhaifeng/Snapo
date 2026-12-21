@@ -72,6 +72,19 @@ fn ffmpeg_media(args: &[String]) -> Result<String, String> {
             ffmpeg_join(Path::new(&args[1]), &parts)?;
             Ok("done".into())
         }
+        "pad" if args.len() >= 4 => {
+            let have = ffmpeg_info(Path::new(&args[1]))?
+                .lines()
+                .find_map(|line| line.strip_prefix("duration ").and_then(|s| s.parse::<f64>().ok()))
+                .unwrap_or(0.0);
+            let more = args[3].parse::<f64>().unwrap_or(0.0) - have;
+            let result = Command::new(which("ffmpeg").ok_or_else(|| "ffmpeg is not installed".to_string())?)
+                .args(["-y", "-i", &args[1], "-vf", &format!("tpad=stop_mode=clone:stop_duration={:.3}", more.max(0.0))])
+                .args(["-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", &args[2]])
+                .output()
+                .map_err(|err| format!("ffmpeg did not start: {err}"))?;
+            if result.status.success() { Ok("done".into()) } else { Err("could not pad the movie".into()) }
+        }
         "export" if args.len() >= 5 => {
             let quality = args.get(5).map(String::as_str).unwrap_or("high");
             ffmpeg_export(Path::new(&args[1]), Path::new(&args[2]), args[3].parse().unwrap_or(1.0), &args[4], quality)?;
@@ -349,6 +362,19 @@ pub fn join(out: &Path, parts: &[PathBuf]) -> Result<(), String> {
     args.extend(parts.iter().map(|p| p.display().to_string()));
     run(&args)?;
     if out.is_file() { Ok(()) } else { Err("the joined movie was not written".into()) }
+}
+
+/// Make a recorded piece `seconds` long by holding its last frame. `screencapture` only
+/// writes a frame when the picture changes, so a still tail would otherwise be missing.
+/// Rewrites `path` in place; runs the `pad` command of this module's helper (app/media.swift).
+pub fn pad(path: &Path, seconds: f64) -> Result<(), String> {
+    let tmp = path.with_extension("pad.mov");
+    run(&["pad".into(), path.display().to_string(), tmp.display().to_string(), format!("{seconds:.3}")])?;
+    if tmp.is_file() {
+        std::fs::rename(&tmp, path).map_err(|err| format!("could not replace the piece: {err}"))
+    } else {
+        Err("the padded movie was not written".into())
+    }
 }
 
 pub fn export(input: &Path, out: &Path, speed: f64, ranges: &str, quality: &str) -> Result<(), String> {

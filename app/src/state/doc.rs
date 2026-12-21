@@ -127,6 +127,8 @@ impl App {
 
     pub fn replace_image(&mut self, image: RgbaImage, name: Option<String>, scale: u32) {
         self.push_undo();
+        self.movie = None;
+        self.player = crate::video_edit::Player::idle();
         self.image = Arc::new(image);
         self.note_image();
         self.scale = scale;
@@ -179,6 +181,46 @@ impl App {
         };
         self.library.upsert(item, &bytes, &self.marks, &self.style);
         self.thumbs.remove(&self.current_id);
+        self.marks_unsaved = false;
+    }
+
+    /// Write placed controls next to the open picture. Skips a drag that is still moving.
+    pub fn flush_marks(&mut self) {
+        if !self.persist || !self.marks_unsaved || self.drag.is_some() {
+            return;
+        }
+        if self.write_open_doc() {
+            self.marks_unsaved = false;
+        }
+    }
+
+    /// Sidecar only, once this picture is already in the library. A new canvas is stored once, unflattened.
+    fn write_open_doc(&mut self) -> bool {
+        let known = self.library.items.iter().any(|it| it.id == self.current_id);
+        if !known {
+            if self.marks.is_empty() {
+                return true;
+            }
+            if self.current_id.is_empty() || self.current_id == "current" {
+                self.current_id = library::new_id();
+            }
+            let bytes = crate::render::png_bytes(&self.image);
+            let item = Item {
+                id: self.current_id.clone(),
+                name: self.doc_name.clone(),
+                created: library::now_secs(),
+                tags: Vec::new(),
+                width: self.image.width(),
+                height: self.image.height(),
+                scale: self.scale,
+                duration: 0.0,
+                video: String::new(),
+            };
+            self.library.upsert(item, &bytes, &self.marks, &self.style);
+            self.thumbs.remove(&self.current_id);
+            return self.library.doc_path(&self.current_id).is_file();
+        }
+        self.library.write_doc(&self.current_id, &self.doc_name, self.scale, &self.marks, &self.style)
     }
 
     /// Keep a captured picture in the library without replacing the open document.
@@ -252,6 +294,8 @@ impl App {
         self.pan = Vec2::ZERO;
         self.note_image();
         self.fit_pending = self.movie.is_none();
+        // Edits belong to the picture that was open. Undo must not replace this screenshot.
+        self.history.clear();
         self.bump();
         true
     }
@@ -480,25 +524,6 @@ impl App {
         }
     }
 
-    pub fn add_quick(&mut self) {
-        self.quick.push(QuickStyle {
-            tool: self.tool,
-            style: self.style.clone(),
-        });
-        self.quick_index = self.quick.len() - 1;
-        self.toast("Saved this look to Quick Styles.");
-        self.save_quicks();
-    }
-
-    pub fn delete_quick(&mut self, index: usize) {
-        if self.quick.len() <= 1 || index >= self.quick.len() {
-            return;
-        }
-        self.quick.remove(index);
-        self.quick_index = self.quick_index.min(self.quick.len() - 1);
-        self.save_quicks();
-    }
-
     pub fn copy_all(&mut self, ctx: &Context) {
         let flat = self.flat();
         let image = egui::ColorImage::from_rgba_unmultiplied(
@@ -506,7 +531,8 @@ impl App {
             flat.as_raw(),
         );
         ctx.copy_image(image);
-        self.toast("Copied the picture.");
+        self.copy_left = 1.0;
+        ctx.request_repaint_after(std::time::Duration::from_millis(50));
     }
 
     pub fn export_dialog(&mut self, jpeg: bool) {

@@ -300,6 +300,7 @@ impl App {
         self.selected.clear();
         self.note_image();
         self.effect_cache.clear();
+        self.history.clear();
     }
 
     pub fn sync_slot(&mut self) {
@@ -361,15 +362,6 @@ impl App {
         }
         let slot = self.docs[self.doc_index].clone();
         self.install_slot(slot);
-    }
-
-    pub fn save_quicks(&self) {
-        if !self.persist {
-            return;
-        }
-        if let Ok(text) = serde_json::to_string(&self.quick) {
-            let _ = std::fs::write(self.library.dir.join("styles.json"), text);
-        }
     }
 
     pub fn load_quicks(&mut self) {

@@ -242,6 +242,8 @@ pub fn show(app: &mut crate::state::App, ui: &mut egui::Ui) {
     app.tick_live(ui.ctx());
     app.handle_keys(ui.ctx());
     shell::show(app, ui);
+    // Same frame as the edit. A later frame may never come if the process is restarted.
+    app.flush_marks();
 }
 
 pub fn fit_zoom(app: &crate::state::App) -> f32 {

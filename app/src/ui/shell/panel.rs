@@ -14,16 +14,12 @@ fn draw_panel(app: &mut App, ui: &mut egui::Ui, panel: Rect) {
     let scale = (panel.height() / 448.0).clamp(0.8, 1.1);
     let y = |offset| panel.top() + offset * scale;
     let row = |offset, h| Rect::from_center_size(Pos2::new(panel.center().x, y(offset)), Vec2::new(inset.width(), h));
-    for (top, title, icon) in [(26.0, "Quick Styles", Icon::Favorites), (137.0, "Tool Properties", Icon::Sliders)] {
-        let r = row(top, 22.0);
-        ax_label(&ui.interact(r, Id::unique(title), Sense::hover()), title);
-        icons::paint(p, Rect::from_center_size(r.left_center() + Vec2::new(9.0, 0.0), Vec2::splat(18.0)), icon, ui::label());
-        p.text(r.left_center() + Vec2::new(26.0, 0.0), Align2::LEFT_CENTER, title, ui::strong(14.0), ui::text_strong());
-    }
-    quick_styles(app, ui, row(70.0, 40.0));
-    p.hline(panel.x_range(), y(109.0), Stroke::new(1.0, ui::line()));
-    p.text(Pos2::new(right, y(137.0)), Align2::RIGHT_CENTER, app.tool.label(), FontId::proportional(12.0), ui::select());
-    let color = row(179.0, 28.0);
+    let title = row(26.0, 22.0);
+    ax_label(&ui.interact(title, Id::unique("Tool Properties"), Sense::hover()), "Tool Properties");
+    icons::paint(p, Rect::from_center_size(title.left_center() + Vec2::new(9.0, 0.0), Vec2::splat(18.0)), Icon::Sliders, ui::label());
+    p.text(title.left_center() + Vec2::new(26.0, 0.0), Align2::LEFT_CENTER, "Tool Properties", ui::strong(14.0), ui::text_strong());
+    p.text(Pos2::new(right, y(26.0)), Align2::RIGHT_CENTER, app.tool.label(), FontId::proportional(12.0), ui::select());
+    let color = row(68.0, 28.0);
     p.text(color.left_center(), Align2::LEFT_CENTER, "Color", FontId::proportional(13.0), ui::label());
     let field = Rect::from_min_size(color.right_top() - Vec2::new(116.0, 0.0), Vec2::new(116.0, 28.0));
     let hit = ui.interact(field, Id::unique("color-well"), Sense::click());
@@ -50,7 +46,7 @@ fn draw_panel(app: &mut App, ui: &mut egui::Ui, panel: Rect) {
         app.open_popup(Popup::Color, field);
     }
     for (i, ink) in SWATCHES.into_iter().enumerate() {
-        let at = Pos2::new(left + 12.0 + i as f32 * (inset.width() - 24.0) / 7.0, y(218.0));
+        let at = Pos2::new(left + 12.0 + i as f32 * (inset.width() - 24.0) / 7.0, y(107.0));
         let hit = ui.interact(Rect::from_center_size(at, Vec2::splat(26.0)), Id::unique(("ink", i)), Sense::click());
         let color = Color32::from_rgb(ink[0], ink[1], ink[2]);
         p.circle_filled(at, if hit.hovered() { 11.0 } else { 9.5 }, color);
@@ -71,8 +67,8 @@ fn draw_panel(app: &mut App, ui: &mut egui::Ui, panel: Rect) {
                 .iter()
                 .any(|m| m.id == *id && matches!(m.kind, MarkKind::Text { .. } | MarkKind::Callout { .. }))
         });
-    property_slider(app, ui, row(266.0, 28.0), if font { Prop::Font } else { Prop::Width });
-    property_slider(app, ui, row(308.0, 28.0), Prop::Opacity);
+    property_slider(app, ui, row(155.0, 28.0), if font { Prop::Font } else { Prop::Width });
+    property_slider(app, ui, row(197.0, 28.0), Prop::Opacity);
 
     let button = Rect::from_center_size(inset.center_bottom() - Vec2::new(0.0, 34.0), Vec2::new(inset.width(), 32.0));
     let resp = ui.interact(button, Id::unique("select-all"), Sense::click());
@@ -112,14 +108,13 @@ fn property_slider(app: &mut App, ui: &egui::Ui, row: Rect, kind: Prop) {
     }
     if let Some(point) = hit.interact_pointer_pos().filter(|_| hit.clicked() || hit.dragged() || hit.drag_stopped()) {
         let new = egui::remap_clamp(point.x, track.x_range(), min..=max).round();
+        // 只改正在拖的那一项。直接套用工具样式会把别处的填充盖到空心图形上。
         if app.selected.len() == 1 {
             if let Some(mark) = app.marks.iter().find(|m| m.id == app.selected[0]) {
-                if matches!(mark.kind, MarkKind::Text { .. } | MarkKind::Callout { .. }) {
-                    let stroke = app.style.width;
-                    app.style = mark.style.clone();
-                    if matches!(mark.kind, MarkKind::Callout { .. }) {
-                        app.style.width = stroke;
-                    }
+                let stroke = app.style.width;
+                app.style = mark.style.clone();
+                if matches!(mark.kind, MarkKind::Callout { .. }) {
+                    app.style.width = stroke;
                 }
             }
         }
@@ -132,7 +127,12 @@ fn property_slider(app: &mut App, ui: &egui::Ui, row: Rect, kind: Prop) {
     }
     let value = match kind {
         Prop::Opacity => app.style.opacity,
-        Prop::Width => app.style.width,
+        Prop::Width => app
+            .selected
+            .first()
+            .and_then(|id| app.marks.iter().find(|m| m.id == *id))
+            .map(|m| m.style.width)
+            .unwrap_or(app.style.width),
         Prop::Font => app
             .selected
             .first()
@@ -150,49 +150,6 @@ fn property_slider(app: &mut App, ui: &egui::Ui, row: Rect, kind: Prop) {
     let box_r = Rect::from_center_size(row.right_center() - Vec2::new(22.0, 0.0), Vec2::new(44.0, 25.0));
     p.rect_filled(box_r, 6.0, ui::button());
     p.text(box_r.center(), Align2::CENTER_CENTER, format!("{value:.0}{unit}"), FontId::proportional(12.0), ui::text());
-}
-
-fn quick_styles(app: &mut App, ui: &egui::Ui, row: Rect) {
-    let p = ui.painter();
-    let presets = [(Tool::Shape, SWATCHES[5]), (Tool::Highlight, SWATCHES[2]), (Tool::Callout, SWATCHES[3]), (Tool::Arrow, SWATCHES[0])];
-    let start = app.quick.len().saturating_sub(4);
-    for i in 0..5 {
-        let at = row.left_center() + Vec2::new(20.0 + (row.width() - 40.0) * i as f32 / 4.0, 0.0);
-        let r = Rect::from_center_size(at, Vec2::splat(40.0));
-        let hit = ui.interact(r, Id::unique(("quick-tile", i)), Sense::click());
-        p.rect_filled(r, ui::R8, if hit.hovered() { ui::button_hover() } else { ui::chrome() });
-        let glyph = Rect::from_center_size(at, Vec2::splat(22.0));
-        if i == 4 {
-            icons::paint(p, glyph, Icon::Create, ui::label());
-            if hit.on_hover_text("Save current style").clicked() {
-                app.add_quick();
-            }
-            break;
-        }
-        let index = start + i;
-        let saved = app.quick.get(index);
-        let (tool, rgba) = match saved {
-            Some(q) => (q.tool, q.style.rgba),
-            None => presets[index - app.quick.len()],
-        };
-        if app.tool == tool && app.style.rgba == rgba && (saved.is_none() || index == app.quick_index) {
-            p.rect_filled(r, ui::R8, ui::tint());
-            p.rect_stroke(r, ui::R8, Stroke::new(1.5, ui::select()), egui::StrokeKind::Inside);
-        }
-        icons::paint(p, glyph, Icon::for_tool(tool), Color32::from_rgb(rgba[0], rgba[1], rgba[2]));
-        if hit.clicked() {
-            if saved.is_some() {
-                app.apply_quick(index);
-            } else {
-                app.tool = tool;
-                app.style.rgba = rgba;
-                update_selection(app);
-            }
-        } else if saved.is_some() && hit.secondary_clicked() {
-            app.delete_quick(index);
-        }
-        hit.on_hover_text(tool.label());
-    }
 }
 
 fn draw_status(app: &mut App, ui: &mut egui::Ui, bar: Rect) {
@@ -224,31 +181,6 @@ fn draw_status(app: &mut App, ui: &mut egui::Ui, bar: Rect) {
     }
     let size = format!("{} × {}  ·  @{}x", app.image.width(), app.image.height(), app.scale.max(1));
     p.text(mid, Align2::LEFT_CENTER, size, FontId::proportional(12.0), ui::label());
-
-    let props = Rect::from_min_size(Pos2::new(bar.right() - 110.0, bar.top()), Vec2::new(100.0, bar.height()));
-    let effects = Rect::from_min_size(Pos2::new(props.left() - 84.0, bar.top()), Vec2::new(80.0, bar.height()));
-    let effects_r = ui.interact(effects, Id::unique("effects"), Sense::click());
-    let props_r = ui.interact(props, Id::unique("properties-toggle"), Sense::click());
-    ui::control(p, effects.shrink2(Vec2::new(0.0, 7.0)), &effects_r, app.popup == Popup::Effects);
-    ui::control(p, props.shrink2(Vec2::new(0.0, 7.0)), &props_r, app.show_panel);
-    icons::spark(&p, Rect::from_center_size(Pos2::new(effects.left() + 12.0, effects.center().y), Vec2::splat(14.0)), ui::text());
-    p.text(Pos2::new(effects.left() + 24.0, effects.center().y), Align2::LEFT_CENTER, "Effects", FontId::proportional(12.0), ui::text());
-    icons::paint(&p, Rect::from_center_size(Pos2::new(props.left() + 12.0, props.center().y), Vec2::splat(ui::S16)), icons::Icon::GearSix, if app.show_panel { ui::select() } else { ui::label() });
-    p.text(
-        Pos2::new(props.left() + 24.0, props.center().y),
-        Align2::LEFT_CENTER,
-        "Properties",
-        FontId::proportional(12.0),
-        if app.show_panel { ui::select() } else { ui::label() },
-    );
-    ax_button(&effects_r, "Effects");
-    if effects_r.clicked() {
-        app.open_popup(Popup::Effects, effects);
-    }
-    ax_button(&props_r, "Properties");
-    if props_r.clicked() {
-        app.show_panel = !app.show_panel;
-    }
 }
 
 fn draw_tray(app: &mut App, ui: &mut egui::Ui, tray: Rect) {

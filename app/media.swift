@@ -212,6 +212,70 @@ case "join":
     guard args.count >= 4 else { fputs("usage: media join <out.mp4> <in>...\n", stderr); exit(1) }
     guard let comp = buildComposition(Array(args.dropFirst(3)), [], 1) else { fputs("could not build the movie\n", stderr); exit(1) }
     exportComposition(comp, args[2], AVAssetExportPresetPassthrough, .mp4, true)
+case "pad":
+    // screencapture writes a frame only when the picture changes, so a still tail is
+    // missing from the file. Re-encode the frames at their own times and add one copy of
+    // the last frame at the end, so the movie is `seconds` long and the picture is held.
+    guard args.count == 5, let total = Double(args[4]) else { fputs("usage: media pad <in> <out> <seconds>\n", stderr); exit(1) }
+    let item = loadAsset(args[2])
+    guard let source = item.tracks(withMediaType: .video).first else { fputs("no video to pad\n", stderr); exit(1) }
+    let outURL = URL(fileURLWithPath: args[3])
+    try? FileManager.default.removeItem(at: outURL)
+    do {
+        let size = source.naturalSize
+        let reader = try AVAssetReader(asset: item)
+        let from = AVAssetReaderTrackOutput(track: source, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+        reader.add(from)
+        let writer = try AVAssetWriter(outputURL: outURL, fileType: .mov)
+        let into = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: Int(size.width),
+            AVVideoHeightKey: Int(size.height),
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: Int(size.width * size.height * 3),
+                AVVideoAllowFrameReorderingKey: false,
+                AVVideoMaxKeyFrameIntervalKey: 120,
+            ],
+        ])
+        into.transform = source.preferredTransform
+        writer.add(into)
+        guard reader.startReading(), writer.startWriting() else { throw writer.error ?? reader.error ?? NSError(domain: "media", code: 2) }
+        writer.startSession(atSourceTime: .zero)
+        var last: CMSampleBuffer?
+        while reader.status == .reading {
+            if !into.isReadyForMoreMediaData { usleep(1000); continue }
+            guard let sample = from.copyNextSampleBuffer() else { break }
+            // The reader ends with empty marker buffers that have no picture or time.
+            guard CMSampleBufferGetImageBuffer(sample) != nil, CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample)).isFinite else { continue }
+            into.append(sample)
+            last = sample
+        }
+        if let last, let image = CMSampleBufferGetImageBuffer(last) {
+            let at = CMSampleBufferGetPresentationTimeStamp(last)
+            let held = CMTime(seconds: total - 1.0 / 30.0, preferredTimescale: 600)
+            if CMTimeCompare(held, CMTimeAdd(at, CMTime(seconds: 0.1, preferredTimescale: 600))) > 0 {
+                var format: CMVideoFormatDescription?
+                CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: image, formatDescriptionOut: &format)
+                var timing = CMSampleTimingInfo(duration: CMTime(seconds: 1.0 / 30.0, preferredTimescale: 600), presentationTimeStamp: held, decodeTimeStamp: .invalid)
+                var copy: CMSampleBuffer?
+                if let format {
+                    CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: image, formatDescription: format, sampleTiming: &timing, sampleBufferOut: &copy)
+                }
+                while !into.isReadyForMoreMediaData { usleep(1000) }
+                if let copy { into.append(copy) }
+            }
+        }
+        into.markAsFinished()
+        writer.endSession(atSourceTime: CMTime(seconds: total, preferredTimescale: 600))
+        let done = DispatchSemaphore(value: 0)
+        writer.finishWriting { done.signal() }
+        done.wait()
+        if writer.status != .completed { throw writer.error ?? NSError(domain: "media", code: 3) }
+        print("done")
+    } catch {
+        fputs("could not pad the movie: \(error.localizedDescription)\n", stderr)
+        exit(1)
+    }
 case "export":
     guard args.count >= 6, let speed = Double(args[4]) else {
         fputs("usage: media export <in> <out> <speed> <ranges> [quality]\n", stderr); exit(1)

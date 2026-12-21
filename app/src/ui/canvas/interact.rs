@@ -33,6 +33,27 @@ fn interact(app: &mut App, ui: &mut egui::Ui, canvas: Rect, view: &View) {
         } else {
             egui::CursorIcon::Crosshair
         });
+        // 悬停在手柄上（含画布边缘的手柄）时显示拉缩光标；放在后面以覆盖工具光标。
+        if !space && app.drag.is_none() {
+            if let Some(p) = ui.input(|i| i.pointer.hover_pos()) {
+                let grip = mark_handle_hit(app, view, p)
+                    .and_then(|(id, handle, _)| app.marks.iter().find(|m| m.id == id).map(|m| handle_cursor(m.uses_box_handles(), handle as usize)))
+                    .or_else(|| image_handle(view, p).map(|h| handle_cursor(true, h)));
+                if let Some(icon) = grip {
+                    ui.ctx().set_cursor_icon(icon);
+                }
+            }
+        }
+    }
+    // 拖手柄时指针可能滑出手柄范围，光标仍保持拉缩形状。
+    match &app.drag {
+        Some(Drag::ResizeMark { id, handle, .. }) => {
+            if let Some(mark) = app.marks.iter().find(|m| m.id == *id) {
+                ui.ctx().set_cursor_icon(handle_cursor(mark.uses_box_handles(), *handle as usize));
+            }
+        }
+        Some(Drag::ResizeImage { handle, .. }) => ui.ctx().set_cursor_icon(handle_cursor(true, *handle)),
+        _ => {}
     }
 
     let Some(pointer) = response.interact_pointer_pos().or_else(|| ui.input(|i| i.pointer.hover_pos())) else {
@@ -77,7 +98,7 @@ fn interact(app: &mut App, ui: &mut egui::Ui, canvas: Rect, view: &View) {
             app.drag = Some(Drag::ResizeMark { id, handle, origin });
             return;
         }
-        if let Some(handle) = image_handle(view, pointer) {
+        if let Some(handle) = image_handle(view, aim) {
             app.push_undo();
             app.drag = Some(Drag::ResizeImage {
                 handle,
@@ -86,16 +107,18 @@ fn interact(app: &mut App, ui: &mut egui::Ui, canvas: Rect, view: &View) {
             });
             return;
         }
+        // 拖拽要过一小段才被识别，此时指针已偏离按下点；落点判断和移动起点都用按下点，否则会“打滑”。
+        let press_pt = view.to_image(aim);
         match app.tool {
-            Tool::Move => begin_move(app, image_pt),
+            Tool::Move => begin_move(app, press_pt),
             Tool::Selection => {
-                if hit_selected(app, image_pt) {
-                    begin_move(app, image_pt);
+                if hit_selected(app, press_pt) {
+                    begin_move(app, press_pt);
                 } else {
-                    app.drag = Some(Drag::Marquee { origin: image_pt });
+                    app.drag = Some(Drag::Marquee { origin: press_pt });
                 }
             }
-            Tool::Eraser => erase_at(app, image_pt),
+            Tool::Eraser => erase_at(app, press_pt),
             Tool::Pen => {
                 app.push_undo();
                 let id = app.alloc_id();
@@ -274,7 +297,7 @@ fn interact(app: &mut App, ui: &mut egui::Ui, canvas: Rect, view: &View) {
         }
     }
 
-    if response.clicked() && app.tool == Tool::Selection {
+    if response.clicked() && matches!(app.tool, Tool::Selection | Tool::Move) {
         if let Some(id) = top_hit(app, image_pt) {
             let shift = ui.input(|i| i.modifiers.shift);
             if shift {
@@ -344,14 +367,13 @@ fn smooth_stroke(pts: &[[f32; 2]]) -> Vec<[f32; 2]> {
 }
 
 fn begin_move(app: &mut App, image_pt: [f32; 2]) {
-    app.expand_groups();
-    if app.selected.is_empty() {
-        if let Some(id) = top_hit(app, image_pt) {
-            app.selected = vec![id];
-        } else {
-            return;
-        }
+    // 只移动按下点下面的控件：压在已选中的控件上则整体移动，压在别的控件上则改选它，空白处不动。
+    match top_hit(app, image_pt) {
+        Some(id) if !app.selected.contains(&id) => app.selected = vec![id],
+        Some(_) => {}
+        None => return,
     }
+    app.expand_groups();
     if app.marks.iter().any(|m| app.selected.contains(&m.id) && m.locked) && app.selected.iter().all(|id| app.marks.iter().any(|m| m.id == *id && m.locked)) {
         return;
     }
@@ -363,11 +385,13 @@ fn begin_move(app: &mut App, image_pt: [f32; 2]) {
 }
 
 fn hit_selected(app: &App, p: [f32; 2]) -> bool {
-    app.marks.iter().rev().any(|m| app.selected.contains(&m.id) && rect_contains(m.bounds(), p))
+    app.marks.iter().rev().any(|m| app.selected.contains(&m.id) && mark_hit(m, p, 0.0))
 }
 
 fn top_hit(app: &App, p: [f32; 2]) -> Option<u64> {
-    app.marks.iter().rev().find(|m| rect_contains(pad(m.bounds(), 6.0), p)).map(|m| m.id)
+    // 容差按屏幕 6px 折算，缩放后手感一致。
+    let tol = 6.0 / app.zoom.max(0.1);
+    app.marks.iter().rev().find(|m| mark_hit(m, p, tol)).map(|m| m.id)
 }
 
 fn pad(r: [f32; 4], n: f32) -> [f32; 4] {
@@ -381,16 +405,18 @@ fn dist(a: [f32; 2], b: [f32; 2]) -> f32 {
 }
 
 fn image_handle(view: &View, pointer: Pos2) -> Option<usize> {
+    // 中心点要和 doc_handles 画出来的小方块一致（向外偏 3px），否则点在方块上也抓不到。
     let r = view.image;
+    let out = |p: Pos2, ox: f32, oy: f32| p + Vec2::new(ox * 3.0, oy * 3.0);
     let pts = [
-        r.left_top(),
-        r.center_top(),
-        r.right_top(),
-        r.right_center(),
-        r.right_bottom(),
-        r.center_bottom(),
-        r.left_bottom(),
-        r.left_center(),
+        out(r.left_top(), -1.0, -1.0),
+        out(r.center_top(), 0.0, -1.0),
+        out(r.right_top(), 1.0, -1.0),
+        out(r.right_center(), 1.0, 0.0),
+        out(r.right_bottom(), 1.0, 1.0),
+        out(r.center_bottom(), 0.0, 1.0),
+        out(r.left_bottom(), -1.0, 1.0),
+        out(r.left_center(), -1.0, 0.0),
     ];
     pts.iter().position(|p| p.distance(pointer) <= 8.0)
 }
@@ -520,18 +546,4 @@ fn constrained(a: [f32; 2], b: [f32; 2], shift: bool, alt: bool) -> ([f32; 2], [
         }
     }
     (a, b)
-}
-
-fn handle_points(rect: &[f32; 4]) -> [[f32; 2]; 8] {
-    let (x, y, w, h) = (rect[0], rect[1], rect[2], rect[3]);
-    [
-        [x, y],
-        [x + w * 0.5, y],
-        [x + w, y],
-        [x + w, y + h * 0.5],
-        [x + w, y + h],
-        [x + w * 0.5, y + h],
-        [x, y + h],
-        [x, y + h * 0.5],
-    ]
 }

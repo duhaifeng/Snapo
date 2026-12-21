@@ -4,6 +4,7 @@ fn main() {
     println!("cargo:rerun-if-changed=media.swift");
     println!("cargo:rerun-if-changed=stream.swift");
     println!("cargo:rerun-if-changed=windows.swift");
+    println!("cargo:rerun-if-changed=picker.swift");
     #[cfg(target_os = "macos")]
     {
         println!("cargo:rerun-if-changed=dock.swift");
@@ -38,5 +39,25 @@ fn main() {
             assert!(status.success(), "{src} failed to compile");
             println!("cargo:rustc-env={env}={}", out.display());
         }
+
+        // Loaded into Snapo so the system window picker uses this app's screen recording permission.
+        let picker = dir.join("libsnapopicker.dylib");
+        let status = std::process::Command::new("swiftc")
+            .args(["-swift-version", "5", "-O", "-emit-library", "-module-name", "SnapoPicker", "-o"])
+            .arg(&picker)
+            .arg("picker.swift")
+            .args([
+                "-framework", "ScreenCaptureKit",
+                "-framework", "AppKit",
+                "-framework", "CoreGraphics",
+                "-framework", "ImageIO",
+                "-framework", "UniformTypeIdentifiers",
+            ])
+            .status()
+            .expect("swiftc picker.swift");
+        assert!(status.success(), "picker.swift failed to compile");
+        println!("cargo:rustc-link-search=native={}", dir.display());
+        println!("cargo:rustc-link-lib=dylib=snapopicker");
+        println!("cargo:rustc-link-arg=-Wl,-rpath,{}", dir.display());
     }
 }

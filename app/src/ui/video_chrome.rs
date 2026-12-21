@@ -1,6 +1,6 @@
 //! The selection bar and the recording bar. Neither window covers the recorded pixels.
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 use egui::{Align2, Color32, FontId, Id, Pos2, Rect, Sense, Stroke, Vec2, ViewportId};
 
 use crate::state::App;
@@ -111,8 +111,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     } else if matches!(phase, Phase::Recording | Phase::Paused) {
         let origin = video_edit::bar_origin(points, [360.0, 48.0], screen_h);
         let paused = phase == Phase::Paused;
-        ctx.show_viewport_immediate(
-            ViewportId::from_hash_of("snapo-video-bar"),
+        let bar_id = ViewportId::from_hash_of("snapo-video-bar");
+        // The editor is parked off screen while recording and only redraws every 60 ms,
+        // so an immediate bar answered clicks a frame late. Deferred (same as show_scroll
+        // in this file): the bar repaints on its own input and hands clicks back as bits.
+        let look = (shown as u32) << 2 | (paused as u32) | (confirm as u32) << 1;
+        if REC_LOOK.swap(look, Ordering::Relaxed) != look {
+            ctx.request_repaint_of(bar_id);
+        }
+        ctx.show_viewport_deferred(
+            bar_id,
             egui::ViewportBuilder::default()
                 .with_title("Recording")
                 .with_inner_size([360.0, 48.0])
@@ -123,8 +131,21 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 .with_mouse_passthrough(false)
                 .with_has_shadow(false)
                 .with_resizable(false),
-            |ui, _| record_bar(ui, shown, paused, confirm, &mut pause, &mut resume, &mut stop, &mut cancel),
+            move |ui, _| {
+                let (mut p, mut r, mut s, mut c) = (false, false, false, false);
+                record_bar(ui, shown, paused, confirm, &mut p, &mut r, &mut s, &mut c);
+                let now = p as u8 | (r as u8) << 1 | (s as u8) << 2 | (c as u8) << 3;
+                if now != 0 {
+                    REC_CLICKS.fetch_or(now, Ordering::Relaxed);
+                    ui.ctx().request_repaint_of(ViewportId::ROOT);
+                }
+            },
         );
+        let bits = REC_CLICKS.swap(0, Ordering::Relaxed);
+        pause |= bits & 1 != 0;
+        resume |= bits & 2 != 0;
+        stop |= bits & 4 != 0;
+        cancel |= bits & 8 != 0;
     }
 
     read_size_keys(ui, &mut fields, &mut edited, [screen.x, screen.y]);
@@ -251,6 +272,11 @@ pub fn show_scroll(app: &mut App, ui: &mut egui::Ui) {
         job.cancel |= bits & 4 != 0;
     }
 }
+
+/// Clicks made in the recording bar window: 1 Pause, 2 Resume, 4 Stop, 8 Discard.
+static REC_CLICKS: AtomicU8 = AtomicU8::new(0);
+/// What the recording bar last showed (seconds, paused, confirm), to repaint it only on a change.
+static REC_LOOK: AtomicU32 = AtomicU32::new(0);
 
 /// Clicks made in the scrolling bar window: 1 Done, 2 Restart, 4 Cancel.
 static BAR_CLICKS: AtomicU8 = AtomicU8::new(0);
@@ -407,7 +433,9 @@ fn outline(ctx: &egui::Context, points: [f32; 4], countdown: bool) {
         (points[0] - 8.0, points[1] + points[3] * 0.5 - 4.0),
     ];
     for (i, (x, y)) in handles.iter().enumerate() {
-        ctx.show_viewport_immediate(
+        // Deferred like `strips` below: eight immediate windows made every editor frame
+        // (and so every click on the selection bar) wait for eight extra window draws.
+        ctx.show_viewport_deferred(
             ViewportId::from_hash_of(("snapo-handle", i)),
             egui::ViewportBuilder::default()
                 .with_title("Handle")

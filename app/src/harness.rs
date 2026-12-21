@@ -322,14 +322,14 @@ mod tests {
         let (x0, y0) = image_to_screen(90.0, 90.0);
         let (x1, y1) = image_to_screen(200.0, 180.0);
         drag(&ctx, &mut app, &mut clock, Pos2::new(x0, y0), Pos2::new(x1, y1));
-        click(&ctx, &mut app, &mut clock, Pos2::new(1075.0, 310.0));
+        click(&ctx, &mut app, &mut clock, Pos2::new(1075.0, 199.0));
         assert!(
             app.marks[0].style.rgba[2] > app.marks[0].style.rgba[0],
             "the blue swatch recolours the shape that is already there"
         );
-        click(&ctx, &mut app, &mut clock, Pos2::new(1032.0, 358.0));
+        click(&ctx, &mut app, &mut clock, Pos2::new(1032.0, 247.0));
         assert_eq!(app.marks[0].style.width, 16.0);
-        drag(&ctx, &mut app, &mut clock, Pos2::new(1086.0, 400.0), Pos2::new(1030.0, 400.0));
+        drag(&ctx, &mut app, &mut clock, Pos2::new(1086.0, 289.0), Pos2::new(1030.0, 289.0));
         assert!((45.0..55.0).contains(&app.marks[0].style.opacity));
         app.undo();
         assert_eq!(app.marks[0].style.opacity, 100.0, "one undo reverses the whole drag");

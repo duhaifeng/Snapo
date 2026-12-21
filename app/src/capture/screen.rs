@@ -440,6 +440,97 @@ pub fn window_rects() -> Vec<([f32; 4], String)> {
     }
 }
 
+// Window thumbnail list. 1 while thumbnails are taken, 2 when manifest.txt is ready, 4 on failure.
+#[cfg(target_os = "macos")]
+#[link(name = "snapopicker", kind = "dylib")]
+extern "C" {
+    fn snapo_window_gallery_start(pid: i32, dir: *const std::ffi::c_char) -> i32;
+    fn snapo_window_gallery_poll(error_out: *mut std::ffi::c_char, error_cap: i32) -> i32;
+    fn snapo_window_gallery_cancel();
+}
+
+pub enum WindowPickerUpdate {
+    Running,
+    Ready,
+    Cancelled,
+    Failed(String),
+}
+
+/// Take thumbnails of the on-screen windows into `dir` (writes manifest.txt).
+pub fn begin_window_gallery(dir: &std::path::Path) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let text = dir.to_string_lossy();
+        let c = std::ffi::CString::new(text.as_ref()).map_err(|_| "bad capture path".to_string())?;
+        let rc = unsafe { snapo_window_gallery_start(std::process::id() as i32, c.as_ptr()) };
+        return match rc {
+            0 => Ok(()),
+            2 => Err("Finish the window picker already open.".into()),
+            _ => Err("The window picker did not open.".into()),
+        };
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = dir;
+        Err("Window capture is available on macOS.".into())
+    }
+}
+
+pub fn poll_window_gallery() -> WindowPickerUpdate {
+    #[cfg(target_os = "macos")]
+    {
+        let mut buf = [0 as std::ffi::c_char; 512];
+        let code = unsafe { snapo_window_gallery_poll(buf.as_mut_ptr(), buf.len() as i32) };
+        return match code {
+            1 => WindowPickerUpdate::Running,
+            2 => WindowPickerUpdate::Ready,
+            4 => {
+                let msg = unsafe { std::ffi::CStr::from_ptr(buf.as_ptr()) }
+                    .to_string_lossy()
+                    .trim()
+                    .to_string();
+                if msg.is_empty() {
+                    WindowPickerUpdate::Failed("The window list could not be taken.".into())
+                } else {
+                    WindowPickerUpdate::Failed(msg)
+                }
+            }
+            _ => WindowPickerUpdate::Cancelled,
+        };
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        WindowPickerUpdate::Failed("Window capture is available on macOS.".into())
+    }
+}
+
+pub fn cancel_window_gallery() {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        snapo_window_gallery_cancel();
+    }
+}
+
+/// Capture one window by id, without its shadow, into `path`.
+pub fn capture_window_id(id: u32, path: &std::path::Path) -> Result<std::process::Child, String> {
+    #[cfg(target_os = "macos")]
+    {
+        return std::process::Command::new("/usr/sbin/screencapture")
+            .args(["-x", "-o", "-l", &id.to_string()])
+            .arg(path)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|err| format!("could not capture that window: {err}"));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (id, path);
+        Err("Window capture is available on macOS.".into())
+    }
+}
+
 /// Record a screen rectangle to a movie until the process is interrupted.
 pub fn start_movie(x: f32, y: f32, w: f32, h: f32, path: &std::path::Path, cursor: bool) -> Result<std::process::Child, String> {
     if let Some(parent) = path.parent() {

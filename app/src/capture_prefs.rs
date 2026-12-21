@@ -22,7 +22,7 @@ pub struct Preset {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CapturePrefs {
-    /// 0 region (also takes the window under the pointer), 2 full screen, 3 scrolling, 4 fixed size.
+    /// 0 region (also takes the window under the pointer), 1 a chosen window, 2 full screen, 3 scrolling, 4 fixed size.
     pub selection: u8,
     /// 0 none, 1 border, 2 shadow, 3 torn edge.
     pub effect: u8,
@@ -66,16 +66,12 @@ impl Default for CapturePrefs {
 impl CapturePrefs {
     pub fn selection_label(&self) -> &'static str {
         match self.selection {
+            1 => "Window",
             2 => "Full screen",
             3 => "Scrolling",
             4 => "Fixed size",
             _ => "Region",
         }
-    }
-
-    /// The default still mode, in the language of the menus.
-    pub fn shot_mode_label(&self) -> &'static str {
-        crate::i18n::shot_mode(self.selection)
     }
 
     pub fn effect_label(&self) -> &'static str {
@@ -101,12 +97,7 @@ impl CapturePrefs {
 
     pub fn load() -> Self {
         let path = library::data_dir().join("capture.json");
-        let mut prefs: Self = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        // The old separate Window mode is now part of Region.
-        if prefs.selection == 1 {
-            prefs.selection = 0;
-        }
-        prefs
+        std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
     }
 
     pub fn save(&self) {
@@ -138,7 +129,7 @@ impl CapturePrefs {
 
     pub fn apply_preset(&mut self, index: usize) {
         let Some(p) = self.presets.get(index) else { return };
-        self.selection = if p.selection == 1 { 0 } else { p.selection };
+        self.selection = p.selection;
         self.effect = p.effect;
         self.share = p.share;
         self.preview = p.preview;
@@ -170,7 +161,7 @@ impl CapturePrefs {
     }
 
     pub fn save_folder(&self, image: &RgbaImage) {
-        let dir = library::data_dir().join("shared");
+        let dir = library::image_save_dir().join("shared");
         let _ = std::fs::create_dir_all(&dir);
         let name = format!("capture-{}.png", library::now_secs());
         let _ = crate::paint::save_png(image, &dir.join(name).to_string_lossy(), 1.0);

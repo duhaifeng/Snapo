@@ -90,6 +90,7 @@ pub enum Icon {
     Tag,
     #[allow(dead_code)] // The icon-font test still checks this glyph.
     Recent,
+    #[allow(dead_code)] // The icon-font test still checks this glyph.
     Effects,
     Zoom,
     Chevron,
@@ -212,7 +213,6 @@ pub fn paint(p: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
 pub fn chevron(p: &egui::Painter, r: Rect, c: Color32) { paint(p, r, Icon::Chevron, c); }
 pub fn copy(p: &egui::Painter, r: Rect, c: Color32) { paint(p, r, Icon::Copy, c); }
 pub fn search(p: &egui::Painter, r: Rect, c: Color32) { paint(p, r, Icon::Zoom, c); }
-pub fn spark(p: &egui::Painter, r: Rect, c: Color32) { paint(p, r, Icon::Effects, c); }
 pub fn gear(p: &egui::Painter, r: Rect, c: Color32) { paint(p, r, Icon::Gear, c); }
 
 #[cfg(test)]

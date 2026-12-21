@@ -1,4 +1,4 @@
-//! The Snapo mark: a viewfinder with a spark inside, on a violet-to-cyan
+//! The Snapo mark: a viewfinder with a camera inside, on a violet-to-cyan
 //! tile. The compact UI mark matches `assets/snapo.svg` on Linux.
 //! macOS uses the shaded, inset artwork from `dock.swift`.
 
@@ -90,11 +90,15 @@ fn draw_mark(pixmap: &mut Pixmap, paint: &Paint, stroke_width: f32, corner_radiu
     let stroke = Stroke { width: stroke_width, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Stroke::default() };
     pixmap.stroke_path(&corners, paint, &stroke, t, None);
 
-    let mut sparks = PathBuilder::new();
-    spark(&mut sparks, 512.0, 512.0, 168.0);
-    spark(&mut sparks, 664.0, 360.0, 56.0);
-    let sparks = sparks.finish().expect("spark path");
-    pixmap.fill_path(&sparks, paint, FillRule::Winding, t, None);
+    // Body and hump wind clockwise, the lens ring counter-clockwise, so the
+    // lens is a hole and the inner dot is filled again.
+    let mut camera = PathBuilder::new();
+    rounded_rect(&mut camera, 342.0, 440.0, 682.0, 620.0, 40.0);
+    rounded_rect(&mut camera, 426.0, 396.0, 598.0, 470.0, 24.0);
+    circle(&mut camera, 512.0, 530.0, 62.0, false);
+    circle(&mut camera, 512.0, 530.0, 34.0, true);
+    let camera = camera.finish().expect("camera path");
+    pixmap.fill_path(&camera, paint, FillRule::Winding, t, None);
 }
 
 pub fn app_icon() -> egui::IconData {
@@ -186,8 +190,12 @@ fn rgb(c: [u8; 3]) -> Color {
 }
 
 fn rounded_square(pb: &mut PathBuilder, x: f32, y: f32, size: f32, r: f32) {
+    rounded_rect(pb, x, y, x + size, y + size, r);
+}
+
+/// A rounded rectangle, clockwise on screen.
+fn rounded_rect(pb: &mut PathBuilder, l: f32, t: f32, rt: f32, b: f32, r: f32) {
     let k = 0.552_284_8 * r;
-    let (l, t, rt, b) = (x, y, x + size, y + size);
     pb.move_to(l + r, t);
     pb.line_to(rt - r, t);
     pb.cubic_to(rt - r + k, t, rt, t + r - k, rt, t + r);
@@ -225,15 +233,21 @@ fn rounded_corner(pb: &mut PathBuilder, a: (f32, f32), b: (f32, f32), c: (f32, f
     pb.line_to(c.0, c.1);
 }
 
-/// A four-point star with curved, pinched sides.
-fn spark(pb: &mut PathBuilder, cx: f32, cy: f32, r: f32) {
-    let a = r * 0.07;
-    let b = r * 0.21;
-    pb.move_to(cx, cy - r);
-    pb.cubic_to(cx + a, cy - b, cx + b, cy - a, cx + r, cy);
-    pb.cubic_to(cx + b, cy + a, cx + a, cy + b, cx, cy + r);
-    pb.cubic_to(cx - a, cy + b, cx - b, cy + a, cx - r, cy);
-    pb.cubic_to(cx - b, cy - a, cx - a, cy - b, cx, cy - r);
+/// A circle as four cubics. `clockwise` is as seen on screen (y down).
+fn circle(pb: &mut PathBuilder, cx: f32, cy: f32, r: f32, clockwise: bool) {
+    let k = 0.552_284_8 * r;
+    pb.move_to(cx + r, cy);
+    if clockwise {
+        pb.cubic_to(cx + r, cy + k, cx + k, cy + r, cx, cy + r);
+        pb.cubic_to(cx - k, cy + r, cx - r, cy + k, cx - r, cy);
+        pb.cubic_to(cx - r, cy - k, cx - k, cy - r, cx, cy - r);
+        pb.cubic_to(cx + k, cy - r, cx + r, cy - k, cx + r, cy);
+    } else {
+        pb.cubic_to(cx + r, cy - k, cx + k, cy - r, cx, cy - r);
+        pb.cubic_to(cx - k, cy - r, cx - r, cy - k, cx - r, cy);
+        pb.cubic_to(cx - r, cy + k, cx - k, cy + r, cx, cy + r);
+        pb.cubic_to(cx + k, cy + r, cx + r, cy + k, cx + r, cy);
+    }
     pb.close();
 }
 
@@ -263,7 +277,7 @@ mod tests {
         assert_eq!(rgba[3], 0, "the menu-bar glyph keeps a clear margin");
         let mid = ((16 * side + 16) * 4) as usize;
         let ink = if cfg!(target_os = "macos") { [0, 0, 0, 255] } else { [255, 255, 255, 255] };
-        assert_eq!(&rgba[mid..mid + 4], &ink, "the spark is flat ink, not the dock gradient");
+        assert_eq!(&rgba[mid..mid + 4], &ink, "the lens dot is flat ink, not the dock gradient");
         let top = ((2 * side + side / 2) * 4) as usize;
         assert_eq!(rgba[top + 3], 0, "there is no colour tile behind the glyph");
         for px in rgba.chunks(4) {
@@ -283,7 +297,7 @@ mod tests {
             [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
         };
         assert_eq!(at(0, 0)[3], 0, "the rounded tile leaves the corner clear");
-        assert_eq!(at(32, 32), [255, 255, 255, 255], "the spark fills the centre");
+        assert_eq!(at(32, 32), [255, 255, 255, 255], "the lens dot fills the centre");
         let edge = at(32, 2);
         assert!(edge[3] == 255 && edge[2] > edge[1], "the tile is the brand gradient");
     }
@@ -296,7 +310,7 @@ mod tests {
             [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
         };
         assert_eq!(at(2, 50)[3], 0, "the margin around the smaller tile is clear");
-        assert_eq!(at(50, 50), [255, 255, 255, 255], "the spark stays in the centre");
+        assert_eq!(at(50, 50), [255, 255, 255, 255], "the lens dot stays in the centre");
         assert_eq!(at(10, 50)[3], 255, "the tile starts at the 80% inset");
     }
 }

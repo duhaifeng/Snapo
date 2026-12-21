@@ -31,14 +31,27 @@ func tilePath() -> CGPath {
     return path
 }
 
-func spark(_ path: CGMutablePath, x: CGFloat, y: CGFloat, radius: CGFloat) {
-    let t = CGAffineTransform(translationX: x, y: y).scaledBy(x: radius, y: radius)
-    path.move(to: CGPoint(x: 0, y: 1), transform: t)
-    for i in 0..<4 {
-        let turn = t.rotated(by: -.pi / 2 * CGFloat(i))
-        path.addCurve(to: CGPoint(x: 1, y: 0), control1: CGPoint(x: 0.19, y: 0.28),
-                      control2: CGPoint(x: 0.28, y: 0.19), transform: turn)
-    }
+// A camera: body and hump wind clockwise, the lens ring counter-clockwise,
+// so the lens is a hole and the inner dot is filled again.
+func camera(_ path: CGMutablePath) {
+    let (l, r, t, b, rad): (CGFloat, CGFloat, CGFloat, CGFloat, CGFloat) = (-170, 170, 72, -108, 40)
+    path.move(to: CGPoint(x: l + rad, y: t))
+    path.addArc(tangent1End: CGPoint(x: r, y: t), tangent2End: CGPoint(x: r, y: b), radius: rad)
+    path.addArc(tangent1End: CGPoint(x: r, y: b), tangent2End: CGPoint(x: l, y: b), radius: rad)
+    path.addArc(tangent1End: CGPoint(x: l, y: b), tangent2End: CGPoint(x: l, y: t), radius: rad)
+    path.addArc(tangent1End: CGPoint(x: l, y: t), tangent2End: CGPoint(x: r, y: t), radius: rad)
+    path.closeSubpath()
+    path.move(to: CGPoint(x: -62, y: 116))
+    path.addArc(tangent1End: CGPoint(x: 86, y: 116), tangent2End: CGPoint(x: 86, y: 42), radius: 24)
+    path.addLine(to: CGPoint(x: 86, y: 42))
+    path.addLine(to: CGPoint(x: -86, y: 42))
+    path.addArc(tangent1End: CGPoint(x: -86, y: 116), tangent2End: CGPoint(x: -62, y: 116), radius: 24)
+    path.closeSubpath()
+    path.move(to: CGPoint(x: 62, y: -18))
+    path.addArc(center: CGPoint(x: 0, y: -18), radius: 62, startAngle: 0, endAngle: .pi * 2, clockwise: false)
+    path.closeSubpath()
+    path.move(to: CGPoint(x: 34, y: -18))
+    path.addArc(center: CGPoint(x: 0, y: -18), radius: 34, startAngle: .pi * 2, endAngle: 0, clockwise: true)
     path.closeSubpath()
 }
 
@@ -54,10 +67,9 @@ func viewfinder(compact: Bool) -> CGPath {
     }
     let mark = CGMutablePath()
     mark.addPath(corners.copy(strokingWithWidth: compact ? 82 : 68, lineCap: .round, lineJoin: .round, miterLimit: 1))
-    let stars = CGMutablePath()
-    spark(stars, x: 0, y: 0, radius: 170)
-    if !compact { spark(stars, x: 133, y: 135, radius: 49) }
-    mark.addPath(stars)
+    let lens = CGMutablePath()
+    camera(lens)
+    mark.addPath(lens)
     return mark
 }
 

@@ -260,6 +260,7 @@ fn snapshot(app: &mut App) {
     app.player = crate::video_edit::Player::idle();
     let name = crate::state::local_name();
     app.replace_image((*image).clone(), Some(name), 1);
+    app.history.clear();
     app.toast("Saved the frame as a picture.");
 }
 

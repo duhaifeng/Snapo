@@ -392,6 +392,49 @@ fn appearance_tab(app: &mut App, ui: &mut egui::Ui) {
         app.caps.magnifier = !on;
         app.caps.save();
     }
+
+    section_title(ui, tr(Txt::SavePath));
+    let (row, _) = ui.allocate_exact_size(vec2(w, 64.0), Sense::hover());
+    card(&p, row, 12.0);
+    let custom = app.library.dir != crate::library::data_dir();
+    let change = tr(Txt::Change).to_string();
+    let change_w = (p.layout_no_wrap(change.clone(), FontId::proportional(13.0), ui::text()).size().x + 28.0).max(64.0);
+    let change_rect = Rect::from_min_size(pos2(row.right() - 14.0 - change_w, row.center().y - 15.0), vec2(change_w, 30.0));
+    let default_rect = if custom {
+        let label = tr(Txt::SavePathDefault).to_string();
+        let bw = (p.layout_no_wrap(label, FontId::proportional(13.0), ui::text()).size().x + 28.0).max(64.0);
+        Some(Rect::from_min_size(pos2(change_rect.left() - 8.0 - bw, change_rect.top()), vec2(bw, 30.0)))
+    } else {
+        None
+    };
+    let text_right = default_rect.map(|r| r.left()).unwrap_or(change_rect.left()) - 12.0;
+    let path = app.library.dir.display().to_string();
+    let galley = p.layout_no_wrap(path, FontId::proportional(13.0), ui::text());
+    let path_clip = Rect::from_min_max(pos2(row.left() + 18.0, row.top() + 6.0), pos2(text_right, row.center().y + 2.0));
+    p.with_clip_rect(path_clip).galley(pos2(path_clip.left(), row.center().y - 10.0 - galley.size().y * 0.5), galley, ui::text());
+    let hint = p.layout_no_wrap(tr(Txt::SavePathHint).to_string(), FontId::proportional(12.0), ui::muted());
+    let hint_clip = Rect::from_min_max(pos2(row.left() + 18.0, row.center().y), pos2(text_right, row.bottom() - 6.0));
+    p.with_clip_rect(hint_clip).galley(pos2(hint_clip.left(), row.center().y + 10.0 - hint.size().y * 0.5), hint, ui::muted());
+    if let Some(btn) = default_rect {
+        let hit = ui.interact(btn, Id::unique("settings-save-dir-default"), Sense::click());
+        ax_button(&hit, tr(Txt::SavePathDefault));
+        ui::control(&p, btn, &hit, false);
+        p.rect_stroke(btn, ui::R8, Stroke::new(1.0, ui::line()), egui::StrokeKind::Inside);
+        p.text(btn.center(), Align2::CENTER_CENTER, tr(Txt::SavePathDefault), FontId::proportional(13.0), ui::text());
+        if hit.clicked() {
+            app.use_save_dir(crate::library::data_dir());
+        }
+    }
+    let hit = ui.interact(change_rect, Id::unique("settings-save-dir"), Sense::click());
+    ax_button(&hit, &change);
+    ui::control(&p, change_rect, &hit, false);
+    p.rect_stroke(change_rect, ui::R8, Stroke::new(1.0, ui::line()), egui::StrokeKind::Inside);
+    p.text(change_rect.center(), Align2::CENTER_CENTER, change, FontId::proportional(13.0), ui::text());
+    if hit.clicked() {
+        if let Some(dir) = crate::state::pick_folder() {
+            app.use_save_dir(dir);
+        }
+    }
 }
 
 fn about_tab(ui: &mut egui::Ui) {

@@ -102,33 +102,74 @@ fn move_endpoint(mark: &mut Mark, handle: u8, p: [f32; 2]) -> bool {
 fn mark_handle_hit(app: &App, view: &View, pointer: Pos2) -> Option<(u64, u8, [f32; 4])> {
     let id = *app.selected.last()?;
     let mark = app.marks.iter().find(|m| m.id == id)?;
-    let zoom = view.zoom.max(0.2);
-    // Edge handles otherwise claim the whole balloon: their grab radius is
-    // larger than a typical callout, so Move could only stretch it.
-    let on_callout_body = app.tool == Tool::Move
-        && matches!(mark.kind, MarkKind::Callout { .. })
-        && rect_contains(mark.edit_rect(), view.to_image(pointer));
-    let reach = if on_callout_body { 10.0 / zoom } else { 36.0 / zoom };
-    if let MarkKind::Callout { tail, .. } = &mark.kind {
-        if dist(view.to_image(pointer), *tail) <= reach {
-            return Some((id, 8, mark.edit_rect()));
-        }
-    }
-    if !mark.uses_box_handles() {
-        for (handle, p) in mark.guide_points().into_iter().enumerate() {
-            if dist(view.to_image(pointer), p) <= reach {
-                return Some((id, handle as u8, mark.edit_rect()));
-            }
-        }
-        return None;
-    }
     let rect = mark.edit_rect();
-    for (handle, p) in handle_points(&rect).into_iter().enumerate() {
-        if dist(view.to_image(pointer), p) <= reach {
-            return Some((id, handle as u8, rect));
-        }
+    // 手柄画出来只有 7px，命中范围按屏幕像素算（约 10px），小控件再收窄，
+    // 否则手柄会盖住整个控件，Move 变成拉伸；多个手柄重叠时取最近的。
+    let side = rect[2].min(rect[3]) * view.zoom;
+    let reach = (if mark.uses_box_handles() { (side * 0.3).clamp(5.0, 10.0) } else { 10.0 }) / view.zoom;
+    // 手柄序号与 guide_points 一致：箱形 0..7，气泡尾巴 8，箭头/线的端点与弯曲点 0..2。
+    mark.guide_points()
+        .into_iter()
+        .enumerate()
+        .map(|(handle, p)| (handle, dist(view.to_image(pointer), p)))
+        .filter(|(_, d)| *d <= reach)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(handle, _)| (id, handle as u8, rect))
+}
+
+/// 手柄对应的光标：角用斜向拉缩，边用横/竖拉缩，箭头端点等用抓手。
+fn handle_cursor(box_handle: bool, handle: usize) -> egui::CursorIcon {
+    if !box_handle || handle > 7 {
+        return egui::CursorIcon::Grab;
     }
-    None
+    match handle {
+        0 | 4 => egui::CursorIcon::ResizeNwSe,
+        2 | 6 => egui::CursorIcon::ResizeNeSw,
+        1 | 5 => egui::CursorIcon::ResizeVertical,
+        _ => egui::CursorIcon::ResizeHorizontal,
+    }
+}
+
+/// 点 p 到线段 ab 的距离。
+fn seg_dist(a: [f32; 2], b: [f32; 2], p: [f32; 2]) -> f32 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let len2 = dx * dx + dy * dy;
+    let t = if len2 <= f32::EPSILON { 0.0 } else { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0.0, 1.0) };
+    dist([a[0] + dx * t, a[1] + dy * t], p)
+}
+
+/// 控件是否被 p 命中。箭头、线、画笔按笔迹距离判断，其余按外框，
+/// 避免斜箭头的外框盖住下面的控件。tol 是图像坐标下的容差。
+fn mark_hit(mark: &Mark, p: [f32; 2], tol: f32) -> bool {
+    let path: Vec<[f32; 2]> = match &mark.kind {
+        MarkKind::Arrow { a, b, bend } => match bend {
+            Some(c) => (0..=16)
+                .map(|i| {
+                    let (t, u) = (i as f32 / 16.0, 1.0 - i as f32 / 16.0);
+                    [u * u * a[0] + 2.0 * u * t * c[0] + t * t * b[0], u * u * a[1] + 2.0 * u * t * c[1] + t * t * b[1]]
+                })
+                .collect(),
+            None if mark.style.curved => {
+                let c = crate::paint::arrow_control_point((a[0], a[1]), (b[0], b[1]), crate::paint::ARROW_CONTROL_X);
+                (0..=16)
+                    .map(|i| {
+                        let (t, u) = (i as f32 / 16.0, 1.0 - i as f32 / 16.0);
+                        [u * u * a[0] + 2.0 * u * t * c.0 + t * t * b[0], u * u * a[1] + 2.0 * u * t * c.1 + t * t * b[1]]
+                    })
+                    .collect()
+            }
+            None => vec![*a, *b],
+        },
+        MarkKind::Shape { kind: ShapeKind::Line, a, b, .. } => vec![*a, *b],
+        MarkKind::Pen { pts } => pts.clone(),
+        _ => return rect_contains(pad(mark.bounds(), tol), p),
+    };
+    let reach = mark.style.width * 0.5 + tol;
+    match path.len() {
+        0 => false,
+        1 => dist(path[0], p) <= reach,
+        _ => path.windows(2).any(|s| seg_dist(s[0], s[1], p) <= reach),
+    }
 }
 
 fn resized_rect(origin: [f32; 4], handle: u8, p: [f32; 2]) -> [f32; 4] {

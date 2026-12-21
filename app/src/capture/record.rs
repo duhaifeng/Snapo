@@ -34,9 +34,19 @@ pub fn end_segment(job: &mut VideoJob) {
     if let Some(mut child) = job.child.take() {
         let path = path.clone();
         let started = started.unwrap_or_else(std::time::Instant::now);
+        // finish_movie (capture/screen.rs) keeps the recorder up at least 0.9 s; the file starts
+        // about 0.2 s after the spawn.
+        let ran = started.elapsed().as_secs_f64().max(0.9) - 0.2;
         job.closing.push(std::thread::spawn(move || {
             let exited = screen::finish_movie(&mut child, started);
-            path.filter(|p| exited && p.is_file())
+            let path = path.filter(|p| exited && p.is_file())?;
+            // The recorder writes a frame only when the picture changes, so a still tail is
+            // missing from the file. Hold the last frame up to the real length (media::pad).
+            let have = media::info(&path).map(|i| i.duration).unwrap_or(ran);
+            if ran > have + 0.3 {
+                let _ = media::pad(&path, ran);
+            }
+            Some(path)
         }));
     } else if let Some(path) = path {
         if path.is_file() {
