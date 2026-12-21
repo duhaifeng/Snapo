@@ -40,10 +40,14 @@ impl eframe::App for App {
         }
     }
 
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Runs even when the window is hidden or another app is in front.
+        crate::menu_bar::poll(self, ctx);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.frames += 1;
         let ctx = ui.ctx().clone();
-        crate::menu_bar::poll(self, &ctx);
         if self.screenshot.is_some() {
             ctx.request_repaint();
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);

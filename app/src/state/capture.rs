@@ -212,7 +212,9 @@ impl App {
         let Some(grab) = self.overlay.grabs.first().cloned() else {
             return;
         };
-        self.overlay.windows = crate::capture::screen::window_rects(grab.image.width(), grab.image.height());
+        if self.overlay.pick_window {
+            self.overlay.windows = crate::capture::screen::window_rects();
+        }
         if self.overlay.mode == CaptureMode::Video {
             return;
         }
@@ -228,12 +230,6 @@ impl App {
             ]);
         } else if self.caps.selection == 2 {
             self.overlay.selection = Some([0.0, 0.0, grab.image.width() as f32, grab.image.height() as f32]);
-        } else if self.caps.selection == 1 {
-            if let Some((rect, _)) = self.overlay.windows.iter().max_by(|a, b| {
-                (a.0[2] * a.0[3]).partial_cmp(&(b.0[2] * b.0[3])).unwrap_or(std::cmp::Ordering::Equal)
-            }) {
-                self.overlay.selection = Some(*rect);
-            }
         }
     }
 
@@ -781,7 +777,7 @@ impl App {
                     self.shortcut_edit = None;
                 } else {
                     if id == "shot" {
-                        self.hotkey_note = crate::menu_bar::sync_shot_hotkey(&self.keys.get("shot"));
+                        self.hotkey_live = crate::menu_bar::sync_shot_hotkey(&self.keys.get("shot"), &mut self.hotkey_note);
                     }
                     self.shortcut_edit = None;
                     self.save_settings();

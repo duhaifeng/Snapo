@@ -175,7 +175,7 @@ fn shortcuts_tab(app: &mut App, ui: &mut egui::Ui) {
     let p = ui.painter().clone();
 
     // Global shortcut status.
-    let ok = app.hotkey_note.contains("registered");
+    let ok = app.hotkey_live;
     let (pill, _) = ui.allocate_exact_size(vec2(w, 40.0), Sense::hover());
     card(&p, pill, 12.0);
     let dot = if ok { Color32::from_rgb(46, 160, 67) } else { Color32::from_rgb(255, 149, 0) };

@@ -28,22 +28,36 @@ pub fn install(app: &mut App) {
     if menu.is_err() {
         app.toast("The system menu could not be installed on this thread.");
     }
-    app.hotkey_note = hotkey_note(&chord, hotkey);
+    app.hotkey_live = apply_hotkey_result(&chord, hotkey, &mut app.hotkey_note);
 }
 
-pub fn sync_shot_hotkey(chord: &crate::shortcuts::Chord) -> String {
+/// Register `chord` with the system. Returns whether it is live, and writes the status into `note`.
+pub fn sync_shot_hotkey(chord: &crate::shortcuts::Chord, note: &mut String) -> bool {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
     let hotkey = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| register_hotkey(chord)));
     std::panic::set_hook(previous);
-    hotkey_note(chord, hotkey)
+    apply_hotkey_result(chord, hotkey, note)
 }
 
-fn hotkey_note(chord: &crate::shortcuts::Chord, hotkey: std::thread::Result<Result<(), String>>) -> String {
+fn apply_hotkey_result(
+    chord: &crate::shortcuts::Chord,
+    hotkey: std::thread::Result<Result<(), String>>,
+    note: &mut String,
+) -> bool {
     match hotkey {
-        Ok(Ok(())) => format!("System shortcut {} is registered.", chord.label()),
-        Ok(Err(err)) => format!("Global shortcut unavailable ({err})."),
-        Err(_) => "Global shortcut unavailable.".into(),
+        Ok(Ok(())) => {
+            *note = format!("System shortcut {} is registered.", chord.label());
+            true
+        }
+        Ok(Err(err)) => {
+            *note = format!("Global shortcut unavailable ({err}).");
+            false
+        }
+        Err(_) => {
+            *note = "Global shortcut unavailable.".into();
+            false
+        }
     }
 }
 
@@ -68,8 +82,11 @@ pub fn poll(app: &mut App, ctx: &egui::Context) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
     }
-    if app.hotkey_note.starts_with("System shortcut Cmd") && !ctx.input(|i| i.focused) {
-        ctx.request_repaint_after(std::time::Duration::from_millis(250));
+    // Carbon delivers the hotkey into a channel, but it does not wake this
+    // loop. Without a pending timer the process sleeps until Snapo is focused
+    // again, so the shortcut appears to work only while the window is active.
+    if app.hotkey_live {
+        ctx.request_repaint_after(std::time::Duration::from_millis(200));
     }
 }
 

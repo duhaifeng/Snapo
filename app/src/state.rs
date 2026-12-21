@@ -181,6 +181,8 @@ pub struct App {
     pub doc_index: usize,
     pub recent_colors: Vec<[u8; 4]>,
     pub hotkey_note: String,
+    /// The screenshot chord is registered with the system, so it works while another app is in front.
+    pub hotkey_live: bool,
     pub picking: bool,
     pub prefs_open: bool,
     pub crop_rect: Option<[f32; 4]>,
@@ -291,6 +293,7 @@ impl App {
             doc_index: 0,
             recent_colors: Vec::new(),
             hotkey_note: String::new(),
+            hotkey_live: false,
             picking: false,
             prefs_open: false,
             crop_rect: None,
@@ -384,7 +387,7 @@ impl App {
         self.keys = crate::shortcuts::Shortcuts::default();
         self.shortcut_edit = None;
         if self.persist {
-            self.hotkey_note = crate::menu_bar::sync_shot_hotkey(&self.keys.get("shot"));
+            self.hotkey_live = crate::menu_bar::sync_shot_hotkey(&self.keys.get("shot"), &mut self.hotkey_note);
         }
         self.save_settings();
     }
@@ -493,6 +496,7 @@ impl App {
             doc_index: 0,
             recent_colors: Vec::new(),
             hotkey_note: String::new(),
+            hotkey_live: false,
             picking: false,
             prefs_open: false,
             crop_rect: None,

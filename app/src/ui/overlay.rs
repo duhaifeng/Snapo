@@ -101,13 +101,22 @@ fn paint_display(ui: &mut egui::Ui, overlay: &mut Overlay, index: usize, grab: &
     if overlay.active == index {
         if let Some(pos) = pointer {
             let ip = to_px(pos);
-            if !response.dragged() && overlay.drag_from.is_none() {
+            if overlay.pick_window && !response.dragged() && overlay.drag_from.is_none() {
+                // Windows are listed front to back in global points. The first one
+                // under the pointer wins, clipped to this display, as image pixels.
+                let (gx, gy) = (grab.origin[0] + pos.x + ox, grab.origin[1] + pos.y + oy);
                 overlay.hover_window = overlay
                     .windows
                     .iter()
-                    .rev()
-                    .find(|(r, _)| ip[0] >= r[0] && ip[1] >= r[1] && ip[0] <= r[0] + r[2] && ip[1] <= r[1] + r[3])
-                    .map(|(r, _)| *r);
+                    .find(|(r, _)| gx >= r[0] && gy >= r[1] && gx <= r[0] + r[2] && gy <= r[1] + r[3])
+                    .map(|(r, _)| {
+                        let (x0, y0) = ((r[0] - grab.origin[0]).max(0.0), (r[1] - grab.origin[1]).max(0.0));
+                        let x1 = (r[0] + r[2] - grab.origin[0]).min(grab.size_pts[0]);
+                        let y1 = (r[1] + r[3] - grab.origin[1]).min(grab.size_pts[1]);
+                        [x0 * sx, y0 * sy, (x1 - x0) * sx, (y1 - y0) * sy]
+                    });
+                // The outlined window is the selection until the click takes it.
+                overlay.selection = overlay.hover_window;
             }
             if response.drag_started() {
                 if space {
@@ -188,7 +197,7 @@ fn paint_display(ui: &mut egui::Ui, overlay: &mut Overlay, index: usize, grab: &
     if let Some(sel) = overlay.selection.filter(|_| overlay.active == index) {
         let hole = Rect::from_min_size(to_pt([sel[0], sel[1]]), Vec2::new(sel[2] / sx, sel[3] / sy));
         shade_outside(ui, screen, hole);
-        ui.painter().rect_stroke(hole, 0.0, Stroke::new(1.5, Color32::WHITE), egui::StrokeKind::Outside);
+        dashed_rect(ui.painter(), hole, Stroke::new(1.5, Color32::WHITE));
         if let Some(win) = overlay.hover_window {
             let wr = Rect::from_min_size(to_pt([win[0], win[1]]), Vec2::new(win[2] / sx, win[3] / sy));
             ui.painter().rect_stroke(wr, 0.0, Stroke::new(2.0, crate::ui::accent_soft()), egui::StrokeKind::Outside);
@@ -211,10 +220,14 @@ fn paint_display(ui: &mut egui::Ui, overlay: &mut Overlay, index: usize, grab: &
     }
     if let Some(pos) = pointer.filter(|p| screen.contains(*p)) {
         if overlay.guides {
-            // Snagit capture crosshair (#FF6600).
-            let guide = Stroke::new(1.0, Color32::from_rgb(255, 102, 0));
+            // Deep yellow (#B8860B). The short cross on the pointer is heavier than the screen-long guides.
+            let guide = Stroke::new(1.0, Color32::from_rgb(184, 134, 11));
+            let hair = Stroke::new(3.0, Color32::from_rgb(184, 134, 11));
+            let arm = 28.0;
             ui.painter().line_segment([Pos2::new(0.0, pos.y), Pos2::new(screen.width(), pos.y)], guide);
             ui.painter().line_segment([Pos2::new(pos.x, 0.0), Pos2::new(pos.x, screen.height())], guide);
+            ui.painter().line_segment([Pos2::new(pos.x - arm, pos.y), Pos2::new(pos.x + arm, pos.y)], hair);
+            ui.painter().line_segment([Pos2::new(pos.x, pos.y - arm), Pos2::new(pos.x, pos.y + arm)], hair);
         }
         if overlay.loupe_on {
             loupe(ui, &grab.image, to_px(pos), pos);
@@ -222,6 +235,28 @@ fn paint_display(ui: &mut egui::Ui, overlay: &mut Overlay, index: usize, grab: &
     }
     if overlay.hints && overlay.active == index {
         hint_card(ui, screen);
+    }
+}
+
+fn dashed_rect(painter: &egui::Painter, rect: Rect, stroke: Stroke) {
+    let dash = 6.0;
+    let gap = 4.0;
+    let corners = [rect.left_top(), rect.right_top(), rect.right_bottom(), rect.left_bottom()];
+    for i in 0..4 {
+        let a = corners[i];
+        let b = corners[(i + 1) % 4];
+        let delta = b - a;
+        let len = delta.length();
+        if len < 1.0 {
+            continue;
+        }
+        let step = delta / len;
+        let mut dist = 0.0;
+        while dist < len {
+            let end = (dist + dash).min(len);
+            painter.line_segment([a + step * dist, a + step * end], stroke);
+            dist += dash + gap;
+        }
     }
 }
 

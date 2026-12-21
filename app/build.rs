@@ -3,6 +3,7 @@ fn main() {
     println!("cargo:rerun-if-changed=displays.swift");
     println!("cargo:rerun-if-changed=media.swift");
     println!("cargo:rerun-if-changed=stream.swift");
+    println!("cargo:rerun-if-changed=windows.swift");
     #[cfg(target_os = "macos")]
     {
         println!("cargo:rerun-if-changed=dock.swift");
@@ -20,6 +21,7 @@ fn main() {
             ("displays.swift", "displays", "SNAPO_DISPLAYS"),
             ("media.swift", "media", "SNAPO_MEDIA"),
             ("stream.swift", "stream", "SNAPO_STREAM"),
+            ("windows.swift", "windows", "SNAPO_WINDOWS"),
         ] {
             let out = dir.join(name);
             let mut cmd = std::process::Command::new("swiftc");

@@ -411,63 +411,28 @@ fn percent_decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Best-effort list of on-screen windows as x, y, w, h in the capture's pixels.
+/// On-screen app windows, front to back, as x, y, w, h in global display points.
 /// Returns an empty list, never a made-up window, when the platform cannot answer.
-pub fn window_rects(image_w: u32, image_h: u32) -> Vec<([f32; 4], String)> {
+/// macOS: runs the `windows.swift` helper (CGWindowListCopyWindowInfo); no Python needed.
+pub fn window_rects() -> Vec<([f32; 4], String)> {
     #[cfg(target_os = "macos")]
     {
-        let script = r#"
-import json
-try:
-    import Quartz
-except Exception:
-    print("[]")
-    raise SystemExit
-wins = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID) or []
-out = []
-for w in wins:
-    if w.get("kCGWindowLayer", 1) != 0:
-        continue
-    b = w.get("kCGWindowBounds") or {}
-    name = w.get("kCGWindowOwnerName") or ""
-    if name in ("Window Server", "Dock", "Snapo", "snapo", "Snapwise", "snapwise"):
-        continue
-    try:
-        x, y, ww, hh = float(b["X"]), float(b["Y"]), float(b["Width"]), float(b["Height"])
-    except Exception:
-        continue
-    if ww < 40 or hh < 40:
-        continue
-    out.append([x, y, ww, hh, name])
-print(json.dumps(out))
-"#;
-        let Ok(out) = Command::new("python3").arg("-c").arg(script).output() else {
+        let Ok(out) = Command::new(env!("SNAPO_WINDOWS")).arg(std::process::id().to_string()).output() else {
             return Vec::new();
         };
-        if !out.status.success() {
-            return Vec::new();
-        }
         let text = String::from_utf8_lossy(&out.stdout);
-        let Ok(rows) = serde_json::from_str::<Vec<(f32, f32, f32, f32, String)>>(&text) else {
-            return Vec::new();
-        };
-        if rows.is_empty() {
-            return Vec::new();
-        }
-        let max_r = rows.iter().map(|r| r.0 + r.2).fold(1.0_f32, f32::max);
-        let max_b = rows.iter().map(|r| r.1 + r.3).fold(1.0_f32, f32::max);
-        let sx = image_w as f32 / max_r;
-        let sy = image_h as f32 / max_b;
-        // Quartz reports points. A retina capture is about twice as wide.
-        let scale = if sx > 1.4 && sy > 1.4 { sx.min(sy) } else { 1.0 };
-        return rows
-            .into_iter()
-            .map(|(x, y, w, h, name)| ([x * scale, y * scale, w * scale, h * scale], name))
+        return text
+            .lines()
+            .filter_map(|line| {
+                let mut p = line.splitn(5, ' ');
+                let mut num = || p.next()?.parse::<f32>().ok();
+                let rect = [num()?, num()?, num()?, num()?];
+                Some((rect, p.next().unwrap_or("").to_string()))
+            })
             .collect();
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (image_w, image_h);
         Vec::new()
     }
 }
