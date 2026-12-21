@@ -1,0 +1,50 @@
+app/src/state/capture.rs
+  s_01cfbd4eb12245::t_7e14bf12bb7a6e 162
+  s_01cfbd4eb12245::t_6e31fe2ad9f989 67
+  s_01cfbd4eb12245::t_84e60894c92036 151,175-176,182-183,192,195-218,228
+  s_01cfbd4eb12245::t_a7fe62529a22a5 81
+app/src/state/frame.rs
+  s_01cfbd4eb12245::t_7e14bf12bb7a6e 84,88-91
+  s_01cfbd4eb12245::t_83767dd97845ba 92
+app/src/state.rs
+  s_01cfbd4eb12245::t_84e60894c92036 192,194-195,307,511
+app/src/capture_prefs.rs
+  s_01cfbd4eb12245::t_6e31fe2ad9f989 25,96-101,133
+app/src/ui/capture_panel.rs
+  s_01cfbd4eb12245::t_6e31fe2ad9f989 194-196,199,231,251
+app/src/ui/overlay.rs
+  s_01cfbd4eb12245::t_cf4e34b530bd16 79-95
+  s_01cfbd4eb12245::t_4fc613b740cbfc 268-270
+  s_01cfbd4eb12245::t_6e31fe2ad9f989 161-164,168,248-251
+  s_01cfbd4eb12245::t_198e3b37ae2236 242-247,285-291,293,296,302-303,305-309,311
+  s_01cfbd4eb12245::t_6767600d481b7e 62,66-78,96-102
+  s_01cfbd4eb12245::t_030cdd04c727e2 103
+app/src/menu_bar.rs
+  s_01cfbd4eb12245::t_3df80bee2fc2e6 199,263
+app/src/i18n.rs
+  s_01cfbd4eb12245::t_494fa0a3b04919 355
+app/Cargo.toml
+  s_01cfbd4eb12245::t_3d213036e94d17 22-27
+app/src/flows.rs
+  s_01cfbd4eb12245::t_98e9c59a102112 383,387,390,416-417,424,426
+app/Cargo.lock
+  s_01cfbd4eb12245::t_e7b33b37ef789c 3734-3736
+app/src/capture/screen.rs
+  s_01cfbd4eb12245::t_d8759e36b6a24d 165-167,169,603-630
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "9280f59ca05e90d39fa5d8cc7ca38bee41ee1841",
+  "prompts": {},
+  "sessions": {
+    "s_01cfbd4eb12245": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "18a61f81-47bc-47a7-a2d8-9283e32e5ff6",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "duhaifeng <duhaifeng@jd.com>"
+    }
+  }
+}
