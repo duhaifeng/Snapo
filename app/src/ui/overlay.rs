@@ -59,8 +59,47 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             break;
         }
     }
+    cover_screens();
     app.overlay = overlay;
 }
+
+/// macOS keeps an ordinary window below the menu bar and shorter than the display,
+/// so a strip at the top would stay undimmed and a window near the menu bar lost its
+/// top border. Lift the capture layers above the menu bar and stretch each to its display.
+#[cfg(target_os = "macos")]
+fn cover_screens() {
+    use objc2_app_kit::NSApplication;
+    use objc2_foundation::MainThreadMarker;
+    // Above the main menu (24), at the status window level.
+    const ABOVE_MENU_BAR: isize = 25;
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    for window in NSApplication::sharedApplication(mtm).windows().iter() {
+        // SAFETY: plain getters and setters on a window of this process, on the main thread.
+        unsafe {
+            if window.title().to_string() != "Snapo capture" {
+                continue;
+            }
+            if window.level() != ABOVE_MENU_BAR {
+                window.setLevel(ABOVE_MENU_BAR);
+            }
+            if let Some(screen) = window.screen() {
+                let (want, have) = (screen.frame(), window.frame());
+                if want.origin.x != have.origin.x
+                    || want.origin.y != have.origin.y
+                    || want.size.width != have.size.width
+                    || want.size.height != have.size.height
+                {
+                    window.setFrame_display(want, true);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn cover_screens() {}
 
 fn paint_display(ui: &mut egui::Ui, overlay: &mut Overlay, index: usize, grab: &DisplayGrab) {
     ui.ctx().request_repaint();
@@ -119,11 +158,14 @@ fn paint_display(ui: &mut egui::Ui, overlay: &mut Overlay, index: usize, grab: &
                 overlay.selection = overlay.hover_window;
             }
             if response.drag_started() {
-                if space {
+                // Region mode outlines the window under the pointer, so a press near its
+                // corner starts a new region instead of resizing or moving that window.
+                overlay.hover_window = None;
+                if space && !overlay.pick_window {
                     overlay.moving = true;
                     overlay.move_last = Some(ip);
                     overlay.resize = None;
-                } else if let Some(handle) = overlay.selection.and_then(|sel| corner_hit(&to_pt, sel, pos)) {
+                } else if let Some(handle) = overlay.selection.filter(|_| !overlay.pick_window).and_then(|sel| corner_hit(&to_pt, sel, pos)) {
                     overlay.resize = Some(handle);
                     overlay.drag_from = Some(opposite(overlay.selection.unwrap_or(sel_zero()), handle));
                     overlay.moving = false;
@@ -197,14 +239,16 @@ fn paint_display(ui: &mut egui::Ui, overlay: &mut Overlay, index: usize, grab: &
     if let Some(sel) = overlay.selection.filter(|_| overlay.active == index) {
         let hole = Rect::from_min_size(to_pt([sel[0], sel[1]]), Vec2::new(sel[2] / sx, sel[3] / sy));
         shade_outside(ui, screen, hole);
-        dashed_rect(ui.painter(), hole, Stroke::new(1.5, Color32::WHITE));
-        if let Some(win) = overlay.hover_window {
-            let wr = Rect::from_min_size(to_pt([win[0], win[1]]), Vec2::new(win[2] / sx, win[3] / sy));
-            ui.painter().rect_stroke(wr, 0.0, Stroke::new(2.0, crate::ui::accent_soft()), egui::StrokeKind::Outside);
-        }
-        for corner in corners(sel) {
-            let hr = Rect::from_center_size(to_pt(corner), Vec2::splat(8.0));
-            ui.painter().rect_filled(hr, 1.0, Color32::WHITE);
+        // Window outline and region frame: the same deep yellow as the crosshair, as
+        // flowing dashes. Drawn just inside the rectangle, so a full-screen window
+        // is still outlined at the screen edge.
+        let flow = ui.input(|i| i.time) as f32 * 40.0;
+        dashed_rect(ui.painter(), hole.shrink(1.25), Stroke::new(2.5, CROSSHAIR), flow);
+        if !(overlay.pick_window && overlay.hover_window == Some(sel)) {
+            for corner in corners(sel) {
+                let hr = Rect::from_center_size(to_pt(corner), Vec2::splat(8.0));
+                ui.painter().rect_filled(hr, 1.0, Color32::WHITE);
+            }
         }
         ui.painter().text(
             hole.left_top() + Vec2::new(6.0, -18.0),
@@ -221,9 +265,9 @@ fn paint_display(ui: &mut egui::Ui, overlay: &mut Overlay, index: usize, grab: &
     if let Some(pos) = pointer.filter(|p| screen.contains(*p)) {
         if overlay.guides {
             // Deep yellow (#B8860B). The short cross on the pointer is heavier than the screen-long guides.
-            let guide = Stroke::new(1.0, Color32::from_rgb(184, 134, 11));
-            let hair = Stroke::new(3.0, Color32::from_rgb(184, 134, 11));
-            let arm = 28.0;
+            let guide = Stroke::new(2.0, CROSSHAIR);
+            let hair = Stroke::new(6.0, CROSSHAIR);
+            let arm = 56.0;
             ui.painter().line_segment([Pos2::new(0.0, pos.y), Pos2::new(screen.width(), pos.y)], guide);
             ui.painter().line_segment([Pos2::new(pos.x, 0.0), Pos2::new(pos.x, screen.height())], guide);
             ui.painter().line_segment([Pos2::new(pos.x - arm, pos.y), Pos2::new(pos.x + arm, pos.y)], hair);
@@ -238,25 +282,33 @@ fn paint_display(ui: &mut egui::Ui, overlay: &mut Overlay, index: usize, grab: &
     }
 }
 
-fn dashed_rect(painter: &egui::Painter, rect: Rect, stroke: Stroke) {
-    let dash = 6.0;
-    let gap = 4.0;
+/// Deep yellow (#B8860B), shared by the crosshair, the window outline and the region frame.
+const CROSSHAIR: Color32 = Color32::from_rgb(184, 134, 11);
+
+/// A dashed rectangle whose dashes travel along its edge. `flow` is the distance they have moved.
+fn dashed_rect(painter: &egui::Painter, rect: Rect, stroke: Stroke, flow: f32) {
+    let dash = 8.0;
+    let period = dash + 5.0;
     let corners = [rect.left_top(), rect.right_top(), rect.right_bottom(), rect.left_bottom()];
+    let mut walked = 0.0;
     for i in 0..4 {
         let a = corners[i];
-        let b = corners[(i + 1) % 4];
-        let delta = b - a;
+        let delta = corners[(i + 1) % 4] - a;
         let len = delta.length();
         if len < 1.0 {
             continue;
         }
         let step = delta / len;
-        let mut dist = 0.0;
+        // The pattern runs on around the corners instead of restarting on each edge.
+        let mut dist = -(walked - flow).rem_euclid(period);
         while dist < len {
-            let end = (dist + dash).min(len);
-            painter.line_segment([a + step * dist, a + step * end], stroke);
-            dist += dash + gap;
+            let (from, to) = (dist.max(0.0), (dist + dash).min(len));
+            if to > from {
+                painter.line_segment([a + step * from, a + step * to], stroke);
+            }
+            dist += period;
         }
+        walked += len;
     }
 }
 

@@ -162,8 +162,11 @@ pub fn capture_display(index: u32, cursor: bool) -> Result<RgbaImage, String> {
 fn capture_command(path: &PathBuf, extra: &[&str]) -> std::io::Result<std::process::Output> {
     #[cfg(target_os = "macos")]
     {
+        // The format follows the file name. BMP skips PNG's slow compression, which
+        // matters for a retina display, so a still shot opens sooner.
+        let format = path.extension().and_then(|e| e.to_str()).unwrap_or("png");
         let mut cmd = Command::new("/usr/sbin/screencapture");
-        cmd.args(["-x", "-t", "png"]);
+        cmd.args(["-x", "-t", format]);
         cmd.args(extra);
         cmd.arg(path);
         return cmd.output();
@@ -597,30 +600,34 @@ pub fn capture_displays(cursor: bool, pixels_per_point: f32) -> Result<Vec<Displ
             image: std::sync::Arc::new(image),
         }]);
     }
-    let mut out = Vec::new();
-    for (index, origin, size_pts, _pw, _ph) in list {
-        let path = temp_png(&format!("d{index}"));
-        let idx = index.to_string();
-        let mut args = vec!["-D".to_string(), idx];
-        if cursor {
-            args.insert(0, "-C".to_string());
-        }
-        let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-        let run = capture_command(&path, &arg_refs);
-        let image = match run {
-            Ok(result) if result.status.success() && path.exists() => load_png(&path)?,
-            _ => {
-                let _ = std::fs::remove_file(&path);
-                continue;
-            }
-        };
-        out.push(DisplayGrab {
-            index,
-            origin,
-            size_pts,
-            image: std::sync::Arc::new(image),
-        });
-    }
+    // One screencapture per display, side by side: they take the same time as one.
+    let out: Vec<DisplayGrab> = std::thread::scope(|s| {
+        let jobs: Vec<_> = list
+            .into_iter()
+            .map(|(index, origin, size_pts, _pw, _ph)| {
+                s.spawn(move || {
+                    let path = temp_png(&format!("d{index}")).with_extension("bmp");
+                    let mut args = vec!["-D".to_string(), index.to_string()];
+                    if cursor {
+                        args.insert(0, "-C".to_string());
+                    }
+                    let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+                    match capture_command(&path, &arg_refs) {
+                        Ok(result) if result.status.success() && path.exists() => load_png(&path).ok().map(|mut image| {
+                            // A BMP from screencapture carries no usable alpha.
+                            image.pixels_mut().for_each(|p| p.0[3] = 255);
+                            DisplayGrab { index, origin, size_pts, image: std::sync::Arc::new(image) }
+                        }),
+                        _ => {
+                            let _ = std::fs::remove_file(&path);
+                            None
+                        }
+                    }
+                })
+            })
+            .collect();
+        jobs.into_iter().filter_map(|job| job.join().ok().flatten()).collect()
+    });
     if out.is_empty() {
         Err("no display could be captured".into())
     } else {

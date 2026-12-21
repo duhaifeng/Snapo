@@ -380,19 +380,14 @@ fn menu_commands_follow_the_same_path_as_shortcuts() {
 }
 
 #[test]
-fn status_menu_starts_window_region_scroll_and_record() {
+fn status_menu_starts_region_scroll_and_record() {
     let mut app = App::for_test();
     app.persist = true;
-    assert!(app.start_status_capture(crate::menu_bar::STATUS_WINDOW));
+    assert!(app.start_status_capture(crate::menu_bar::STATUS_REGION));
     assert!(app.arm_capture);
     assert_eq!(app.capture_mode, CaptureMode::Image);
-    assert_eq!(app.caps.selection, 1);
-    assert!(app.overlay.pick_window, "a window shot is taken by clicking the outlined window");
-
-    assert!(app.start_status_capture(crate::menu_bar::STATUS_REGION));
-    assert_eq!(app.capture_mode, CaptureMode::Image);
     assert_eq!(app.caps.selection, 0);
-    assert!(!app.overlay.pick_window);
+    assert!(app.overlay.pick_window, "region mode also takes the outlined window on a click");
 
     assert!(app.start_status_capture(crate::menu_bar::STATUS_SCROLL));
     assert_eq!(app.capture_mode, CaptureMode::Scroll);
@@ -418,17 +413,17 @@ fn the_screenshot_menu_changes_the_default_mode() {
     assert!(app.popup == crate::state::Popup::ShotMode);
     click(&ctx, &mut app, &mut clock, Pos2::new(100.0, 137.0));
     assert!(app.popup == crate::state::Popup::None);
-    assert_eq!(app.caps.selection, 1);
-    assert_eq!(app.caps.shot_mode_label(), "Window");
+    assert_eq!(app.caps.selection, 3);
+    assert_eq!(app.caps.shot_mode_label(), "Scrolling");
     assert!(!app.arm_capture, "picking a default mode does not start a capture");
 }
 
 #[test]
 fn the_screenshot_button_uses_the_saved_mode() {
     let mut app = App::for_test();
-    app.set_shot_mode(1);
+    app.set_shot_mode(2);
     app.start_still();
-    assert_eq!(app.caps.selection, 1);
+    assert_eq!(app.caps.selection, 2);
     assert_eq!(app.capture_mode, CaptureMode::Image);
     assert!(!app.arm_capture);
     app.set_shot_mode(3);

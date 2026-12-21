@@ -329,7 +329,6 @@ fn close_dialog(app: &mut App, ui: &mut egui::Ui) {
 fn shot_mode_menu(app: &mut App, ui: &mut egui::Ui, mut rect: Rect) {
     let items = [
         (0u8, crate::i18n::t(crate::i18n::Key::ModeRegion)),
-        (1u8, crate::i18n::t(crate::i18n::Key::ModeWindow)),
         (3u8, crate::i18n::t(crate::i18n::Key::ModeScroll)),
     ];
     rect.max.y = rect.min.y + items.len() as f32 * 28.0 + 8.0;

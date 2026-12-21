@@ -189,7 +189,10 @@ pub struct App {
     pub hex_draft: String,
     pub toast_left: f32,
     pub arm_capture: bool,
+    /// Milliseconds left for the editor to leave the screen before a shot.
     pub shoot_wait: u32,
+    /// The shot being taken on a worker thread: pictures and the window list.
+    pub shoot_rx: Option<std::sync::mpsc::Receiver<(Result<Vec<crate::capture::screen::DisplayGrab>, String>, Vec<([f32; 4], String)>)>>,
     pub editor_home: Option<Pos2>,
     pub caps: crate::capture_prefs::CapturePrefs,
     pub cap_menu: u8,
@@ -301,6 +304,7 @@ impl App {
             toast_left: 0.0,
             arm_capture: false,
             shoot_wait: 0,
+            shoot_rx: None,
             editor_home: None,
             caps: crate::capture_prefs::CapturePrefs::default(),
             cap_menu: 0,
@@ -504,6 +508,7 @@ impl App {
             toast_left: 0.0,
             arm_capture: false,
             shoot_wait: 0,
+            shoot_rx: None,
             editor_home: None,
             caps: crate::capture_prefs::CapturePrefs::default(),
             cap_menu: 0,

@@ -10,7 +10,6 @@ use std::sync::{Mutex, OnceLock};
 use muda::accelerator::{Accelerator, Code, Modifiers};
 use muda::{Menu, MenuEvent, MenuItem, Submenu};
 
-pub const STATUS_WINDOW: &str = "tray-shot-window";
 pub const STATUS_REGION: &str = "tray-shot-region";
 pub const STATUS_SCROLL: &str = "tray-shot-scroll";
 pub const STATUS_RECORD: &str = "tray-record-region";
@@ -197,7 +196,7 @@ static STATUS_TRIED: AtomicBool = AtomicBool::new(false);
 
 fn dispatch(app: &mut App, ctx: &egui::Context, id: &str) {
     match id {
-        STATUS_WINDOW | STATUS_REGION | STATUS_SCROLL | STATUS_RECORD => {
+        STATUS_REGION | STATUS_SCROLL | STATUS_RECORD => {
             // The capture prompt on Ubuntu only appears for the focused app,
             // and the shot itself waits until this window has left the screen.
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
@@ -258,11 +257,10 @@ fn install_status_item(ctx: egui::Context) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     gtk::init().map_err(|err| err.to_string())?;
     arm_menu_handler(ctx);
-    let window = item(STATUS_WINDOW, t(Key::ModeWindow), None);
     let region = item(STATUS_REGION, t(Key::ModeRegion), None);
     let scroll = item(STATUS_SCROLL, t(Key::ModeScroll), None);
     let record = item(STATUS_RECORD, t(Key::RecordRegion), None);
-    let shot = Submenu::with_items(t(Key::ShotMenu), true, &[&window, &region, &scroll]).map_err(|err| err.to_string())?;
+    let shot = Submenu::with_items(t(Key::ShotMenu), true, &[&region, &scroll]).map_err(|err| err.to_string())?;
     let film = Submenu::with_items(t(Key::RecordMenu), true, &[&record]).map_err(|err| err.to_string())?;
     let menu = Menu::new();
     menu.append(&shot).map_err(|err| err.to_string())?;
@@ -285,7 +283,6 @@ fn install_status_item(ctx: egui::Context) -> Result<(), String> {
     std::mem::forget(tray);
     std::mem::forget(shot);
     std::mem::forget(film);
-    std::mem::forget(window);
     std::mem::forget(region);
     std::mem::forget(scroll);
     std::mem::forget(record);

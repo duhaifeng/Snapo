@@ -64,7 +64,7 @@ impl App {
             countdown: self.delay_secs as f32,
             mode: self.capture_mode,
             preset: self.preset,
-            pick_window: self.capture_mode != CaptureMode::Video && self.caps.selection == 1,
+            pick_window: self.capture_mode == CaptureMode::Image && self.caps.selection == 0,
             ..Overlay::default()
         };
         // GNOME only shows the screenshot prompt for the focused app. Ask now,
@@ -78,6 +78,7 @@ impl App {
         }
         self.arm_capture = true;
         self.shoot_wait = 0;
+        self.shoot_rx = None;
         self.editor_hidden = false;
     }
 
@@ -93,7 +94,6 @@ impl App {
             return false;
         }
         match id {
-            crate::menu_bar::STATUS_WINDOW => self.caps.selection = 1,
             crate::menu_bar::STATUS_REGION => self.caps.selection = 0,
             crate::menu_bar::STATUS_SCROLL => self.caps.selection = 3,
             crate::menu_bar::STATUS_RECORD => {
@@ -148,6 +148,7 @@ impl App {
 
     pub(super) fn tick_armed_capture(&mut self, ctx: &egui::Context, dt: f32) {
         if !self.arm_capture {
+            self.shoot_rx = None;
             let busy = self.video_job.is_some() || self.scroll_job.is_some();
             if busy && self.editor_home.is_some() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(-12000.0, -12000.0)));
@@ -157,8 +158,8 @@ impl App {
                 if let Some(home) = self.editor_home.take() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(home));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-                    self.editor_hidden = false;
                 }
+                self.editor_hidden = false;
             }
             return;
         }
@@ -171,14 +172,15 @@ impl App {
             self.editor_home = ctx.input(|i| i.viewport().outer_rect).map(|r| r.min);
             ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(-12000.0, -12000.0)));
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
-            self.shoot_wait = 8;
+            // Milliseconds the window gets to leave the screen before the picture is taken.
+            self.shoot_wait = 90;
             self.editor_hidden = true;
             // An off-screen window stops redrawing, so a short burst of wakes
             // finishes the wait and takes the picture. It does not keep running.
             let wake = ctx.clone();
             std::thread::spawn(move || {
-                for _ in 0..12 {
-                    std::thread::sleep(std::time::Duration::from_millis(40));
+                for _ in 0..16 {
+                    std::thread::sleep(std::time::Duration::from_millis(16));
                     wake.request_repaint();
                 }
             });
@@ -187,11 +189,33 @@ impl App {
         ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(-12000.0, -12000.0)));
         ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
         if self.shoot_wait > 0 {
-            self.shoot_wait -= 1;
+            self.shoot_wait = self.shoot_wait.saturating_sub(((dt * 1000.0) as u32).max(1));
             return;
         }
-        let pixels_per_point = ctx.pixels_per_point();
-        match crate::capture::screen::capture_displays(self.cursor_mark, pixels_per_point) {
+        // The pictures and the window list are taken off the UI thread, so the
+        // frame that starts a capture does not freeze. Displays are taken side by
+        // side (capture::screen::capture_displays), the window list beside them.
+        if self.shoot_rx.is_none() {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let (cursor, ppp, pick) = (self.cursor_mark, ctx.pixels_per_point(), self.overlay.pick_window);
+            let wake = ctx.clone();
+            std::thread::spawn(move || {
+                let (grabs, windows) = std::thread::scope(|s| {
+                    let windows = s.spawn(move || if pick { crate::capture::screen::window_rects() } else { Vec::new() });
+                    (crate::capture::screen::capture_displays(cursor, ppp), windows.join().unwrap_or_default())
+                });
+                let _ = tx.send((grabs, windows));
+                wake.request_repaint();
+            });
+            self.shoot_rx = Some(rx);
+        }
+        let done = match self.shoot_rx.as_ref().map(|rx| rx.try_recv()) {
+            Some(Ok(done)) => done,
+            Some(Err(std::sync::mpsc::TryRecvError::Empty)) | None => return,
+            Some(Err(_)) => (Err("the capture stopped before it finished".to_string()), Vec::new()),
+        };
+        self.shoot_rx = None;
+        match done.0 {
             Ok(grabs) => {
                 self.overlay.grabs = grabs;
                 self.overlay.error.clear();
@@ -201,6 +225,7 @@ impl App {
                 self.overlay.error = err;
             }
         }
+        self.overlay.windows = done.1;
         self.overlay.texs.clear();
         self.overlay.open = true;
         self.arm_capture = false;
@@ -212,9 +237,6 @@ impl App {
         let Some(grab) = self.overlay.grabs.first().cloned() else {
             return;
         };
-        if self.overlay.pick_window {
-            self.overlay.windows = crate::capture::screen::window_rects();
-        }
         if self.overlay.mode == CaptureMode::Video {
             return;
         }

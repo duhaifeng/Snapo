@@ -22,7 +22,7 @@ pub struct Preset {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CapturePrefs {
-    /// 0 region, 1 window, 2 full screen, 3 scrolling, 4 fixed size.
+    /// 0 region (also takes the window under the pointer), 2 full screen, 3 scrolling, 4 fixed size.
     pub selection: u8,
     /// 0 none, 1 border, 2 shadow, 3 torn edge.
     pub effect: u8,
@@ -58,7 +58,6 @@ impl Default for CapturePrefs {
 impl CapturePrefs {
     pub fn selection_label(&self) -> &'static str {
         match self.selection {
-            1 => "Window",
             2 => "Full screen",
             3 => "Scrolling",
             4 => "Fixed size",
@@ -94,7 +93,12 @@ impl CapturePrefs {
 
     pub fn load() -> Self {
         let path = library::data_dir().join("capture.json");
-        std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        let mut prefs: Self = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        // The old separate Window mode is now part of Region.
+        if prefs.selection == 1 {
+            prefs.selection = 0;
+        }
+        prefs
     }
 
     pub fn save(&self) {
@@ -126,7 +130,7 @@ impl CapturePrefs {
 
     pub fn apply_preset(&mut self, index: usize) {
         let Some(p) = self.presets.get(index) else { return };
-        self.selection = p.selection;
+        self.selection = if p.selection == 1 { 0 } else { p.selection };
         self.effect = p.effect;
         self.share = p.share;
         self.preview = p.preview;

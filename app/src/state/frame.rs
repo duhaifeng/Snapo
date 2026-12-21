@@ -81,8 +81,14 @@ impl eframe::App for App {
         } else if self.video_job.is_some()
             || self.overlay.open
             || self.arm_capture
+            || self.editor_hidden
         {
             ctx.request_repaint();
+        }
+        // The editor waits off-screen until a frame brings it back (tick_armed_capture).
+        // A hidden window gets no redraw otherwise, so it would never return after a shot.
+        if self.editor_hidden {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
         }
         self.ensure_scroll_session(&ctx);
         self.tick_jobs(now);

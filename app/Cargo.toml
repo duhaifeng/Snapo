@@ -19,6 +19,12 @@ tray-icon = { version = "0.21.3", default-features = false }
 ab_glyph = "0.2.32"
 tiny-skia = { version = "0.11.4", default-features = false, features = ["std", "simd"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# The capture layer must cover the menu bar, which winit cannot ask for. Same versions as winit's.
+objc2 = "0.5.2"
+objc2-foundation = "0.2.2"
+objc2-app-kit = { version = "0.2.2", features = ["NSApplication", "NSResponder", "NSWindow", "NSScreen"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = "5.19"
 # The tray icon is an AppIndicator. GTK has to be initialised and pumped,

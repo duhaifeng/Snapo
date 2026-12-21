@@ -60,7 +60,6 @@ pub enum Key {
     ShotModeTip,
     RecordTip,
     ModeRegion,
-    ModeWindow,
     ModeScroll,
     ModeFull,
     ModeFixed,
@@ -106,7 +105,6 @@ pub fn text(lang: Lang, key: Key) -> &'static str {
 
 pub fn shot_mode(selection: u8) -> &'static str {
     let key = match selection {
-        1 => Key::ModeWindow,
         2 => Key::ModeFull,
         3 => Key::ModeScroll,
         4 => Key::ModeFixed,
@@ -233,7 +231,6 @@ fn en(key: Key) -> &'static str {
         Key::ShotModeTip => "Screenshot mode",
         Key::RecordTip => "Record the screen",
         Key::ModeRegion => "Region",
-        Key::ModeWindow => "Window",
         Key::ModeScroll => "Scrolling",
         Key::ModeFull => "Full screen screenshot",
         Key::ModeFixed => "Fixed size",
@@ -318,7 +315,6 @@ fn zh(key: Key) -> &'static str {
         Key::ShotModeTip => "切换默认截屏模式",
         Key::RecordTip => "录制屏幕",
         Key::ModeRegion => "区域",
-        Key::ModeWindow => "窗口",
         Key::ModeScroll => "滚动",
         Key::ModeFull => "全屏截屏",
         Key::ModeFixed => "固定尺寸",
@@ -356,7 +352,7 @@ fn zh(key: Key) -> &'static str {
 mod tests {
     use super::*;
 
-    const KEYS: [Key; 80] = [
+    const KEYS: [Key; 79] = [
         Key::File,
         Key::NewFromClipboard,
         Key::New,
@@ -406,7 +402,6 @@ mod tests {
         Key::ShotModeTip,
         Key::RecordTip,
         Key::ModeRegion,
-        Key::ModeWindow,
         Key::ModeScroll,
         Key::ModeFull,
         Key::ModeFixed,
