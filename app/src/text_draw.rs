@@ -129,6 +129,41 @@ pub fn grow_box(mark: &mut crate::model::Mark) {
     }
 }
 
+/// Top-left of a text block: flush with the left of `rect`, centered on its height.
+pub fn block_origin(rect: [f32; 4], block_h: f32) -> (f32, f32) {
+    (rect[0], rect[1] + (rect[3] - block_h).max(0.0) * 0.5)
+}
+
+/// Where to put `image` so its painted glyphs, not the line box, sit on the
+/// vertical center of `rect`. CJK faces carry a large line gap under the
+/// characters; centering that empty gap lifts the characters off the midline.
+pub fn placed_origin(rect: [f32; 4], image: &RgbaImage) -> (f32, f32) {
+    let Some((top, bottom)) = ink_span(image) else {
+        return block_origin(rect, image.height() as f32);
+    };
+    let mid = (top + bottom) * 0.5;
+    (rect[0], rect[1] + rect[3] * 0.5 - mid)
+}
+
+/// Inclusive top and exclusive bottom of pixels that actually carry ink.
+fn ink_span(image: &RgbaImage) -> Option<(f32, f32)> {
+    let width = image.width();
+    if width == 0 {
+        return None;
+    }
+    let mut top = u32::MAX;
+    let mut bottom = 0u32;
+    for (i, px) in image.pixels().enumerate() {
+        if px.0[3] <= 20 {
+            continue;
+        }
+        let y = (i as u32) / width;
+        top = top.min(y);
+        bottom = bottom.max(y + 1);
+    }
+    (top < bottom).then_some((top as f32, bottom as f32))
+}
+
 /// Rasterise `text`. `ink` is the glyph colour. `max_width` wraps lines.
 pub fn layout(text: &str, style: &Style, max_width: f32, ink: [u8; 4]) -> Laid {
     let size = style.font_size.max(8.0);
@@ -348,5 +383,24 @@ mod tests {
         let ink = laid.image.pixels().filter(|p| p.0[3] > 20).count();
         assert!(cjk_for_ui().is_some(), "a system font that can draw 中文");
         assert!(ink > 10, "Chinese characters are drawn, not skipped");
+    }
+
+    #[test]
+    fn latin_and_cjk_share_the_vertical_center() {
+        let center = 24.0;
+        for sample in ["Ag", "中文"] {
+            let laid = layout(sample, &style(24.0), 400.0, [0, 0, 0, 255]);
+            let (_, y) = placed_origin([0.0, 0.0, 200.0, 48.0], &laid.image);
+            let (top, bottom) = ink_span(&laid.image).expect("glyphs");
+            let mid = y + (top + bottom) * 0.5;
+            assert!((mid - center).abs() < 0.6, "{sample} ink mid {mid} left the box center");
+        }
+    }
+
+    #[test]
+    fn a_short_line_sits_on_the_box_center() {
+        let (x, y) = block_origin([10.0, 20.0, 200.0, 80.0], 20.0);
+        assert_eq!(x, 10.0);
+        assert_eq!(y, 50.0);
     }
 }

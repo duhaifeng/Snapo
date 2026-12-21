@@ -63,7 +63,9 @@ pub fn stamp(image: &mut RgbaImage, mark: &Mark) {
     let inner = (w - 16.0).max(20.0);
     let laid = text_draw::layout(text, &mark.style, inner, mark.style.text_rgba);
     let dx = x + (w - laid.image.width() as f32) * 0.5;
-    let dy = y + (h - laid.image.height() as f32) * 0.5;
+    // Center the painted glyphs, not the line box. The CJK face leaves a large
+    // gap under the characters, which otherwise lifts them off the balloon's midline.
+    let (_, dy) = text_draw::placed_origin([x, y, w, h], &laid.image);
     text_draw::blit(image, dx.round() as i32, dy.round() as i32, &laid.image);
 }
 

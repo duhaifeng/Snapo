@@ -30,7 +30,8 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        // Do not leave a recorder running after the window is gone.
+        // Do not leave a recorder or scroll stream running after the window is gone.
+        self.scroll_job = None;
         if let Some(child) = self.video_job.as_ref().and_then(|job| job.child.as_ref()) {
             crate::capture::screen::interrupt_movie(child);
         }
@@ -69,13 +70,17 @@ impl eframe::App for App {
             .is_some_and(|job| matches!(job.flow.phase, crate::video_edit::Phase::Recording | crate::video_edit::Phase::Paused));
         if taking || self.video_seal.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(60));
-        } else if self.scroll_job.is_some()
-            || self.video_job.is_some()
+        } else if self.scroll_job.is_some() {
+            // The worker thread captures frames and wakes us on changes; keep a
+            // light fallback poll so Done/Cancel and completion always render.
+            ctx.request_repaint_after(std::time::Duration::from_millis(80));
+        } else if self.video_job.is_some()
             || self.overlay.open
             || self.arm_capture
         {
             ctx.request_repaint();
         }
+        self.ensure_scroll_session(&ctx);
         self.tick_jobs(now);
         crate::ui::show(self, ui);
         self.finish_overlay_result();

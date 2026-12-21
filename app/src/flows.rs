@@ -442,6 +442,19 @@ fn the_screenshot_button_uses_the_saved_mode() {
 }
 
 #[test]
+fn the_settings_button_opens_the_panel() {
+    let (ctx, mut app, mut clock) = fresh();
+    click(&ctx, &mut app, &mut clock, Pos2::new(1146.0, 17.0));
+    assert!(app.settings_open, "the gear opens settings");
+    app.shortcut_edit = Some("shot".into());
+    key_press(&ctx, &mut app, &mut clock, Key::J, true, false);
+    assert!(app.shortcut_edit.is_none());
+    let shot = app.keys.get("shot");
+    assert!(shot.command && !shot.shift && shot.key == "J");
+    assert_eq!(crate::brand::VERSION, "0.1.0");
+}
+
+#[test]
 fn global_hotkey_reports_the_platform_result() {
     let mut app = App::for_test();
     crate::menu_bar::install(&mut app);
@@ -512,6 +525,80 @@ fn capture_crops_the_picture_taken_before_the_overlay() {
     let canvas_h = 699.0 - 34.0 - 57.0 - 1.0 - 44.0 - 115.0;
     let expect = f32::min((canvas_w as f32 - 24.0) / 120.0, (canvas_h as f32 - 24.0) / 60.0);
     assert!((app.zoom - expect).abs() < 0.01, "a new capture fills the editor, zoom {} vs {}", app.zoom, expect);
+}
+
+fn scroll_selection(app: &mut App) {
+    app.capture_mode = CaptureMode::Scroll;
+    app.begin_capture();
+    let mut image = image::RgbaImage::new(400, 200);
+    for y in 20..80 {
+        for x in 40..160 {
+            image.put_pixel(x, y, Rgba([240, 220, 30, 255]));
+        }
+    }
+    app.receive_shot(vec![crate::capture::screen::DisplayGrab {
+        index: 1,
+        origin: [0.0, 0.0],
+        size_pts: [200.0, 100.0],
+        image: std::sync::Arc::new(image),
+    }]);
+    app.overlay.mode = CaptureMode::Scroll;
+    app.overlay.selection = Some([40.0, 20.0, 120.0, 60.0]);
+    app.accept_overlay_selection();
+}
+
+#[test]
+fn a_scrolling_capture_waits_for_the_user_and_finishes_on_done() {
+    let mut app = App::for_test();
+    let before = app.image.dimensions();
+    scroll_selection(&mut app);
+    let job = app.scroll_job.as_ref().expect("the selection starts a job that waits for the user");
+    assert_eq!(job.points, [20.0, 10.0, 60.0, 30.0], "the bar and frame use screen points");
+    assert_eq!(job.frames, 1);
+    assert!(job.session.is_none(), "no capture worker starts until a UI context is attached");
+    assert_eq!(app.image.dimensions(), before, "no picture is opened before Done");
+    app.scroll_job.as_mut().unwrap().finish = true;
+    app.tick_jobs(1.0);
+    assert!(app.scroll_job.is_none());
+    assert_eq!(app.image.dimensions(), (120, 60), "Done opens what was selected");
+}
+
+#[test]
+fn escape_cancels_the_screenshot_overlay() {
+    let (ctx, mut app, mut clock) = fresh();
+    app.overlay.open = true;
+    app.overlay.selection = Some([10.0, 10.0, 40.0, 40.0]);
+    key_press(&ctx, &mut app, &mut clock, Key::Escape, false, false);
+    assert!(!app.overlay.open, "esc leaves the screenshot");
+    assert!(app.overlay.result.is_none(), "esc does not keep the selection");
+}
+
+#[test]
+fn cancelling_a_scrolling_capture_opens_nothing() {
+    let mut app = App::for_test();
+    scroll_selection(&mut app);
+    app.scroll_job.as_mut().unwrap().cancel = true;
+    app.tick_jobs(1.0);
+    assert!(app.scroll_job.is_none());
+    assert_ne!(app.image.dimensions(), (120, 60));
+}
+
+#[test]
+fn tall_document_is_split_into_tiles_under_gpu_limit() {
+    let ctx = Context::default();
+    let max_side = ctx.input(|i| i.max_texture_side) as u32;
+    let tall = image::RgbaImage::new(160, 20_000);
+    let mut app = App::for_test();
+    app.replace_image(tall, Some("tall".into()), 2);
+    app.ensure_tex(&ctx);
+    assert!(app.tex.len() >= 5, "tall document must be split into multiple tiles, got {}", app.tex.len());
+    for tile in &app.tex {
+        assert!(tile.w <= max_side && tile.h <= max_side);
+    }
+    let total_h: u32 = app.tex.iter().map(|t| t.h).sum();
+    assert_eq!(total_h, 20_000);
+    let thumb = crate::state::downsample_color(&app.image, 512);
+    assert!(thumb.size[0] <= 512 && thumb.size[1] <= 512);
 }
 
 #[test]
@@ -638,11 +725,43 @@ fn callout_is_a_light_balloon_and_export_matches() {
         }
     }
     assert!(ink > 50, "the balloon paints pixels");
-    click(&ctx, &mut app, &mut clock, Pos2::new(570.0, 54.0));
+    click(&ctx, &mut app, &mut clock, Pos2::new(546.0, 54.0));
     drag(&ctx, &mut app, &mut clock, at(40.0, 40.0), at(140.0, 120.0));
     let shape = app.marks.last().unwrap();
     assert_eq!(shape.style.fill[3], 0, "a new shape is an outline");
     assert!((shape.style.width - crate::paint::RECT_STROKE).abs() < 0.1);
+}
+
+#[test]
+fn callout_uses_the_chosen_color_and_font() {
+    let (ctx, mut app, mut clock) = fresh();
+    click(&ctx, &mut app, &mut clock, Pos2::new(521.0, 54.0));
+    assert_eq!(app.tool, Tool::Callout);
+    app.style.rgba = [0, 128, 64, 255];
+    app.style.font_size = 36.0;
+    app.style.font_family = 1;
+    drag(&ctx, &mut app, &mut clock, at(120.0, 80.0), at(320.0, 200.0));
+    let mark = &app.marks[0];
+    assert_eq!(mark.style.rgba, [0, 128, 64, 255], "the outline is the chosen colour");
+    assert_eq!(mark.style.text_rgba, [0, 128, 64, 255], "the letters are the chosen colour");
+    assert_eq!(mark.style.font_size, 36.0, "the chosen font size is kept");
+    assert_eq!(mark.style.font_family, 1, "the chosen typeface is kept");
+    assert!(mark.style.fill[3] > 200, "the balloon stays filled");
+    assert!(mark.style.fill[0] < 250 && mark.style.fill[1] < 250, "the fill is a tint, not a white box");
+    if let MarkKind::Callout { text, .. } = &mut app.marks[0].kind {
+        *text = "Hi".into();
+    }
+    let (_, ras) = crate::balloon::raster(&app.marks[0]);
+    let green = ras.pixels().filter(|p| p.0[1] > 90 && p.0[1] < 170 && p.0[0] < 40 && p.0[3] > 180).count();
+    assert!(green > 8, "the drawn letters are green, not black");
+    app.style.font_size = 48.0;
+    app.restyle_selected();
+    assert_eq!(app.marks[0].style.font_size, 48.0, "the font slider changes a callout");
+    app.set_ink([20, 40, 200, 255]);
+    assert_eq!(app.marks[0].style.text_rgba, [20, 40, 200, 255]);
+    assert_eq!(app.marks[0].style.rgba, [20, 40, 200, 255]);
+    assert_eq!(app.marks[0].style.font_size, 48.0, "a new colour keeps the font");
+    assert!(app.marks[0].style.fill[2] > app.marks[0].style.fill[0], "the fill follows the new colour");
 }
 
 #[test]
@@ -858,4 +977,44 @@ fn font_row_changes_the_selected_text() {
     let big = app.flat().pixels().filter(|p| p.0[3] > 20).count();
     assert!(size > 40.0, "the font row sets the letter size, got {size}");
     assert!(big > small, "larger letters leave more ink, {small} -> {big}");
+}
+
+#[test]
+fn move_tool_drags_a_callout_body() {
+    let (ctx, mut app, mut clock) = fresh();
+    app.tool = Tool::Move;
+    app.marks.push(crate::model::Mark::make(
+        1,
+        MarkKind::Callout {
+            rect: [200.0, 150.0, 180.0, 100.0],
+            tail: [236.0, 278.0],
+            text: "Hi".into(),
+        },
+        crate::model::Style::default(),
+    ));
+    app.selected = vec![1];
+    app.next_id = 2;
+    // Still open for typing, which used to cover the balloon and swallow the drag.
+    app.editing = Some(1);
+    app.edit_text = "Hi".into();
+    drag(&ctx, &mut app, &mut clock, at(290.0, 200.0), at(390.0, 280.0));
+    let MarkKind::Callout { rect, tail, text } = app.marks[0].kind.clone() else {
+        panic!("callout");
+    };
+    assert_eq!(text, "Hi");
+    assert!((rect[2] - 180.0).abs() < 1.0, "width stays put, got {rect:?}");
+    assert!((rect[3] - 100.0).abs() < 1.0, "height stays put, got {rect:?}");
+    assert!(rect[0] > 240.0 && rect[1] > 180.0, "the balloon moves, got {rect:?}");
+    let dx = rect[0] - 200.0;
+    let dy = rect[1] - 150.0;
+    assert!((tail[0] - (236.0 + dx)).abs() < 1.0 && (tail[1] - (278.0 + dy)).abs() < 1.0, "the tail moves with the body, got {tail:?}");
+
+    let corner = at(rect[0] + rect[2], rect[1] + rect[3]);
+    let grown = at(rect[0] + rect[2] + 70.0, rect[1] + rect[3] + 40.0);
+    drag(&ctx, &mut app, &mut clock, corner, grown);
+    let MarkKind::Callout { rect: sized, .. } = &app.marks[0].kind else {
+        panic!("callout");
+    };
+    assert!(sized[2] > rect[2] + 20.0, "the corner handle still changes the width, {rect:?} -> {sized:?}");
+    assert!(sized[3] > rect[3] + 10.0, "the corner handle still changes the height, {rect:?} -> {sized:?}");
 }

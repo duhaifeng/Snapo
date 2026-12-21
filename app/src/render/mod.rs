@@ -28,8 +28,11 @@ fn draw_mark_body(image: &mut RgbaImage, mark: &Mark) {
     match &mark.kind {
         MarkKind::Arrow { a, b, bend } => draw_arrow(image, *a, *b, *bend, mark, color),
         MarkKind::Text { rect, text } => {
-            let laid = crate::text_draw::layout(text, &mark.style, rect[2].max(8.0), color);
-            crate::text_draw::blit(image, rect[0].round() as i32, rect[1].round() as i32, &laid.image);
+            let mut style = mark.style.clone();
+            style.align = 0;
+            let laid = crate::text_draw::layout(text, &style, rect[2].max(8.0), color);
+            let (x, y) = crate::text_draw::placed_origin(*rect, &laid.image);
+            crate::text_draw::blit(image, x.round() as i32, y.round() as i32, &laid.image);
         }
         MarkKind::Callout { .. } => {
             crate::balloon::stamp(image, mark);

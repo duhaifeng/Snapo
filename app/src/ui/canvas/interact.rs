@@ -69,7 +69,10 @@ fn interact(app: &mut App, ui: &mut egui::Ui, canvas: Rect, view: &View) {
 
     if response.drag_started() {
         app.popup = crate::state::Popup::None;
-        if let Some((id, handle, origin)) = mark_handle_hit(app, view, pointer) {
+        // Decide from where the button went down. The drag is only recognised
+        // after the pointer has already moved, and that point can sit on a handle.
+        let aim = ui.input(|i| i.pointer.press_origin()).unwrap_or(pointer);
+        if let Some((id, handle, origin)) = mark_handle_hit(app, view, aim) {
             app.push_undo();
             app.drag = Some(Drag::ResizeMark { id, handle, origin });
             return;

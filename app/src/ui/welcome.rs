@@ -22,7 +22,7 @@ pub fn show(app: &mut App, ui: &egui::Ui, p: &Painter, canvas: Rect) {
     let picture = c - vec2(0.0, 72.0);
     illustration(p, picture);
     p.text(c + vec2(0.0, 16.0), Align2::CENTER_CENTER, "Start with a capture", ui::strong(25.0), ui::text_strong());
-    let shortcut = if cfg!(target_os = "macos") { "Cmd + Shift + S" } else { "Ctrl + Shift + S" };
+    let shortcut = app.keys.get("shot").label();
     p.text(c + vec2(0.0, 46.0), Align2::CENTER_CENTER, format!("Press {shortcut} or paste an image from the clipboard"),
         FontId::proportional(14.0), ui::label());
 

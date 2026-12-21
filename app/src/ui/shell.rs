@@ -88,7 +88,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     draw_popups(app, ui);
     crate::ui::overlay::show(app, ui);
     crate::ui::video_chrome::show(app, ui);
-    scroll_bar(app, ui, screen);
+    crate::ui::video_chrome::show_scroll(app, ui);
     window_frame(ui, screen, maximized || fullscreen);
 
     if app.opened_popup {
@@ -181,13 +181,16 @@ fn draw_title(app: &mut App, ui: &mut egui::Ui, title: Rect) {
 
     let theme = Rect::from_center_size(Pos2::new(right - 13.0, title.center().y), Vec2::splat(26.0));
     let hit = ui.interact(theme, Id::unique("appearance"), Sense::click());
-    ax_button(&hit, "Appearance");
-    ui::control(p, theme, &hit, app.popup == Popup::Theme);
+    ax_button(&hit, crate::i18n::t(crate::i18n::Key::Settings));
+    ui::control(p, theme, &hit, app.settings_open);
     icons::gear(p, theme.shrink(4.0), ui::label());
     if hit.clicked() {
-        app.open_popup(Popup::Theme, theme);
+        app.settings_open = !app.settings_open;
+        app.settings_latch = app.settings_open;
+        app.shortcut_edit = None;
+        app.popup = Popup::None;
     }
-    hit.on_hover_text(format!("Appearance · {}", app.theme_name));
+    hit.on_hover_text(crate::i18n::t(crate::i18n::Key::Settings));
     let drag = Rect::from_min_max(Pos2::new(left, title.top()), Pos2::new(theme.left() - 4.0, title.bottom()));
     let drag_resp = ui.interact(drag, Id::unique("title-drag"), Sense::click_and_drag());
     ax_label(&drag_resp, &app.doc_name);
@@ -251,3 +254,4 @@ fn window_frame(ui: &mut egui::Ui, screen: Rect, square: bool) {
 include!("shell/toolbar.rs");
 include!("shell/panel.rs");
 include!("shell/popups.rs");
+include!("shell/settings.rs");

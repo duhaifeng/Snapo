@@ -22,16 +22,29 @@ pub fn install(app: &mut App) {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
     let menu = std::panic::catch_unwind(install_menu);
-    let hotkey = std::panic::catch_unwind(register_hotkey);
+    let chord = app.keys.get("shot");
+    let hotkey = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| register_hotkey(&chord)));
     std::panic::set_hook(previous);
     if menu.is_err() {
         app.toast("The system menu could not be installed on this thread.");
     }
-    app.hotkey_note = match hotkey {
-        Ok(Ok(())) => "System shortcut Cmd/Ctrl Shift S is registered.".into(),
-        Ok(Err(err)) => format!("macOS is blocking the global shortcut ({err}). Open System Settings, Privacy & Security, Accessibility, allow Snapo, then restart."),
-        Err(_) => "macOS is blocking the global shortcut. Open System Settings, Privacy & Security, Accessibility, allow Snapo, then restart.".into(),
-    };
+    app.hotkey_note = hotkey_note(&chord, hotkey);
+}
+
+pub fn sync_shot_hotkey(chord: &crate::shortcuts::Chord) -> String {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
+    let hotkey = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| register_hotkey(chord)));
+    std::panic::set_hook(previous);
+    hotkey_note(chord, hotkey)
+}
+
+fn hotkey_note(chord: &crate::shortcuts::Chord, hotkey: std::thread::Result<Result<(), String>>) -> String {
+    match hotkey {
+        Ok(Ok(())) => format!("System shortcut {} is registered.", chord.label()),
+        Ok(Err(err)) => format!("Global shortcut unavailable ({err})."),
+        Err(_) => "Global shortcut unavailable.".into(),
+    }
 }
 
 pub fn poll(app: &mut App, ctx: &egui::Context) {
@@ -136,17 +149,30 @@ fn install_menu() {
     std::mem::forget(menu);
 }
 
-fn register_hotkey() -> Result<(), String> {
-    use global_hotkey::hotkey::{Code as HotCode, HotKey, Modifiers as HotMods};
+fn register_hotkey(chord: &crate::shortcuts::Chord) -> Result<(), String> {
     use global_hotkey::GlobalHotKeyManager;
-    let manager = GlobalHotKeyManager::new().map_err(|err| err.to_string())?;
-    let hotkey = HotKey::new(Some(HotMods::META | HotMods::SHIFT), HotCode::KeyS);
+    let hotkey = chord.to_global()?;
+    let manager = if let Some(manager) = MANAGER.get() {
+        manager
+    } else {
+        let created = GlobalHotKeyManager::new().map_err(|err| err.to_string())?;
+        let _ = MANAGER.set(created);
+        MANAGER.get().ok_or_else(|| "Global shortcut unavailable.".to_string())?
+    };
+    let mut current = CURRENT.lock().map_err(|err| err.to_string())?;
+    if let Some(prev) = *current {
+        if prev == hotkey {
+            return Ok(());
+        }
+        let _ = manager.unregister(prev);
+    }
     manager.register(hotkey).map_err(|err| err.to_string())?;
-    let _ = MANAGER.set(manager);
+    *current = Some(hotkey);
     Ok(())
 }
 
 static MANAGER: OnceLock<global_hotkey::GlobalHotKeyManager> = OnceLock::new();
+static CURRENT: Mutex<Option<global_hotkey::hotkey::HotKey>> = Mutex::new(None);
 static MENU_QUEUE: Mutex<VecDeque<MenuEvent>> = Mutex::new(VecDeque::new());
 static MENU_HANDLER: AtomicBool = AtomicBool::new(false);
 static TRAY_ON: AtomicBool = AtomicBool::new(false);

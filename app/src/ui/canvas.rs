@@ -77,12 +77,22 @@ pub(super) fn is_start(app: &App) -> bool {
 pub fn show(app: &mut App, ui: &mut egui::Ui, canvas: Rect) {
     if app.fit_pending {
         let margin = 12.0;
-        let w = app.image.width() as f32;
-        let h = app.image.height() as f32;
+        let w = app.image.width().max(1) as f32;
+        let h = app.image.height().max(1) as f32;
         let avail_w = (canvas.width() - margin * 2.0).max(40.0);
         let avail_h = (canvas.height() - margin * 2.0).max(40.0);
-        app.zoom = (avail_w / w).min(avail_h / h).clamp(0.1, 8.0);
-        app.pan = Vec2::ZERO;
+        let fit_w = avail_w / w;
+        let fit_h = avail_h / h;
+        if h > w * 2.5 && fit_w > fit_h * 1.5 {
+            // Very tall scrolling captures: fit to width and start at the top
+            // instead of shrinking the whole page into a tiny sliver.
+            app.zoom = fit_w.clamp(0.1, 1.0);
+            let scaled_h = h * app.zoom;
+            app.pan = Vec2::new(0.0, ((scaled_h - canvas.height()) * 0.5 + margin).max(0.0));
+        } else {
+            app.zoom = fit_w.min(fit_h).clamp(0.1, 8.0);
+            app.pan = Vec2::ZERO;
+        }
         app.fit_pending = false;
     }
     clamp_pan(app, canvas);
@@ -105,10 +115,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, canvas: Rect) {
     app.ensure_tex(ui.ctx());
     ui::shadow(&painter, view.image, 0);
     checker(&painter, view.image, view.zoom);
-    if let Some(tex) = &app.tex {
+    let visible = canvas.expand(2.0);
+    for tile in &app.tex {
+        let rect = view.rect_screen([tile.x as f32, tile.y as f32, tile.w as f32, tile.h as f32]);
+        if !rect.intersects(visible) {
+            continue;
+        }
         painter.image(
-            tex.id(),
-            view.image,
+            tile.handle.id(),
+            rect,
             Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
             Color32::WHITE,
         );
@@ -126,8 +141,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, canvas: Rect) {
             continue;
         }
         // The text field draws the glyphs while editing. The raster would sit
-        // under it as a second, different copy.
-        if app.editing == Some(mark.id) {
+        // under it as a second, different copy. Move hides that field so the
+        // balloon can be dragged, and the letters have to stay on the balloon.
+        let typing = app.editing == Some(mark.id)
+            && !(app.tool == Tool::Move && matches!(mark.kind, MarkKind::Callout { .. }));
+        if typing {
             match &mark.kind {
                 MarkKind::Text { .. } => continue,
                 MarkKind::Callout { .. } => {
@@ -228,8 +246,9 @@ fn paint_effects(app: &mut App, painter: &egui::Painter, view: &View, ctx: &egui
         let stale = app.effect_cache.get(&id).map(|(s, _)| *s != sig).unwrap_or(true);
         if stale {
             if let Some((patch, _)) = crate::fx::patch(&app.image, &kind, color) {
-                let size = [patch.width() as usize, patch.height() as usize];
-                let image = egui::ColorImage::from_rgba_unmultiplied(size, patch.as_raw());
+                let raw_max = ctx.input(|i| i.max_texture_side) as u32;
+                let max_side = if raw_max == 0 { 2048 } else { raw_max };
+                let image = crate::state::downsample_color(&patch, max_side);
                 let tex = ctx.load_texture(format!("fx-{id}"), image, egui::TextureOptions::LINEAR);
                 app.effect_cache.insert(id, (sig, tex));
             }
@@ -264,10 +283,9 @@ fn paint_raster(painter: &egui::Painter, view: &View, ctx: &egui::Context, key: 
     if image.width() == 0 || image.height() == 0 {
         return;
     }
-    let color = egui::ColorImage::from_rgba_unmultiplied(
-        [image.width() as usize, image.height() as usize],
-        image.as_raw(),
-    );
+    let raw_max = ctx.input(|i| i.max_texture_side) as u32;
+    let max_side = if raw_max == 0 { 2048 } else { raw_max };
+    let color = crate::state::downsample_color(image, max_side);
     let tex = ctx.load_texture(key, color, egui::TextureOptions::LINEAR);
     let rect = Rect::from_min_size(
         view.to_screen(origin),
@@ -318,8 +336,11 @@ fn paint_mark(painter: &egui::Painter, view: &View, ctx: &egui::Context, mark: &
             }
         }
         MarkKind::Text { rect, text } => {
-            let laid = crate::text_draw::layout(text, &mark.style, rect[2].max(8.0), ink);
-            paint_raster(painter, view, ctx, &format!("glyph-{}", mark.id), [rect[0], rect[1]], &laid.image);
+            let mut style = mark.style.clone();
+            style.align = 0;
+            let laid = crate::text_draw::layout(text, &style, rect[2].max(8.0), ink);
+            let (x, y) = crate::text_draw::placed_origin(*rect, &laid.image);
+            paint_raster(painter, view, ctx, &format!("glyph-{}", mark.id), [x, y], &laid.image);
         }
         MarkKind::Highlight { rect } => {
             let mut fill = color;
@@ -387,39 +408,129 @@ fn dashed_rect(painter: &egui::Painter, rect: Rect, color: Color32) {
     }
 }
 
+/// How far to move a line-box-centered field so the glyph ink is centered instead.
+fn editor_ink_shift(ui: &egui::Ui, text: &str, font: egui::FontId, color: Color32, wrap: f32, halign: egui::Align) -> f32 {
+    if text.chars().all(char::is_whitespace) {
+        return 0.0;
+    }
+    let galley = editor_galley(ui, text, font, color, wrap, halign);
+    let mesh = galley.mesh_bounds;
+    if mesh.height() <= 0.0 {
+        return 0.0;
+    }
+    galley.rect.center().y - mesh.center().y
+}
+
+fn editor_galley(ui: &egui::Ui, text: &str, font: egui::FontId, color: Color32, wrap: f32, halign: egui::Align) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple(text.to_owned(), font, color, wrap.max(8.0));
+    job.halign = halign;
+    let galley = ui.fonts_mut(|f| f.layout_job(job));
+    // The font cache owns this galley. Clone before editing so the next frame
+    // does not apply the baseline nudge a second time.
+    let mut galley = (*galley).clone();
+    raise_latin_to_cjk_baseline(&mut galley);
+    std::sync::Arc::new(galley)
+}
+
+/// egui draws a fallback CJK face above the Latin baseline. Lift Latin so the
+/// two scripts share the line the committed raster already uses.
+fn raise_latin_to_cjk_baseline(galley: &mut egui::Galley) {
+    for placed in &mut galley.rows {
+        let row = std::sync::Arc::make_mut(&mut placed.row);
+        let cjk_y = row.glyphs.iter().find(|g| is_cjk_face(g.font_face_height, g.font_height)).map(|g| g.pos.y);
+        let latin_y = row
+            .glyphs
+            .iter()
+            .find(|g| !is_cjk_face(g.font_face_height, g.font_height) && !g.chr.is_whitespace())
+            .map(|g| g.pos.y);
+        let Some(delta) = cjk_y.zip(latin_y).map(|(cjk, latin)| latin - cjk) else {
+            continue;
+        };
+        if delta.abs() < 0.5 {
+            continue;
+        }
+        for glyph in &mut row.glyphs {
+            if is_cjk_face(glyph.font_face_height, glyph.font_height) {
+                continue;
+            }
+            glyph.pos.y -= delta;
+            if glyph.uv_rect.is_nothing() {
+                continue;
+            }
+            let start = glyph.first_vertex as usize;
+            let verts = &mut row.visuals.mesh.vertices;
+            let end = (start + 4).min(verts.len());
+            if start < end {
+                for vert in &mut verts[start..end] {
+                    vert.pos.y -= delta;
+                }
+            }
+        }
+        row.visuals.mesh_bounds = row.visuals.mesh.calc_bounds();
+    }
+    let mut bounds = egui::Rect::NOTHING;
+    for placed in &galley.rows {
+        bounds |= placed.visuals.mesh_bounds.translate(placed.pos.to_vec2());
+    }
+    galley.mesh_bounds = bounds;
+}
+
+fn is_cjk_face(face_height: f32, font_height: f32) -> bool {
+    face_height > font_height + 0.5
+}
+
 fn inline_text(app: &mut App, ui: &mut egui::Ui, view: &View, canvas: Rect) {
     let Some(id) = app.editing else {
         return;
     };
-    let Some((rect, ink, mark_size)) = app.marks.iter().find(|m| m.id == id).and_then(|m| match &m.kind {
-        MarkKind::Text { rect, .. } | MarkKind::Callout { rect, .. } => {
-            let ink = crate::paint::with_alpha(m.style.rgba, m.style.opacity);
-            Some((*rect, ink, m.style.font_size))
+    // The field covers the balloon and would eat the drag. Move repositions it.
+    if app.tool == Tool::Move
+        && app.marks.iter().any(|m| m.id == id && matches!(m.kind, MarkKind::Callout { .. }))
+    {
+        return;
+    }
+    let Some((rect, ink, mark_size, family, callout)) = app.marks.iter().find(|m| m.id == id).and_then(|m| {
+        let ink_of = |rgba: [u8; 4]| crate::paint::with_alpha(rgba, m.style.opacity);
+        match &m.kind {
+            MarkKind::Text { rect, .. } => Some((*rect, ink_of(m.style.rgba), m.style.font_size, m.style.font_family, false)),
+            MarkKind::Callout { rect, .. } => Some((*rect, ink_of(m.style.text_rgba), m.style.font_size, m.style.font_family, true)),
+            _ => None,
         }
-        _ => None,
     }) else {
         return;
     };
     let screen = view.rect_screen(rect);
     let mut text = app.edit_text.clone();
     let color = Color32::from_rgba_unmultiplied(ink[0], ink[1], ink[2], ink[3]);
-    let font_id = egui::FontId::proportional((mark_size * view.zoom).max(1.0));
+    let face = if family == 1 {
+        egui::FontFamily::Monospace
+    } else {
+        egui::FontFamily::Proportional
+    };
+    let font_id = egui::FontId::new((mark_size * view.zoom).max(1.0), face);
+    // The field centers its line box. CJK ink sits above that box, so drop the
+    // field until the glyphs land on the frame's midline. Callouts stay centered
+    // across the balloon; text boxes stay flush left.
+    let halign = if callout { egui::Align::Center } else { egui::Align::LEFT };
+    let shift_y = editor_ink_shift(ui, &text, font_id.clone(), color, screen.width(), halign);
     egui::Area::new(Id::unique(("inline-text", id)))
         .order(egui::Order::Foreground)
-        .fixed_pos(screen.min)
+        .fixed_pos(screen.min + Vec2::new(0.0, shift_y))
         .constrain(false)
         .show(ui.ctx(), |ui| {
             ui.set_clip_rect(canvas);
+            let placed = if callout { egui::Align2::CENTER_CENTER } else { egui::Align2::LEFT_CENTER };
             let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap: f32| {
-                let job = egui::text::LayoutJob::simple(buf.as_str().to_owned(), font_id.clone(), color, wrap);
-                ui.fonts_mut(|f| f.layout_job(job))
+                editor_galley(ui, buf.as_str(), font_id.clone(), color, wrap, halign)
             };
             let resp = ui.add(
                 egui::TextEdit::multiline(&mut text)
                     .id(Id::unique(("inline-edit", id)))
                     .frame(egui::Frame::NONE)
                     .desired_width(screen.width().max(8.0))
+                    .desired_rows(1)
                     .min_size(Vec2::new(screen.width().max(8.0), screen.height().max(8.0)))
+                    .align(placed)
                     .layouter(&mut layouter),
             );
             // Requesting focus every frame cancels an IME composition, so Chinese never arrives.
@@ -475,4 +586,31 @@ pub fn commit_crop_like(app: &mut App) {
     } else {
         "Cut that region out."
     });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn latin_shares_the_cjk_baseline_while_editing() {
+        let ctx = egui::Context::default();
+        crate::ui::icons::install(&ctx);
+        let mut input = egui::RawInput::default();
+        input.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0)));
+        let mut output = ctx.run_ui(input, |ui| {
+            let galley = super::editor_galley(
+                ui,
+                "我是ad",
+                egui::FontId::proportional(24.0),
+                egui::Color32::WHITE,
+                200.0,
+                egui::Align::LEFT,
+            );
+            let row = &galley.rows[0];
+            let baseline = |ch: char| row.glyphs.iter().find(|g| g.chr == ch).expect("glyph").pos.y;
+            let zh = baseline('我');
+            let en = baseline('a');
+            assert!((zh - en).abs() < 0.6, "我 baseline {zh}, a baseline {en}");
+        });
+        output.textures_delta.clear();
+    }
 }

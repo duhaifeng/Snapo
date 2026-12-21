@@ -17,6 +17,32 @@ use egui::Color32;
 // One palette, dark or light. Every screen reads these functions, so a
 // widget cannot invent its own colour.
 static LIGHT: AtomicBool = AtomicBool::new(false);
+static ACCENT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub struct Accent {
+    pub rgb: [u8; 3],
+    pub deep: [u8; 3],
+    pub soft_dark: [u8; 3],
+    pub soft_light: [u8; 3],
+}
+
+pub const ACCENTS: [Accent; 6] = [
+    Accent { rgb: [99, 94, 236], deep: [79, 72, 211], soft_dark: [170, 166, 255], soft_light: [79, 70, 203] },
+    Accent { rgb: [0, 122, 255], deep: [0, 96, 214], soft_dark: [150, 196, 255], soft_light: [0, 90, 200] },
+    Accent { rgb: [0, 168, 150], deep: [0, 130, 116], soft_dark: [140, 220, 210], soft_light: [0, 120, 108] },
+    Accent { rgb: [46, 160, 67], deep: [30, 122, 48], soft_dark: [150, 210, 160], soft_light: [30, 120, 50] },
+    Accent { rgb: [255, 149, 0], deep: [214, 120, 0], soft_dark: [255, 196, 120], soft_light: [180, 90, 0] },
+    Accent { rgb: [236, 74, 95], deep: [196, 48, 70], soft_dark: [255, 160, 170], soft_light: [180, 40, 60] },
+];
+
+pub fn set_accent(ix: u8) {
+    let max = ACCENTS.len() as u8;
+    ACCENT.store(if ix < max { ix } else { 0 }, Ordering::Relaxed);
+}
+
+fn accent_at() -> &'static Accent {
+    &ACCENTS[ACCENT.load(Ordering::Relaxed) as usize]
+}
 
 pub fn set_light(on: bool) {
     LIGHT.store(on, Ordering::Relaxed);
@@ -83,9 +109,18 @@ pub fn surface_2() -> Color32 { c([34, 36, 48], [247, 248, 252]) }
 pub fn surface_3() -> Color32 { c([44, 47, 61], [235, 238, 245]) }
 pub fn surface_4() -> Color32 { c([57, 61, 79], [222, 226, 237]) }
 // Between the two ends of the Snapo mark, dark enough for white text.
-pub fn accent() -> Color32 { Color32::from_rgb(99, 94, 236) }
-pub fn accent_deep() -> Color32 { Color32::from_rgb(79, 72, 211) }
-pub fn accent_soft() -> Color32 { c([170, 166, 255], [79, 70, 203]) }
+pub fn accent() -> Color32 {
+    let rgb = accent_at().rgb;
+    Color32::from_rgb(rgb[0], rgb[1], rgb[2])
+}
+pub fn accent_deep() -> Color32 {
+    let rgb = accent_at().deep;
+    Color32::from_rgb(rgb[0], rgb[1], rgb[2])
+}
+pub fn accent_soft() -> Color32 {
+    let accent = accent_at();
+    c(accent.soft_dark, accent.soft_light)
+}
 fn tint() -> Color32 { c([56, 54, 91], [232, 231, 255]) }
 fn dot() -> Color32 { c([48, 51, 66], [209, 215, 230]) }
 /// The window outline. Two lines, so it reads on a dark or a light desktop.

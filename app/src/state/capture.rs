@@ -1,8 +1,13 @@
 use egui::{Context, Rect, Vec2};
 
-use super::{crop_region, guess_scale, local_name, App, Overlay, OverlayDone, Popup};
+use super::{guess_scale, local_name, App, Overlay, OverlayDone, Popup};
+#[cfg(test)]
+use super::crop_region;
 use crate::capture::{ScrollJob, VideoJob};
 use crate::model::*;
+
+/// A scrolling picture stops growing here so a page that never ends cannot fill memory.
+const MAX_SCROLL_HEIGHT: u32 = 40_000;
 
 impl App {
     /// Remember which still the screenshot button runs, without starting one.
@@ -268,29 +273,48 @@ impl App {
                 };
                 self.present_still(image, scale);
             }
-            OverlayDone::Scroll(region, first) => match crate::capture::scroll_input::ScrollInput::open() {
-                Ok(input) => {
-                    self.scroll_job = Some(ScrollJob {
-                        region,
-                        stitched: crate::capture::stitch::prepare_first(&first),
-                        frames: 1,
-                        last_overlap: 0,
-                        error: None,
-                        waiting: false,
-                        settle_until: 0.0,
-                        last_view: first,
-                        still: 0,
-                        input,
-                    });
-                    self.toast("Scrolling the page and stitching frames…");
-                }
-                Err(err) => {
-                    let image = crate::capture::stitch::prepare_first(&first);
-                    self.doc_name = local_name();
-                    self.present_still(image, guess_scale());
-                    self.toast(err);
-                }
-            },
+            OverlayDone::Scroll(region, first) => {
+                let scale_u32 = self.overlay.shot_scale.max(1);
+                let grab = self.overlay.grabs.get(self.overlay.active).or_else(|| self.overlay.grabs.first());
+                let origin = grab.map(|g| g.origin).unwrap_or([0.0, 0.0]);
+                let display = grab.map(|g| g.index).unwrap_or(1);
+                let (sx, sy) = match grab {
+                    Some(g) if g.size_pts[0] > 1.0 && g.size_pts[1] > 1.0 => (
+                        g.image.width() as f32 / g.size_pts[0],
+                        g.image.height() as f32 / g.size_pts[1],
+                    ),
+                    _ => (scale_u32 as f32, scale_u32 as f32),
+                };
+                let local_pts = [
+                    region[0] / sx,
+                    region[1] / sy,
+                    (region[2] / sx).max(8.0),
+                    (region[3] / sy).max(8.0),
+                ];
+                let points = [
+                    origin[0] + local_pts[0],
+                    origin[1] + local_pts[1],
+                    local_pts[2],
+                    local_pts[3],
+                ];
+                let est_height = first.height();
+                self.scroll_job = Some(ScrollJob {
+                    region,
+                    local_pts,
+                    points,
+                    display,
+                    scale: scale_u32,
+                    first: Some(first),
+                    session: None,
+                    frames: 1,
+                    est_height,
+                    lost: false,
+                    stitching: false,
+                    finish: false,
+                    cancel: false,
+                });
+                self.toast("Scroll the selected area yourself, then click Done.");
+            }
             OverlayDone::Video(region, full) => {
                 let scale = self.overlay.shot_scale.max(1) as f32;
                 let origin = self.overlay.grabs.first().map(|g| g.origin).unwrap_or([0.0, 0.0]);
@@ -338,82 +362,94 @@ impl App {
         }
     }
 
-    pub fn tick_jobs(&mut self, now: f64) {
-        if let Some(mut job) = self.scroll_job.take() {
-            job.waiting = job.frames < 28 && job.still < 2 && job.error.is_none();
-            if job.waiting && now < job.settle_until {
-                self.scroll_job = Some(job);
-                return;
+    /// Start the background capture stream once a scrolling job has a UI context
+    /// to wake. Skipped in unit tests so tests never capture the live screen.
+    pub fn ensure_scroll_session(&mut self, ctx: &Context) {
+        let Some(job) = self.scroll_job.as_mut() else {
+            return;
+        };
+        if job.session.is_some() || job.finish || job.cancel || cfg!(test) {
+            return;
+        }
+        let Some(first) = job.first.take() else {
+            return;
+        };
+        let wake_ctx = ctx.clone();
+        let wake = std::sync::Arc::new(move || wake_ctx.request_repaint());
+        job.session = Some(crate::capture::scroll::ScrollSession::start(
+            job.display,
+            job.local_pts,
+            job.points,
+            job.region,
+            first,
+            MAX_SCROLL_HEIGHT,
+            wake,
+        ));
+    }
+
+    /// Poll the background scrolling session, or start the final stitch on Done.
+    fn tick_scroll(&mut self, mut job: ScrollJob) {
+        if job.cancel {
+            if let Some(mut session) = job.session.take() {
+                session.cancel();
             }
-            let scale = (self.overlay.shot_scale.max(1)) as f32;
-            let origin = self
-                .overlay
-                .grabs
-                .get(self.overlay.active)
-                .or_else(|| self.overlay.grabs.first())
-                .map(|grab| grab.origin)
-                .unwrap_or([0.0, 0.0]);
-            let cx = origin[0] + (job.region[0] + job.region[2] * 0.5) / scale;
-            let cy = origin[1] + (job.region[1] + job.region[3] * 0.5) / scale;
-            // A step bigger than the picture has nothing in common with the last frame, so the stitch stops.
-            let step = -((job.region[3] / scale) * 0.35).clamp(48.0, 160.0) as i32;
-            // Roll the page before the next grab, so a failed scroll never
-            // glues a second copy under the first picture.
-            if job.waiting && job.settle_until == 0.0 {
-                match job.input.roll(cx, cy, step) {
-                    Ok(()) => job.settle_until = now + 0.45,
-                    Err(err) => job.error = Some(err),
-                }
-                if job.error.is_some() {
-                    let image = job.stitched;
-                    self.doc_name = local_name();
-                    let err = job.error.clone().unwrap_or_default();
-                    self.present_still(image, guess_scale());
-                    self.toast(err);
-                } else {
-                    self.scroll_job = Some(job);
-                }
-                return;
+            self.toast("Scrolling capture cancelled.");
+            return;
+        }
+        if let Some(session) = job.session.as_mut() {
+            if job.finish {
+                session.finish();
             }
-            if job.waiting {
-                match crate::capture::screen::capture_screen(self.cursor_mark) {
-                    Ok(shot) => {
-                        let cropped = crop_region(&shot, job.region);
-                        let pair = crate::capture::stitch::stitch_pair(&job.last_view, &cropped);
-                        job.last_overlap = pair.strip.height();
-                        if pair.same || pair.strip.height() == 0 {
-                            job.still += 1;
+            let st = session.status();
+            job.frames = st.frames;
+            job.est_height = st.est_height;
+            job.lost = st.lost;
+            job.stitching = st.stitching || job.finish;
+
+            if let Some(outcome) = session.poll_done() {
+                let scale = job.scale.max(1);
+                match outcome {
+                    Ok(res) => {
+                        self.doc_name = local_name();
+                        self.present_still(res.image, scale);
+                        if res.truncated {
+                            self.toast("The picture reached its maximum height, so it was finished here.");
+                        } else if res.gaps > 0 {
+                            self.toast(format!(
+                                "Stitched {} views ({} fast-scroll gap(s) may be missing content).",
+                                res.used, res.gaps
+                            ));
+                        } else if res.used <= 1 {
+                            self.toast("The page was not scrolled, so this is a single picture.");
                         } else {
-                            job.stitched = crate::capture::stitch::append_strip(&job.stitched, &pair.strip, pair.footer);
-                            job.last_view = cropped;
-                            job.still = 0;
-                            job.frames += 1;
-                        }
-                        if job.still < 2 && job.frames < 28 {
-                            if let Err(err) = job.input.roll(cx, cy, step) {
-                                job.error = Some(err);
-                            } else {
-                                job.settle_until = now + 0.45;
-                            }
+                            self.toast(format!("Stitched {} views.", res.used));
                         }
                     }
-                    Err(err) => job.error = Some(err),
+                    Err(err) => {
+                        self.toast(err);
+                    }
                 }
+                return;
             }
-            let done = job.frames >= 28 || job.still >= 2 || job.error.is_some();
-            if done {
-                let error = job.error.clone();
-                let image = job.stitched;
+            self.scroll_job = Some(job);
+            return;
+        }
+
+        // No live worker (e.g. unit tests or Done pressed before the worker started).
+        if job.finish {
+            if let Some(first) = job.first.take() {
                 self.doc_name = local_name();
-                self.present_still(image, guess_scale());
-                if let Some(err) = error {
-                    self.toast(err);
-                } else {
-                    self.toast(format!("Stitched {} frames.", job.frames));
-                }
-            } else {
-                self.scroll_job = Some(job);
+                self.present_still(first, job.scale.max(1));
+                self.toast("The page was not scrolled, so this is a single picture.");
             }
+            return;
+        }
+        self.scroll_job = Some(job);
+    }
+
+    pub fn tick_jobs(&mut self, now: f64) {
+        if let Some(job) = self.scroll_job.take() {
+            self.tick_scroll(job);
         }
 
         if let Some(mut job) = self.video_job.take() {
@@ -485,15 +521,6 @@ impl App {
             }
             Err(err) => self.toast(format!("Joining failed, so the pieces were kept. {err}")),
         }
-    }
-
-    pub fn stop_scroll(&mut self) {
-        let Some(job) = self.scroll_job.take() else {
-            return;
-        };
-        self.doc_name = local_name();
-        self.present_still(job.stitched, guess_scale());
-        self.toast(format!("Stopped after {} frames.", job.frames));
     }
 
     pub fn stop_video(&mut self) {
@@ -584,7 +611,23 @@ impl App {
     }
 
     pub fn handle_keys(&mut self, ctx: &Context) {
+        // The selection layer is a second window and often is not the key
+        // window, so Esc still arrives here while a shot is armed or on screen.
         if self.overlay.open || self.arm_capture {
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.arm_capture = false;
+                self.shoot_wait = 0;
+                self.overlay.open = false;
+                self.overlay.result = None;
+                self.overlay.drag_from = None;
+                self.overlay.moving = false;
+                self.overlay.resize = None;
+                ctx.request_repaint();
+            }
+            return;
+        }
+        if self.settings_open {
+            self.read_shortcut(ctx);
             return;
         }
         if self.editing.is_some() {
@@ -593,33 +636,26 @@ impl App {
             }
             return;
         }
-        let (cmd, shift, z, y, d, c, v, a, del, esc) = ctx.input(|i| {
+        let (shift, del, esc) = ctx.input(|i| {
             (
-                i.modifiers.command,
                 i.modifiers.shift,
-                i.key_pressed(egui::Key::Z),
-                i.key_pressed(egui::Key::Y),
-                i.key_pressed(egui::Key::D),
-                i.key_pressed(egui::Key::C),
-                i.key_pressed(egui::Key::V),
-                i.key_pressed(egui::Key::A),
                 i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace),
                 i.key_pressed(egui::Key::Escape),
             )
         });
-        if cmd && shift && z && self.history.can_redo() {
+        if self.keys.hit(ctx, "redo") && self.history.can_redo() {
             self.redo();
-        } else if cmd && z && self.history.can_undo() {
+        } else if self.keys.hit(ctx, "undo") && self.history.can_undo() {
             self.undo();
-        } else if cmd && y {
+        } else if self.keys.hit(ctx, "redo-y") {
             self.redo();
-        } else if cmd && d {
+        } else if self.keys.hit(ctx, "duplicate") {
             self.duplicate_selected();
-        } else if cmd && c {
+        } else if self.keys.hit(ctx, "copy") {
             self.copy_marks();
-        } else if cmd && v {
+        } else if self.keys.hit(ctx, "paste") {
             self.paste_marks();
-        } else if cmd && a {
+        } else if self.keys.hit(ctx, "select-all") {
             self.selected = self.marks.iter().map(|m| m.id).collect();
         } else if del {
             self.delete_selected();
@@ -630,13 +666,13 @@ impl App {
             self.preview = None;
             self.poly.clear();
             self.tool = Tool::Move;
-        } else if cmd && shift && ctx.input(|i| i.key_pressed(egui::Key::S)) {
+        } else if self.keys.hit(ctx, "shot") {
             self.start_still();
-        } else if cmd && ctx.input(|i| i.key_pressed(egui::Key::N)) {
+        } else if self.keys.hit(ctx, "new") {
             self.perform("new");
-        } else if cmd && ctx.input(|i| i.key_pressed(egui::Key::W)) {
+        } else if self.keys.hit(ctx, "close") {
             self.perform("close");
-        } else if cmd && ctx.input(|i| i.key_pressed(egui::Key::S)) {
+        } else if self.keys.hit(ctx, "save") {
             if self.persist {
                 self.remember();
                 self.dirty = false;
@@ -644,22 +680,20 @@ impl App {
             } else {
                 self.toast("Saved for this session.");
             }
-        } else if cmd && ctx.input(|i| i.key_pressed(egui::Key::E)) {
+        } else if self.keys.hit(ctx, "export") {
             self.toast("Export is ready from the blue button.");
-        } else if cmd && ctx.input(|i| i.key_pressed(egui::Key::Num0)) {
+        } else if self.keys.hit(ctx, "fit") {
             self.pan = Vec2::ZERO;
             self.zoom = crate::ui::fit_zoom(self);
-        } else if cmd && ctx.input(|i| i.key_pressed(egui::Key::Num1)) {
+        } else if self.keys.hit(ctx, "actual") {
             self.pan = Vec2::ZERO;
             self.zoom = 1.0;
-        } else if cmd && ctx.input(|i| i.key_pressed(egui::Key::Equals) || i.key_pressed(egui::Key::Plus)) {
+        } else if self.keys.hit(ctx, "zoom-in") {
             self.zoom = (self.zoom * 1.1).clamp(0.1, 8.0);
-        } else if cmd && ctx.input(|i| i.key_pressed(egui::Key::Minus)) {
+        } else if self.keys.hit(ctx, "zoom-out") {
             self.zoom = (self.zoom / 1.1).clamp(0.1, 8.0);
         } else if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
             crate::ui::commit_crop(self);
-        } else if ctx.input(|i| i.key_pressed(egui::Key::C)) && !cmd {
-            self.tool = Tool::Callout;
         }
         let (left, right, up, down) = ctx.input(|i| {
             (
@@ -682,32 +716,21 @@ impl App {
         if down {
             self.nudge(0.0, step);
         }
-        let tool = ctx.input(|i| {
-            if i.modifiers.command {
-                return None;
+        for (id, tool) in [
+            ("tool-arrow", Tool::Arrow),
+            ("tool-text", Tool::Text),
+            ("tool-callout", Tool::Callout),
+            ("tool-shape", Tool::Shape),
+            ("tool-move", Tool::Move),
+            ("tool-blur", Tool::Blur),
+            ("tool-pen", Tool::Pen),
+            ("tool-eraser", Tool::Eraser),
+            ("tool-fill", Tool::Fill),
+            ("tool-selection", Tool::Selection),
+        ] {
+            if self.keys.hit(ctx, id) {
+                self.tool = tool;
             }
-            if i.key_pressed(egui::Key::A) {
-                Some(Tool::Arrow)
-            } else if i.key_pressed(egui::Key::T) {
-                Some(Tool::Text)
-            } else if i.key_pressed(egui::Key::S) {
-                Some(Tool::Shape)
-            } else if i.key_pressed(egui::Key::B) {
-                Some(Tool::Blur)
-            } else if i.key_pressed(egui::Key::P) {
-                Some(Tool::Pen)
-            } else if i.key_pressed(egui::Key::E) {
-                Some(Tool::Eraser)
-            } else if i.key_pressed(egui::Key::G) {
-                Some(Tool::Fill)
-            } else if i.key_pressed(egui::Key::M) {
-                Some(Tool::Selection)
-            } else {
-                None
-            }
-        });
-        if let Some(tool) = tool {
-            self.tool = tool;
         }
         if ctx.input(|i| i.key_pressed(egui::Key::CloseBracket) && i.modifiers.command) {
             self.reorder(true);
@@ -717,6 +740,54 @@ impl App {
         }
         if self.tool == Tool::Shape && self.shape_kind == ShapeKind::Polygon && ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
             self.finish_polygon();
+        }
+    }
+
+    fn read_shortcut(&mut self, ctx: &Context) {
+        let Some(id) = self.shortcut_edit.clone() else {
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.settings_open = false;
+            }
+            return;
+        };
+        let found = ctx.input(|i| {
+            if i.key_pressed(egui::Key::Escape) {
+                return Some(None);
+            }
+            for event in &i.events {
+                let egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. } = event else {
+                    continue;
+                };
+                if *key == egui::Key::Escape {
+                    return Some(None);
+                }
+                let Some(name) = crate::shortcuts::canonical(*key) else {
+                    continue;
+                };
+                return Some(Some(crate::shortcuts::Chord {
+                    command: modifiers.command,
+                    shift: modifiers.shift,
+                    alt: modifiers.alt,
+                    key: name,
+                }));
+            }
+            None
+        });
+        match found {
+            Some(None) => self.shortcut_edit = None,
+            Some(Some(chord)) => {
+                if let Err(msg) = self.keys.assign(&id, chord) {
+                    self.toast(msg);
+                    self.shortcut_edit = None;
+                } else {
+                    if id == "shot" {
+                        self.hotkey_note = crate::menu_bar::sync_shot_hotkey(&self.keys.get("shot"));
+                    }
+                    self.shortcut_edit = None;
+                    self.save_settings();
+                }
+            }
+            None => {}
         }
     }
 
@@ -748,5 +819,37 @@ impl App {
         self.popup = popup;
         self.anchor = Some(anchor);
         self.opened_popup = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::App;
+    use egui::{Context, Event, Key, Modifiers, RawInput};
+
+    #[test]
+    fn escape_cancels_an_armed_screenshot() {
+        let ctx = Context::default();
+        let mut app = App::for_test();
+        app.arm_capture = true;
+        app.overlay.countdown = 2.0;
+        let mut output = ctx.run_ui(
+            RawInput {
+                events: vec![Event::Key {
+                    key: Key::Escape,
+                    physical_key: Some(Key::Escape),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::default(),
+                }],
+                time: Some(1.0),
+                ..Default::default()
+            },
+            |ui| app.handle_keys(ui.ctx()),
+        );
+        output.textures_delta.clear();
+        assert!(!app.arm_capture, "esc stops a shot that has not been taken yet");
+        assert!(!app.overlay.open);
+        assert_eq!(app.shoot_wait, 0);
     }
 }

@@ -173,6 +173,12 @@ fn default_ink() -> [u8; 4] {
     [40, 44, 48, 255]
 }
 
+/// A light tint of `ink`, so a balloon reads as that colour instead of a white box.
+fn tint_fill(ink: [u8; 4]) -> [u8; 4] {
+    let mix = |c: u8| -> u8 { ((u16::from(c) * 32 + 255 * 68) / 100) as u8 };
+    [mix(ink[0]), mix(ink[1]), mix(ink[2]), 235]
+}
+
 impl Default for Style {
     fn default() -> Self {
         Self {
@@ -194,6 +200,20 @@ impl Default for Style {
             text_rgba: default_ink(),
             balloon: 0,
         }
+    }
+}
+
+impl Style {
+    /// Balloon fill and letters follow the chosen ink. Font size and face stay as set.
+    /// The arrow's thick stroke is too heavy for a balloon, so that default becomes a thin outline.
+    pub fn as_callout(&self) -> Self {
+        let mut style = self.clone();
+        style.text_rgba = style.rgba;
+        style.fill = tint_fill(style.rgba);
+        if (style.width - crate::paint::ARROW_STROKE).abs() < 0.01 {
+            style.width = 1.5;
+        }
+        style
     }
 }
 

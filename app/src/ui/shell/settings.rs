@@ -1,0 +1,419 @@
+// The settings dialog: Shortcuts, Appearance and About. Included by shell.rs.
+
+use crate::i18n::{t as tr, Key as Txt};
+use egui::{pos2, vec2};
+
+const SETTINGS_W: f32 = 600.0;
+const SETTINGS_H: f32 = 580.0;
+const ROW_H: f32 = 42.0;
+
+/// Fill for the inset cards. A touch darker than the dialog in dark mode.
+fn card_fill() -> Color32 {
+    if ui::lit() { ui::surface_2() } else { ui::surface_1() }
+}
+
+fn card(p: &egui::Painter, r: Rect, radius: f32) {
+    p.rect_filled(r, radius, card_fill());
+    p.rect_stroke(r, radius, Stroke::new(1.0, ui::line()), egui::StrokeKind::Inside);
+}
+
+fn settings_panel(app: &mut App, ui: &mut egui::Ui) {
+    // The click that opened the dialog must not also count as a click outside it.
+    let latch = std::mem::take(&mut app.settings_latch);
+    let screen = ui.max_rect();
+    let p = ui.painter().clone();
+    p.rect_filled(screen, ui::window_corners(true, true), Color32::from_black_alpha(if ui::lit() { 70 } else { 120 }));
+    let size = vec2(SETTINGS_W.min(screen.width() - 48.0), SETTINGS_H.min(screen.height() - 48.0));
+    let rect = Rect::from_center_size(screen.center(), size);
+    let dim = ui.interact(screen, Id::unique("settings-dim"), Sense::click());
+    let _sink = ui.interact(rect, Id::unique("settings-sink"), Sense::click());
+    if !latch && dim.clicked() {
+        app.settings_open = false;
+        app.shortcut_edit = None;
+        return;
+    }
+
+    ui::shadow(&p, rect, 16);
+    p.rect_filled(rect, 16.0, ui::popup());
+    p.rect_stroke(rect, 16.0, Stroke::new(1.0, ui::line()), egui::StrokeKind::Inside);
+
+    // Header: icon tile, title, version line, close button.
+    let tile = Rect::from_min_size(rect.min + vec2(24.0, 20.0), Vec2::splat(40.0));
+    p.rect_filled(tile, 12.0, ui::accent());
+    icons::paint(&p, tile.shrink(10.0), icons::Icon::GearSix, ui::on_accent());
+    p.text(
+        pos2(tile.right() + 14.0, tile.center().y - 9.0),
+        Align2::LEFT_CENTER,
+        tr(Txt::Settings),
+        ui::strong(18.0),
+        ui::text_strong(),
+    );
+    p.text(
+        pos2(tile.right() + 14.0, tile.center().y + 12.0),
+        Align2::LEFT_CENTER,
+        format!("{} {}", crate::brand::NAME, crate::brand::VERSION),
+        FontId::proportional(12.0),
+        ui::muted(),
+    );
+    let close = Rect::from_min_size(pos2(rect.right() - 24.0 - 30.0, rect.top() + 25.0), Vec2::splat(30.0));
+    let close_hit = ui.interact(close, Id::unique("settings-close"), Sense::click());
+    ui::control(&p, close, &close_hit, false);
+    icons::paint(&p, close.shrink(7.0), icons::Icon::Close, ui::label());
+    if close_hit.clicked() {
+        app.settings_open = false;
+        app.shortcut_edit = None;
+        return;
+    }
+
+    // Segmented tabs.
+    let tabs = [
+        (icons::Icon::Command, Txt::Shortcuts),
+        (icons::Icon::Sliders, Txt::Appearance),
+        (icons::Icon::Help, Txt::AboutTab),
+    ];
+    let seg = Rect::from_center_size(pos2(rect.center().x, rect.top() + 100.0), vec2(352.0, 38.0));
+    card(&p, seg, 12.0);
+    for (i, (icon, key)) in tabs.into_iter().enumerate() {
+        let cell = Rect::from_min_size(seg.min + vec2(4.0 + i as f32 * 114.0, 4.0), vec2(112.0, 30.0));
+        let hit = ui.interact(cell, Id::unique(("settings-tab", i)), Sense::click());
+        let on = app.settings_tab == i as u8;
+        if on {
+            p.rect_filled(cell, 9.0, if ui::lit() { ui::popup() } else { ui::surface_3() });
+            p.rect_stroke(cell, 9.0, Stroke::new(1.0, ui::line()), egui::StrokeKind::Inside);
+        } else if hit.hovered() {
+            p.rect_filled(cell, 9.0, ui::surface_3().gamma_multiply(0.5));
+        }
+        if hit.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        let color = if on { ui::select() } else { ui::label() };
+        let text_color = if on { ui::text_strong() } else { ui::label() };
+        let galley = p.layout_no_wrap(tr(key).to_string(), FontId::proportional(13.0), text_color);
+        let total = 16.0 + 6.0 + galley.size().x;
+        let x = cell.center().x - total * 0.5;
+        icons::paint(&p, Rect::from_center_size(pos2(x + 8.0, cell.center().y), Vec2::splat(16.0)), icon, color);
+        p.galley(pos2(x + 22.0, cell.center().y - galley.size().y * 0.5), galley, text_color);
+        if hit.clicked() {
+            app.settings_tab = i as u8;
+            app.shortcut_edit = None;
+        }
+    }
+
+    let body = Rect::from_min_max(rect.min + vec2(24.0, 134.0), rect.max - vec2(24.0, 12.0));
+    egui::Area::new(Id::unique("settings-body"))
+        .order(egui::Order::Foreground)
+        .movable(false)
+        .fixed_pos(body.min)
+        .show(ui.ctx(), |ui| {
+            ui.set_width(body.width());
+            ui.set_height(body.height());
+            ui.spacing_mut().scroll = egui::style::ScrollStyle::floating();
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            egui::ScrollArea::vertical()
+                .id_salt(("settings-scroll", app.settings_tab))
+                .max_height(body.height())
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.set_width(body.width() - 10.0);
+                    match app.settings_tab {
+                        0 => shortcuts_tab(app, ui),
+                        1 => appearance_tab(app, ui),
+                        _ => about_tab(ui),
+                    }
+                });
+            // Fade the bottom edge so a row is never cut off hard.
+            let fade = Rect::from_min_max(pos2(rect.left() + 1.0, body.bottom() - 26.0), pos2(rect.right() - 1.0, rect.bottom() - 1.0));
+            let (clear, solid) = (ui::popup().gamma_multiply(0.0), ui::popup());
+            let mut mesh = egui::Mesh::default();
+            mesh.colored_vertex(fade.left_top(), clear);
+            mesh.colored_vertex(fade.right_top(), clear);
+            mesh.colored_vertex(fade.right_bottom(), solid);
+            mesh.colored_vertex(fade.left_bottom(), solid);
+            mesh.add_triangle(0, 1, 2);
+            mesh.add_triangle(0, 2, 3);
+            ui.painter().add(egui::Shape::mesh(mesh));
+        });
+}
+
+fn section_title(ui: &mut egui::Ui, text: &str) {
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
+    ui.painter().text(
+        pos2(r.left() + 4.0, r.bottom() - 8.0),
+        Align2::LEFT_CENTER,
+        text.to_uppercase(),
+        ui::strong(11.0),
+        ui::muted(),
+    );
+}
+
+/// Right-aligned keycaps ending at `right`. Returns the left edge.
+fn keycaps(p: &egui::Painter, right: Pos2, parts: &[String], active: bool) -> f32 {
+    let font = FontId::proportional(12.0);
+    let ink = if active { ui::on_accent() } else { ui::text_strong() };
+    let galleys: Vec<_> = parts.iter().map(|s| p.layout_no_wrap(s.clone(), font.clone(), ink)).collect();
+    let widths: Vec<f32> = galleys.iter().map(|g| (g.size().x + 16.0).max(28.0)).collect();
+    let total = widths.iter().sum::<f32>() + 5.0 * parts.len().saturating_sub(1) as f32;
+    let mut x = right.x - total;
+    let left = x;
+    for (galley, w) in galleys.into_iter().zip(widths) {
+        let cap = Rect::from_min_size(pos2(x, right.y - 12.0), vec2(w, 24.0));
+        if active {
+            p.rect_filled(cap, 7.0, ui::accent());
+        } else {
+            p.rect_filled(cap.translate(vec2(0.0, 1.5)), 7.0, ui::line());
+            p.rect_filled(cap, 7.0, ui::surface_3());
+            p.rect_stroke(cap, 7.0, Stroke::new(1.0, ui::line()), egui::StrokeKind::Inside);
+        }
+        p.galley(cap.center() - galley.size() * 0.5, galley, ink);
+        x += w + 5.0;
+    }
+    left
+}
+
+fn shortcuts_tab(app: &mut App, ui: &mut egui::Ui) {
+    let w = ui.available_width();
+    let p = ui.painter().clone();
+
+    // Global shortcut status.
+    let ok = app.hotkey_note.contains("registered");
+    let (pill, _) = ui.allocate_exact_size(vec2(w, 40.0), Sense::hover());
+    card(&p, pill, 12.0);
+    let dot = if ok { Color32::from_rgb(46, 160, 67) } else { Color32::from_rgb(255, 149, 0) };
+    p.circle_filled(pill.left_center() + vec2(18.0, 0.0), 8.0, dot.gamma_multiply(0.25));
+    p.circle_filled(pill.left_center() + vec2(18.0, 0.0), 4.0, dot);
+    let status = if ok { tr(Txt::GlobalActive) } else { tr(Txt::GlobalUnavailable) };
+    p.text(pill.left_center() + vec2(36.0, 0.0), Align2::LEFT_CENTER, status, FontId::proportional(13.0), ui::text());
+    let (hint, _) = ui.allocate_exact_size(vec2(w, 26.0), Sense::hover());
+    p.text(hint.left_center() + vec2(4.0, 2.0), Align2::LEFT_CENTER, tr(Txt::ShortcutHint), FontId::proportional(12.0), ui::muted());
+
+    let groups: [(Txt, &[&str]); 4] = [
+        (Txt::GroupGeneral, &["shot", "new", "save", "close", "export"]),
+        (Txt::GroupEdit, &["undo", "redo", "redo-y", "copy", "paste", "duplicate", "select-all"]),
+        (Txt::GroupView, &["zoom-in", "zoom-out", "fit", "actual"]),
+        (
+            Txt::GroupTools,
+            &[
+                "tool-move", "tool-shape", "tool-text", "tool-arrow", "tool-callout",
+                "tool-fill", "tool-selection", "tool-blur", "tool-pen", "tool-eraser",
+            ],
+        ),
+    ];
+    for (title, ids) in groups {
+        section_title(ui, tr(title));
+        let (group, _) = ui.allocate_exact_size(vec2(w, ROW_H * ids.len() as f32), Sense::hover());
+        card(&p, group, 12.0);
+        for (i, id) in ids.iter().enumerate() {
+            let row = Rect::from_min_size(group.min + vec2(0.0, i as f32 * ROW_H), vec2(w, ROW_H));
+            let hit = ui.interact(row, Id::unique(("shortcut-row", *id)), Sense::click());
+            let editing = app.shortcut_edit.as_deref() == Some(*id);
+            if editing {
+                p.rect_filled(row.shrink2(vec2(4.0, 3.0)), 9.0, ui::tint());
+            } else if hit.hovered() {
+                p.rect_filled(row.shrink2(vec2(4.0, 3.0)), 9.0, ui::surface_3().gamma_multiply(0.6));
+            } else if i > 0 {
+                p.hline(row.left() + 16.0..=row.right() - 16.0, row.top(), Stroke::new(1.0, ui::line()));
+            }
+            if hit.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            p.text(
+                row.left_center() + vec2(18.0, 0.0),
+                Align2::LEFT_CENTER,
+                crate::shortcuts::binding_label(id),
+                FontId::proportional(13.0),
+                ui::text(),
+            );
+            let parts = if editing { vec![tr(Txt::PressKeys).to_string()] } else { app.keys.get(id).parts() };
+            let left = keycaps(&p, row.right_center() - vec2(16.0, 0.0), &parts, editing);
+            if hit.hovered() && !editing {
+                p.text(pos2(left - 10.0, row.center().y), Align2::RIGHT_CENTER, tr(Txt::Change), FontId::proportional(12.0), ui::select());
+            }
+            if hit.clicked() {
+                app.shortcut_edit = Some((*id).to_string());
+            }
+        }
+    }
+
+    // Reset.
+    let (foot, _) = ui.allocate_exact_size(vec2(w, 64.0), Sense::hover());
+    let button = Rect::from_center_size(foot.center(), vec2(176.0, 34.0));
+    let hit = ui.interact(button, Id::unique("shortcut-reset"), Sense::click());
+    ui::control(&p, button, &hit, false);
+    p.rect_stroke(button, ui::R8, Stroke::new(1.0, ui::line()), egui::StrokeKind::Inside);
+    let galley = p.layout_no_wrap(tr(Txt::ResetDefaults).to_string(), FontId::proportional(13.0), ui::text());
+    let x = button.center().x - (16.0 + 6.0 + galley.size().x) * 0.5;
+    icons::paint(&p, Rect::from_center_size(pos2(x + 8.0, button.center().y), Vec2::splat(16.0)), icons::Icon::Reset, ui::label());
+    p.galley(pos2(x + 22.0, button.center().y - galley.size().y * 0.5), galley, ui::text());
+    if hit.clicked() {
+        app.reset_shortcuts();
+    }
+}
+
+/// A tiny editor window, dark or light, drawn in the current accent.
+fn mini_window(p: &egui::Painter, r: Rect, dark: bool) {
+    let (canvas, chrome, block) = if dark {
+        (Color32::from_rgb(20, 22, 30), Color32::from_rgb(34, 36, 48), Color32::from_rgb(57, 61, 79))
+    } else {
+        (Color32::from_rgb(240, 243, 249), Color32::from_rgb(255, 255, 255), Color32::from_rgb(222, 226, 237))
+    };
+    p.rect_filled(r, 8.0, canvas);
+    let title = Rect::from_min_size(r.min, vec2(r.width(), 14.0));
+    p.rect_filled(title, egui::CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, chrome);
+    for (i, c) in [(255, 95, 87), (254, 188, 46), (40, 200, 64)].into_iter().enumerate() {
+        p.circle_filled(pos2(r.left() + 8.0 + i as f32 * 6.0, title.center().y), 1.8, Color32::from_rgb(c.0, c.1, c.2));
+    }
+    let side = Rect::from_min_max(pos2(r.right() - 24.0, title.bottom()), r.max);
+    p.rect_filled(side, egui::CornerRadius { nw: 0, ne: 0, sw: 0, se: 8 }, chrome);
+    for i in 0..5 {
+        let tool = Rect::from_min_size(pos2(r.left() + 8.0 + i as f32 * 13.0, title.bottom() + 6.0), vec2(9.0, 7.0));
+        p.rect_filled(tool, 2.0, if i == 1 { ui::accent() } else { block });
+    }
+    p.rect_filled(Rect::from_min_size(pos2(r.left() + 10.0, title.bottom() + 22.0), vec2(r.width() - 46.0, 22.0)), 3.0, block);
+    p.line_segment(
+        [pos2(r.left() + 16.0, title.bottom() + 42.0), pos2(r.right() - 38.0, title.bottom() + 26.0)],
+        Stroke::new(2.0, ui::accent()),
+    );
+    for i in 0..3 {
+        p.rect_filled(Rect::from_min_size(pos2(side.left() + 5.0, side.top() + 6.0 + i as f32 * 9.0), vec2(14.0, 5.0)), 2.0, block);
+    }
+}
+
+fn appearance_tab(app: &mut App, ui: &mut egui::Ui) {
+    let w = ui.available_width();
+    let p = ui.painter().clone();
+
+    section_title(ui, tr(Txt::Theme));
+    let (row, _) = ui.allocate_exact_size(vec2(w, 132.0), Sense::hover());
+    let gap = 12.0;
+    let cw = (w - 2.0 * gap) / 3.0;
+    let modes = [
+        (0u8, "System", Txt::ThemeSystem),
+        (1, "Dark", Txt::ThemeDark),
+        (2, "Light", Txt::ThemeLight),
+    ];
+    for (i, (mode, stored, key)) in modes.into_iter().enumerate() {
+        let cell = Rect::from_min_size(row.min + vec2(i as f32 * (cw + gap), 0.0), vec2(cw, row.height()));
+        let hit = ui.interact(cell, Id::unique(("theme-card", i)), Sense::click());
+        let on = app.theme_mode == mode;
+        p.rect_filled(cell, 12.0, if on { ui::tint() } else { card_fill() });
+        if on {
+            p.rect_stroke(cell, 12.0, Stroke::new(2.0, ui::accent()), egui::StrokeKind::Inside);
+        } else {
+            let line = if hit.hovered() { ui::frame_outer() } else { ui::line() };
+            p.rect_stroke(cell, 12.0, Stroke::new(1.0, line), egui::StrokeKind::Inside);
+        }
+        if hit.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        let preview = Rect::from_min_max(cell.min + vec2(10.0, 10.0), pos2(cell.right() - 10.0, cell.top() + 90.0));
+        match mode {
+            0 => {
+                mini_window(&p, preview, true);
+                let half = Rect::from_min_max(pos2(preview.center().x, preview.top()), preview.max);
+                mini_window(&p.with_clip_rect(half), preview, false);
+            }
+            1 => mini_window(&p, preview, true),
+            _ => mini_window(&p, preview, false),
+        }
+        let radio = pos2(cell.left() + 22.0, cell.bottom() - 20.0);
+        if on {
+            p.circle_filled(radio, 7.0, ui::accent());
+            p.circle_filled(radio, 2.8, ui::on_accent());
+        } else {
+            p.circle_stroke(radio, 6.5, Stroke::new(1.5, ui::track_off()));
+        }
+        p.text(
+            radio + vec2(16.0, 0.0),
+            Align2::LEFT_CENTER,
+            tr(key),
+            FontId::proportional(13.0),
+            if on { ui::text_strong() } else { ui::text() },
+        );
+        if hit.clicked() {
+            app.set_theme(mode, stored);
+        }
+    }
+
+    section_title(ui, tr(Txt::AccentColor));
+    let (panel, _) = ui.allocate_exact_size(vec2(w, 118.0), Sense::hover());
+    card(&p, panel, 12.0);
+    let n = ui::ACCENTS.len();
+    let step = (w - 72.0) / (n - 1) as f32;
+    for (i, accent) in ui::ACCENTS.iter().enumerate() {
+        let c = pos2(panel.left() + 36.0 + i as f32 * step, panel.top() + 34.0);
+        let hit = ui.interact(Rect::from_center_size(c, Vec2::splat(38.0)), Id::unique(("accent", i)), Sense::click());
+        let color = Color32::from_rgb(accent.rgb[0], accent.rgb[1], accent.rgb[2]);
+        let on = app.accent == i as u8;
+        if hit.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        p.circle_filled(c, if hit.hovered() { 15.0 } else { 14.0 }, color);
+        if on {
+            p.circle_stroke(c, 19.0, Stroke::new(2.0, color));
+            let s = Stroke::new(2.2, Color32::WHITE);
+            p.line_segment([c + vec2(-5.0, 0.5), c + vec2(-1.5, 4.0)], s);
+            p.line_segment([c + vec2(-1.5, 4.0), c + vec2(5.5, -3.5)], s);
+        }
+        if hit.clicked() {
+            app.pick_accent(i as u8);
+        }
+    }
+    // A live sample: button, switch and slider in the chosen accent.
+    let y = panel.bottom() - 30.0;
+    p.hline(panel.left() + 16.0..=panel.right() - 16.0, panel.bottom() - 58.0, Stroke::new(1.0, ui::line()));
+    let button = Rect::from_min_size(pos2(panel.left() + 18.0, y - 13.0), vec2(96.0, 26.0));
+    p.rect_filled(button, ui::R8, ui::accent());
+    p.text(button.center(), Align2::CENTER_CENTER, tr(Txt::Shot), FontId::proportional(12.0), ui::on_accent());
+    let track = Rect::from_min_size(pos2(button.right() + 22.0, y - 10.0), vec2(36.0, 20.0));
+    p.rect_filled(track, 10.0, ui::accent());
+    p.circle_filled(pos2(track.right() - 10.0, track.center().y), 7.5, ui::knob());
+    let bar = Rect::from_min_max(pos2(track.right() + 26.0, y - 2.0), pos2(panel.right() - 22.0, y + 2.0));
+    p.rect_filled(bar, 2.0, ui::surface_4());
+    let filled = Rect::from_min_max(bar.min, pos2(bar.left() + bar.width() * 0.62, bar.bottom()));
+    p.rect_filled(filled, 2.0, ui::accent());
+    p.circle_filled(pos2(filled.right(), bar.center().y), 7.0, ui::knob());
+    p.circle_stroke(pos2(filled.right(), bar.center().y), 7.0, Stroke::new(1.0, ui::line()));
+}
+
+fn about_tab(ui: &mut egui::Ui) {
+    let w = ui.available_width();
+    let p = ui.painter().clone();
+
+    let (hero, _) = ui.allocate_exact_size(vec2(w, 190.0), Sense::hover());
+    card(&p, hero, 14.0);
+    let cx = hero.center().x;
+    let mark = Rect::from_center_size(pos2(cx, hero.top() + 60.0), Vec2::splat(76.0));
+    crate::brand::paint(&p, mark, Color32::WHITE);
+    p.text(pos2(cx, hero.top() + 114.0), Align2::CENTER_CENTER, crate::brand::NAME, ui::strong(22.0), ui::text_strong());
+    let version = format!("v{}", crate::brand::VERSION);
+    let galley = p.layout_no_wrap(version, FontId::proportional(12.0), ui::select());
+    let chip = Rect::from_center_size(pos2(cx, hero.top() + 144.0), vec2(galley.size().x + 22.0, 22.0));
+    p.rect_filled(chip, 11.0, ui::tint());
+    p.galley(chip.center() - galley.size() * 0.5, galley, ui::select());
+    crate::brand::gradient_band(&p, Rect::from_center_size(pos2(cx, hero.bottom() - 14.0), vec2(96.0, 3.0)));
+
+    ui.add_space(14.0);
+    let os = if cfg!(target_os = "macos") {
+        "macOS"
+    } else if cfg!(target_os = "windows") {
+        "Windows"
+    } else {
+        "Linux"
+    };
+    let rows = [
+        (tr(Txt::Version), crate::brand::VERSION.to_string()),
+        (tr(Txt::Platform), format!("{os} · {}", std::env::consts::ARCH)),
+        (tr(Txt::BuiltWith), "Rust · egui".to_string()),
+        (tr(Txt::License), "MIT".to_string()),
+    ];
+    let (info, _) = ui.allocate_exact_size(vec2(w, ROW_H * rows.len() as f32), Sense::hover());
+    card(&p, info, 12.0);
+    for (i, (label, value)) in rows.into_iter().enumerate() {
+        let row = Rect::from_min_size(info.min + vec2(0.0, i as f32 * ROW_H), vec2(w, ROW_H));
+        if i > 0 {
+            p.hline(row.left() + 16.0..=row.right() - 16.0, row.top(), Stroke::new(1.0, ui::line()));
+        }
+        p.text(row.left_center() + vec2(18.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(13.0), ui::label());
+        p.text(row.right_center() - vec2(18.0, 0.0), Align2::RIGHT_CENTER, value, FontId::proportional(13.0), ui::text_strong());
+    }
+}

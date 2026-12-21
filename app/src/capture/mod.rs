@@ -1,27 +1,32 @@
 pub mod media;
 pub mod record;
 pub mod screen;
-pub mod scroll_input;
+pub mod scroll;
 pub mod stitch;
 pub mod video;
 
 use image::RgbaImage;
 
+/// A scrolling capture. The user picks a region, scrolls it by hand, and clicks
+/// Done. Frames are collected on a background worker and stitched once at the end.
 pub struct ScrollJob {
+    /// Selection in pixels of the display it was taken on.
     pub region: [f32; 4],
-    pub stitched: RgbaImage,
+    /// Selection in local points of that display (for ScreenCaptureKit `sourceRect`).
+    pub local_pts: [f32; 4],
+    /// Selection in global screen points, so the bar and frame can sit outside it.
+    pub points: [f32; 4],
+    pub display: u32,
+    pub scale: u32,
+    /// Initial crop held until the background worker starts (also used by tests).
+    pub first: Option<RgbaImage>,
+    pub session: Option<scroll::ScrollSession>,
     pub frames: u32,
-    pub last_overlap: u32,
-    pub error: Option<String>,
-    pub waiting: bool,
-    /// Do not grab the next frame until the page has had time to move.
-    pub settle_until: f64,
-    /// The last raw window, so the next frame can be matched against it.
-    pub last_view: RgbaImage,
-    /// How many grabs in a row added nothing.
-    pub still: u8,
-    /// Sends the wheel events. Dropped when the panorama stops.
-    pub input: scroll_input::ScrollInput,
+    pub est_height: u32,
+    pub lost: bool,
+    pub stitching: bool,
+    pub finish: bool,
+    pub cancel: bool,
 }
 
 /// What the worker thread reports once a take has been closed and joined.

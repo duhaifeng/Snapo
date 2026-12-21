@@ -39,7 +39,7 @@ pub fn replay(app: &mut App, steps: &[Step]) {
     }
     // The native preview renders in a different context; its texture IDs
     // cannot be reused from this off-screen replay.
-    app.tex = None;
+    app.tex.clear();
     app.thumbs.clear();
     app.effect_cache.clear();
 }

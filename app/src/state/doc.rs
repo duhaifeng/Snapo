@@ -8,13 +8,47 @@ use crate::library::{self, Item};
 use crate::model::*;
 use crate::paint;
 
+/// Convert an `RgbaImage` to an egui `ColorImage`, striding down whenever either
+/// side exceeds `max_side` so thumbnails and oversized overlays never hit GPU limits.
+pub(crate) fn downsample_color(img: &RgbaImage, max_side: u32) -> egui::ColorImage {
+    let iw = img.width().max(1);
+    let ih = img.height().max(1);
+    let cap = max_side.max(1);
+    if iw <= cap && ih <= cap && img.width() > 0 && img.height() > 0 {
+        return egui::ColorImage::from_rgba_unmultiplied([iw as usize, ih as usize], img.as_raw());
+    }
+    let step = iw.max(ih).div_ceil(cap).max(1);
+    let w = (iw / step).max(1);
+    let h = (ih / step).max(1);
+    let mut pixels = Vec::with_capacity((w * h * 4) as usize);
+    let raw = img.as_raw();
+    let stride = (img.width() as usize) * 4;
+    for y in 0..h {
+        let sy = (y * step).min(img.height().saturating_sub(1)) as usize;
+        for x in 0..w {
+            let sx = (x * step).min(img.width().saturating_sub(1)) as usize;
+            let p = sy * stride + sx * 4;
+            if p + 4 <= raw.len() {
+                pixels.extend_from_slice(&raw[p..p + 4]);
+            } else {
+                pixels.extend_from_slice(&[0, 0, 0, 0]);
+            }
+        }
+    }
+    egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &pixels)
+}
+
 impl App {
     pub fn restyle_selected(&mut self) {
         let style = self.style.clone();
         let ids = self.selected.clone();
         for mark in &mut self.marks {
             if ids.contains(&mark.id) {
-                mark.style = style.clone();
+                mark.style = if matches!(mark.kind, MarkKind::Callout { .. }) {
+                    style.as_callout()
+                } else {
+                    style.clone()
+                };
                 crate::text_draw::grow_box(mark);
             }
         }
@@ -22,19 +56,71 @@ impl App {
 
     pub fn ensure_tex(&mut self, ctx: &Context) {
         let nearest = self.zoom >= 2.0;
-        if self.tex.is_some() && self.tex_gen == self.image_gen && self.tex_nearest == nearest {
+        if !self.tex.is_empty() && self.tex_gen == self.image_gen && self.tex_nearest == nearest {
             return;
         }
-        let color = egui::ColorImage::from_rgba_unmultiplied(
-            [self.image.width() as usize, self.image.height() as usize],
-            self.image.as_raw(),
-        );
         let filter = if nearest {
             egui::TextureOptions::NEAREST
         } else {
             egui::TextureOptions::LINEAR
         };
-        self.tex = Some(ctx.load_texture("snapo-doc", color, filter));
+        let w = self.image.width();
+        let h = self.image.height();
+        let raw_max = ctx.input(|i| i.max_texture_side) as u32;
+        let max_side = if raw_max == 0 { 2048 } else { raw_max.min(4096) };
+
+        self.tex.clear();
+        if w == 0 || h == 0 {
+            self.tex_gen = self.image_gen;
+            self.tex_nearest = nearest;
+            return;
+        }
+        if w <= max_side && h <= max_side {
+            let color = egui::ColorImage::from_rgba_unmultiplied(
+                [w as usize, h as usize],
+                self.image.as_raw(),
+            );
+            self.tex.push(super::DocTile {
+                x: 0,
+                y: 0,
+                w,
+                h,
+                handle: ctx.load_texture("snapo-doc", color, filter),
+            });
+        } else {
+            let raw = self.image.as_raw();
+            let stride = (w as usize) * 4;
+            let mut ty = 0u32;
+            while ty < h {
+                let th = max_side.min(h - ty);
+                let mut tx = 0u32;
+                while tx < w {
+                    let tw = max_side.min(w - tx);
+                    let row_bytes = (tw as usize) * 4;
+                    let mut buf = vec![0u8; row_bytes * (th as usize)];
+                    for y in 0..th as usize {
+                        let src_off = (ty as usize + y) * stride + (tx as usize) * 4;
+                        let dst_off = y * row_bytes;
+                        buf[dst_off..dst_off + row_bytes]
+                            .copy_from_slice(&raw[src_off..src_off + row_bytes]);
+                    }
+                    let color = egui::ColorImage::from_rgba_unmultiplied(
+                        [tw as usize, th as usize],
+                        &buf,
+                    );
+                    let name = format!("snapo-doc-{tx}-{ty}");
+                    self.tex.push(super::DocTile {
+                        x: tx,
+                        y: ty,
+                        w: tw,
+                        h: th,
+                        handle: ctx.load_texture(name, color, filter),
+                    });
+                    tx += tw;
+                }
+                ty += th;
+            }
+        }
         self.tex_gen = self.image_gen;
         self.tex_nearest = nearest;
     }
@@ -210,10 +296,8 @@ impl App {
             return None;
         };
         let rgba = image.to_rgba8();
-        let color = egui::ColorImage::from_rgba_unmultiplied(
-            [rgba.width() as usize, rgba.height() as usize],
-            rgba.as_raw(),
-        );
+        let max_side = (ctx.input(|i| i.max_texture_side) as u32).max(256).min(512);
+        let color = downsample_color(&rgba, max_side);
         let tex = ctx.load_texture(format!("thumb-{id}"), color, egui::TextureOptions::LINEAR);
         self.thumbs.insert(id.to_string(), tex.clone());
         Some(tex)
@@ -268,16 +352,8 @@ impl App {
             return stale;
         }
         let flat = self.flat();
-        let step = (flat.width() / 280).max(1);
-        let w = (flat.width() / step).max(1);
-        let h = (flat.height() / step).max(1);
-        let mut pixels = Vec::with_capacity((w * h * 4) as usize);
-        for y in 0..h {
-            for x in 0..w {
-                pixels.extend_from_slice(&flat.get_pixel(x * step, y * step).0);
-            }
-        }
-        let color = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &pixels);
+        let max_side = (ctx.input(|i| i.max_texture_side) as u32).max(256).min(512);
+        let color = downsample_color(&flat, max_side);
         self.thumbs.retain(|k, _| !k.starts_with("live-"));
         let tex = ctx.load_texture(&key, color, egui::TextureOptions::LINEAR);
         self.thumbs.insert(key, tex.clone());

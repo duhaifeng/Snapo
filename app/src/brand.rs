@@ -8,6 +8,7 @@ use tiny_skia::{
 };
 
 pub const NAME: &str = "Snapo";
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const BRAND_A: [u8; 3] = [124, 92, 255];
 pub const BRAND_B: [u8; 3] = [34, 195, 238];
 

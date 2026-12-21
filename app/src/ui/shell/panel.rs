@@ -34,6 +34,18 @@ fn draw_panel(app: &mut App, ui: &mut egui::Ui, panel: Rect) {
     p.text(field.left_center() + Vec2::new(30.0, 0.0), Align2::LEFT_CENTER, format!("#{r:02X}{g:02X}{b:02X}"), FontId::monospace(12.0), ui::text());
     icons::chevron(p, Rect::from_center_size(field.right_center() - Vec2::new(14.0, 0.0), Vec2::splat(13.0)), ui::label());
     if hit.on_hover_text("Color, font and advanced properties").clicked() {
+        if app.selected.len() == 1 {
+            if let Some(mark) = app.marks.iter().find(|m| {
+                m.id == app.selected[0] && matches!(m.kind, MarkKind::Text { .. } | MarkKind::Callout { .. })
+            }) {
+                let stroke = app.style.width;
+                app.style = mark.style.clone();
+                if matches!(mark.kind, MarkKind::Callout { .. }) {
+                    app.style.width = stroke;
+                }
+            }
+        }
+        let [r, g, b, _] = app.style.rgba;
         app.hex_draft = format!("{r:02X}{g:02X}{b:02X}");
         app.open_popup(Popup::Color, field);
     }
@@ -49,15 +61,15 @@ fn draw_panel(app: &mut App, ui: &mut egui::Ui, panel: Rect) {
             if !app.selected.is_empty() {
                 app.push_undo();
             }
-            app.style.rgba = ink;
-            app.remember_color(ink);
-            update_selection(app);
+            app.set_ink(ink);
         }
     }
-    // Width does not change a letter. While a text box is selected, that row sets the font size.
-    let font = app.tool == Tool::Text
+    // Width does not change a letter. While text or a callout is selected, that row sets the font size.
+    let font = matches!(app.tool, Tool::Text | Tool::Callout)
         || app.selected.iter().any(|id| {
-            app.marks.iter().any(|m| m.id == *id && matches!(m.kind, MarkKind::Text { .. }))
+            app.marks
+                .iter()
+                .any(|m| m.id == *id && matches!(m.kind, MarkKind::Text { .. } | MarkKind::Callout { .. }))
         });
     property_slider(app, ui, row(266.0, 28.0), if font { Prop::Font } else { Prop::Width });
     property_slider(app, ui, row(308.0, 28.0), Prop::Opacity);
@@ -100,9 +112,15 @@ fn property_slider(app: &mut App, ui: &egui::Ui, row: Rect, kind: Prop) {
     }
     if let Some(point) = hit.interact_pointer_pos().filter(|_| hit.clicked() || hit.dragged() || hit.drag_stopped()) {
         let new = egui::remap_clamp(point.x, track.x_range(), min..=max).round();
-        if matches!(kind, Prop::Font) && app.selected.len() == 1 {
+        if app.selected.len() == 1 {
             if let Some(mark) = app.marks.iter().find(|m| m.id == app.selected[0]) {
-                app.style = mark.style.clone();
+                if matches!(mark.kind, MarkKind::Text { .. } | MarkKind::Callout { .. }) {
+                    let stroke = app.style.width;
+                    app.style = mark.style.clone();
+                    if matches!(mark.kind, MarkKind::Callout { .. }) {
+                        app.style.width = stroke;
+                    }
+                }
             }
         }
         match kind {

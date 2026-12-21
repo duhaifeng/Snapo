@@ -64,6 +64,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 
 fn paint_display(ui: &mut egui::Ui, overlay: &mut Overlay, index: usize, grab: &DisplayGrab) {
     ui.ctx().request_repaint();
+    // Checked before a drag can commit, and on every display, not only the active one.
+    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        overlay.open = false;
+        overlay.result = None;
+        overlay.drag_from = None;
+        overlay.moving = false;
+        overlay.resize = None;
+        return;
+    }
+    if overlay.active == index {
+        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
+    }
     let screen = ui.max_rect();
     // The system may push the window below the menu bar. The picture is still
     // the whole display, so shift it until the pixels sit on the same screen point.
@@ -154,7 +166,7 @@ fn paint_display(ui: &mut egui::Ui, overlay: &mut Overlay, index: usize, grab: &
             }
         }
         nudge(ui, overlay);
-        if ui.input(|i| i.pointer.secondary_clicked()) || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        if ui.input(|i| i.pointer.secondary_clicked()) {
             overlay.open = false;
             overlay.result = None;
             return;
@@ -199,7 +211,8 @@ fn paint_display(ui: &mut egui::Ui, overlay: &mut Overlay, index: usize, grab: &
     }
     if let Some(pos) = pointer.filter(|p| screen.contains(*p)) {
         if overlay.guides {
-            let guide = Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 160));
+            // Snagit capture crosshair (#FF6600).
+            let guide = Stroke::new(1.0, Color32::from_rgb(255, 102, 0));
             ui.painter().line_segment([Pos2::new(0.0, pos.y), Pos2::new(screen.width(), pos.y)], guide);
             ui.painter().line_segment([Pos2::new(pos.x, 0.0), Pos2::new(pos.x, screen.height())], guide);
         }

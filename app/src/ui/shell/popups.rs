@@ -5,6 +5,9 @@ fn draw_popups(app: &mut App, ui: &mut egui::Ui) {
     if app.prefs_open {
         prefs_panel(app, ui);
     }
+    if app.settings_open {
+        settings_panel(app, ui);
+    }
     let popup = app.popup;
     let Some(anchor) = app.anchor else {
         return;
@@ -187,7 +190,7 @@ fn help_popup(app: &mut App, ui: &mut egui::Ui, mut rect: Rect) {
         "Cmd/Ctrl Z undo, Shift redo.",
         "Cmd/Ctrl C V copy and paste marks.",
         "Arrow keys nudge. Delete removes.",
-        "Cmd/Ctrl Shift S starts a screenshot.",
+        "Shortcuts live in Settings.",
         "Screenshot options are in Preferences.",
         "Space drag pans. Cmd/Ctrl scroll zooms.",
     ];
@@ -219,10 +222,8 @@ fn color_popup(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
         let r = Rect::from_min_size(rect.min + Vec2::new(15.0 + i as f32 * 29.0, 14.0), Vec2::splat(22.0));
         ui.painter().rect_filled(r, 6.0, Color32::from_rgba_unmultiplied(color[0], color[1], color[2], color[3]));
         if ui.interact(r, Id::unique(("swatch", i)), Sense::click()).clicked() {
-            app.style.rgba = *color;
             app.hex_draft = format!("{:02X}{:02X}{:02X}", color[0], color[1], color[2]);
-            app.remember_color(*color);
-            update_selection(app);
+            app.set_ink(*color);
         }
     }
     ui.painter().text(rect.min + Vec2::new(15.0, 56.0), Align2::LEFT_CENTER, "Recent", FontId::proportional(12.0), ui::label());
@@ -233,9 +234,8 @@ fn color_popup(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
         let r = Rect::from_min_size(rect.min + Vec2::new(76.0 + i as f32 * 28.0, 47.0), Vec2::splat(18.0));
         ui.painter().rect_filled(r, 5.0, Color32::from_rgba_unmultiplied(color[0], color[1], color[2], color[3]));
         if ui.interact(r, Id::unique(("recent", i)), Sense::click()).clicked() {
-            app.style.rgba = *color;
             app.hex_draft = format!("{:02X}{:02X}{:02X}", color[0], color[1], color[2]);
-            update_selection(app);
+            app.set_ink(*color);
         }
     }
     egui::Area::new(Id::unique("color-sliders"))
@@ -363,7 +363,7 @@ fn prefs_panel(app: &mut App, ui: &mut egui::Ui) {
     ui.painter().text(
         rect.min + Vec2::new(16.0, 56.0),
         Align2::LEFT_CENTER,
-        "Global shortcut: Cmd/Ctrl Shift S",
+        &format!("Global shortcut: {}", app.keys.get("shot").label()),
         FontId::proportional(12.0),
         ui::text(),
     );
@@ -397,35 +397,4 @@ fn menu_row(ui: &egui::Ui, rect: Rect, label: &str, on: bool, indent: f32) -> bo
     ui::control(ui.painter(), rect, &resp, on);
     ui.painter().text(rect.left_center() + Vec2::new(indent, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(13.0), if on { ui::select() } else { ui::text() });
     resp.clicked()
-}
-
-fn scroll_bar(app: &mut App, ui: &mut egui::Ui, _screen: Rect) {
-    let Some(job) = app.scroll_job.as_ref() else {
-        return;
-    };
-    if app.screenshot.is_some() {
-        return;
-    }
-    let status = if job.waiting { "Scrolling" } else { "Finishing" };
-    let label = format!("{status}  frame {}", job.frames);
-    let mut stop = false;
-    let width = ui.input(|i| i.viewport().monitor_size).map(|s| s.x).unwrap_or(1440.0);
-    ui.ctx().show_viewport_immediate(
-        egui::ViewportId::from_hash_of("snapo-scrolling"),
-        egui::ViewportBuilder::default()
-            .with_title("Scrolling")
-            .with_inner_size([220.0, 64.0])
-            .with_position(egui::pos2((width - 240.0).max(8.0), 28.0))
-            .with_always_on_top()
-            .with_resizable(false),
-        |ui, _| {
-            ui.label(label.clone());
-            if ui.button("Stop").clicked() {
-                stop = true;
-            }
-        },
-    );
-    if stop {
-        app.stop_scroll();
-    }
 }

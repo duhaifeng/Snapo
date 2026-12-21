@@ -171,6 +171,99 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+/// The bar for a scrolling capture. The user scrolls the selected area in the
+/// app underneath, so nothing here covers it: a frame sits just outside the
+/// selection and the bar sits below it (or above, near the screen edge).
+pub fn show_scroll(app: &mut App, ui: &mut egui::Ui) {
+    if app.screenshot.is_some() {
+        return;
+    }
+    let Some(job) = app.scroll_job.as_ref() else {
+        return;
+    };
+    let points = job.points;
+    let stitching = job.stitching;
+    let lost = job.lost;
+    let label = if stitching {
+        format!("Stitching {} views…", job.frames)
+    } else if lost {
+        format!("{} views  ·  too fast, scroll back up", job.frames)
+    } else if job.frames <= 1 {
+        "Scroll the area, then click Done".to_string()
+    } else {
+        format!("{} views  ·  ~{} px tall", job.frames, job.est_height)
+    };
+    let ctx = ui.ctx().clone();
+    let screen = ui.input(|i| i.viewport().monitor_size).unwrap_or(Vec2::new(1920.0, 1080.0));
+    if windows_follow_position() {
+        strips(&ctx, points);
+    }
+    let size = [396.0, 48.0];
+    let origin = if windows_follow_position() {
+        let mut o = video_edit::bar_origin(points, size, screen.y);
+        o[0] = o[0].clamp(8.0, (screen.x - size[0] - 8.0).max(8.0));
+        o
+    } else {
+        [(screen.x - size[0] - 20.0).max(8.0), 28.0]
+    };
+    let mut done = false;
+    let mut cancel = false;
+    ctx.show_viewport_immediate(
+        ViewportId::from_hash_of("snapo-scrolling"),
+        egui::ViewportBuilder::default()
+            .with_title("Scrolling")
+            .with_inner_size(size)
+            .with_position(egui::pos2(origin[0], origin[1]))
+            .with_always_on_top()
+            .with_decorations(false)
+            .with_transparent(false)
+            .with_has_shadow(false)
+            .with_resizable(false),
+        |ui, _| {
+            let bar = ui.max_rect().shrink(4.0);
+            ui.painter().rect_filled(bar, ui::R12, ui::surface_0());
+            let color = if lost && !stitching { ui::record() } else { ui::text() };
+            ui.painter().text(bar.left_center() + Vec2::new(12.0, 0.0), Align2::LEFT_CENTER, &label, FontId::new(ui::T13, egui::FontFamily::Proportional), color);
+            let done_rect = Rect::from_min_size(bar.right_top() + Vec2::new(-132.0, 6.0), Vec2::new(60.0, 28.0));
+            let cancel_rect = Rect::from_min_size(bar.right_top() + Vec2::new(-66.0, 6.0), Vec2::new(60.0, 28.0));
+            if !stitching {
+                text_button(ui, done_rect, "Done", true, &mut done);
+                if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    done = true;
+                }
+            }
+            text_button(ui, cancel_rect, "Cancel", false, &mut cancel);
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                cancel = true;
+            }
+        },
+    );
+    if let Some(job) = app.scroll_job.as_mut() {
+        job.finish |= done;
+        job.cancel |= cancel;
+    }
+}
+
+fn text_button(ui: &mut egui::Ui, rect: Rect, label: &str, primary: bool, flag: &mut bool) {
+    let hit = ui.interact(rect, Id::unique(("scroll-btn", label)), Sense::click());
+    let fill = match (primary, hit.hovered()) {
+        (true, true) => ui::accent().gamma_multiply(0.85),
+        (true, false) => ui::accent(),
+        (false, true) => ui::surface_3(),
+        (false, false) => ui::surface_2(),
+    };
+    ui.painter().rect_filled(rect, ui::R8, fill);
+    let ink = if primary { Color32::WHITE } else { ui::text() };
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, FontId::new(ui::T13, egui::FontFamily::Proportional), ink);
+    // Same as the icon buttons: a click on an always-on-top bar can arrive as press and release in one frame.
+    let released = ui.input(|i| {
+        i.events.iter().any(|ev| matches!(ev, egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, .. } if rect.contains(*pos)))
+    });
+    if hit.clicked() || released {
+        *flag = true;
+    }
+}
+
 fn outline(ctx: &egui::Context, points: [f32; 4], countdown: bool) {
     strips(ctx, points);
     if countdown {
@@ -204,7 +297,7 @@ fn outline(ctx: &egui::Context, points: [f32; 4], countdown: bool) {
     }
 }
 
-fn strips(ctx: &egui::Context, points: [f32; 4]) {
+pub(super) fn strips(ctx: &egui::Context, points: [f32; 4]) {
     let edges = [
         (points[0] - 3.0, points[1] - 3.0, points[2] + 6.0, 3.0),
         (points[0] - 3.0, points[1] + points[3], points[2] + 6.0, 3.0),

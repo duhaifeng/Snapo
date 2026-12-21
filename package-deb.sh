@@ -141,7 +141,7 @@ Architecture: amd64
 Maintainer: $DEB_MAINTAINER
 Installed-Size: $installed_size
 Depends: $depends
-Recommends: gnome-screenshot | flameshot | spectacle, xdotool
+Recommends: gnome-screenshot | flameshot | spectacle
 Description: capture a screen region and mark it up
  截取屏幕上的一块区域，画上矩形、箭头和短标签，再存成 PNG。
  在没有系统截图工具或没有录屏权限时，程序会改用一张示例图并说明原因。

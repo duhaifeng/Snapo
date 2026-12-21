@@ -102,7 +102,13 @@ fn move_endpoint(mark: &mut Mark, handle: u8, p: [f32; 2]) -> bool {
 fn mark_handle_hit(app: &App, view: &View, pointer: Pos2) -> Option<(u64, u8, [f32; 4])> {
     let id = *app.selected.last()?;
     let mark = app.marks.iter().find(|m| m.id == id)?;
-    let reach = 36.0 / view.zoom.max(0.2);
+    let zoom = view.zoom.max(0.2);
+    // Edge handles otherwise claim the whole balloon: their grab radius is
+    // larger than a typical callout, so Move could only stretch it.
+    let on_callout_body = app.tool == Tool::Move
+        && matches!(mark.kind, MarkKind::Callout { .. })
+        && rect_contains(mark.edit_rect(), view.to_image(pointer));
+    let reach = if on_callout_body { 10.0 / zoom } else { 36.0 / zoom };
     if let MarkKind::Callout { tail, .. } = &mark.kind {
         if dist(view.to_image(pointer), *tail) <= reach {
             return Some((id, 8, mark.edit_rect()));
@@ -151,11 +157,7 @@ fn draft(app: &mut App, a: [f32; 2], b: [f32; 2]) -> Mark {
         style.fill[3] = 0;
     }
     if app.tool == Tool::Callout {
-        style.fill = [255, 252, 245, 235];
-        style.rgba = [70, 74, 80, 255];
-        style.text_rgba = [40, 44, 48, 255];
-        style.width = 1.5;
-        style.font_size = 16.0;
+        style = style.as_callout();
         style.align = 1;
     }
     let kind = match app.tool {

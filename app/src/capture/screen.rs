@@ -43,6 +43,122 @@ pub fn capture_screen(cursor: bool) -> Result<RgbaImage, String> {
     }
 }
 
+/// Capture only the selected rectangle (without the pointer).
+/// On macOS this is the fallback when ScreenCaptureKit streaming is unavailable.
+pub fn capture_rect(
+    display: u32,
+    global_pts: [f32; 4],
+    region_px: [f32; 4],
+    out_w: u32,
+    out_h: u32,
+) -> Result<RgbaImage, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = (display, region_px);
+        let path = temp_png("r");
+        let rect = format!(
+            "{:.0},{:.0},{:.0},{:.0}",
+            global_pts[0],
+            global_pts[1],
+            global_pts[2].max(1.0),
+            global_pts[3].max(1.0)
+        );
+        let run = Command::new("/usr/sbin/screencapture")
+            .args(["-x", "-t", "png", "-R", &rect])
+            .arg(&path)
+            .output();
+        let img = match run {
+            Ok(out) if out.status.success() && path.exists() => load_png(&path)?,
+            _ => {
+                let _ = std::fs::remove_file(&path);
+                return Err("the selected area could not be captured".to_string());
+            }
+        };
+        if img.width() == out_w && img.height() == out_h {
+            Ok(img)
+        } else {
+            Ok(fit_dimensions(&img, out_w, out_h))
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = global_pts;
+        let shot = capture_display(display, false)?;
+        let img = crate::tools::crop(&shot, region_px);
+        if img.width() == out_w && img.height() == out_h {
+            Ok(img)
+        } else {
+            Ok(fit_dimensions(&img, out_w, out_h))
+        }
+    }
+}
+
+fn fit_dimensions(img: &RgbaImage, out_w: u32, out_h: u32) -> RgbaImage {
+    let w = out_w.max(1);
+    let h = out_h.max(1);
+    let mut out = RgbaImage::new(w, h);
+    let cw = img.width().min(w);
+    let ch = img.height().min(h);
+    for y in 0..ch {
+        for x in 0..cw {
+            out.put_pixel(x, y, *img.get_pixel(x, y));
+        }
+    }
+    out
+}
+
+/// Start the macOS ScreenCaptureKit helper that streams raw RGBA frames of one
+/// display sub-rectangle to stdout. Excludes this app's own windows and cursor.
+#[cfg(target_os = "macos")]
+pub fn start_scroll_stream(
+    display: u32,
+    local_pts: [f32; 4],
+    out_w: u32,
+    out_h: u32,
+) -> std::io::Result<std::process::Child> {
+    Command::new(env!("SNAPO_STREAM"))
+        .args([
+            display.to_string(),
+            format!("{:.3}", local_pts[0]),
+            format!("{:.3}", local_pts[1]),
+            format!("{:.3}", local_pts[2]),
+            format!("{:.3}", local_pts[3]),
+            out_w.to_string(),
+            out_h.to_string(),
+            std::process::id().to_string(),
+        ])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+}
+
+/// Take one display again, without the pointer unless asked.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub fn capture_display(index: u32, cursor: bool) -> Result<RgbaImage, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let path = temp_png(&format!("w{index}"));
+        let mut args = vec!["-D".to_string(), index.to_string()];
+        if cursor {
+            args.insert(0, "-C".to_string());
+        }
+        let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+        return match capture_command(&path, &refs) {
+            Ok(out) if out.status.success() && path.exists() => load_png(&path),
+            _ => {
+                let _ = std::fs::remove_file(&path);
+                Err("the display could not be captured".to_string())
+            }
+        };
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = index;
+        capture_screen(cursor)
+    }
+}
+
 fn capture_command(path: &PathBuf, extra: &[&str]) -> std::io::Result<std::process::Output> {
     #[cfg(target_os = "macos")]
     {

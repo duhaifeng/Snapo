@@ -97,6 +97,15 @@ pub enum OverlayDone {
     Video([f32; 4], bool),
 }
 
+/// One GPU texture slice of the open document so tall captures stay under `max_texture_side`.
+pub struct DocTile {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+    pub handle: TextureHandle,
+}
+
 pub struct App {
     pub doc_name: String,
     pub image: Arc<RgbaImage>,
@@ -132,7 +141,7 @@ pub struct App {
     pub screenshot: Option<PathBuf>,
     pub frames: u32,
     pub shot_done: bool,
-    pub tex: Option<TextureHandle>,
+    pub tex: Vec<DocTile>,
     pub tex_gen: u64,
     pub content_gen: u64,
     pub library: Library,
@@ -182,6 +191,14 @@ pub struct App {
     pub editor_home: Option<Pos2>,
     pub caps: crate::capture_prefs::CapturePrefs,
     pub cap_menu: u8,
+    pub settings_open: bool,
+    /// The click that opened settings must not also dismiss it.
+    pub settings_latch: bool,
+    pub shortcut_edit: Option<String>,
+    pub keys: crate::shortcuts::Shortcuts,
+    pub accent: u8,
+    /// 0 shortcuts, 1 appearance, 2 about.
+    pub settings_tab: u8,
 }
 
 impl App {
@@ -232,7 +249,7 @@ impl App {
             screenshot: screenshot.clone(),
             frames: 0,
             shot_done: false,
-            tex: None,
+            tex: Vec::new(),
             tex_gen: 0,
             content_gen: 1,
             library: if screenshot.is_some() {
@@ -284,6 +301,12 @@ impl App {
             editor_home: None,
             caps: crate::capture_prefs::CapturePrefs::default(),
             cap_menu: 0,
+            settings_open: false,
+            settings_latch: false,
+            shortcut_edit: None,
+            keys: crate::shortcuts::Shortcuts::default(),
+            accent: 0,
+            settings_tab: 0,
         };
         if screenshot.is_some() {
             app.current_id = "current".into();
@@ -331,6 +354,7 @@ impl App {
                 app.theme_mode = mode;
                 app.theme_name = name;
             }
+            app.load_settings();
         }
         crate::menu_bar::install(&mut app);
         if let Some(steps) = std::env::var_os("SNAPO_SCRIPT") {
@@ -341,6 +365,34 @@ impl App {
             }
         }
         app
+    }
+
+    pub fn load_settings(&mut self) {
+        let (accent, keys) = crate::shortcuts::load();
+        self.accent = accent;
+        self.keys = keys;
+        crate::ui::set_accent(accent);
+    }
+
+    pub fn save_settings(&self) {
+        if self.persist {
+            crate::shortcuts::save(self.accent, &self.keys);
+        }
+    }
+
+    pub fn reset_shortcuts(&mut self) {
+        self.keys = crate::shortcuts::Shortcuts::default();
+        self.shortcut_edit = None;
+        if self.persist {
+            self.hotkey_note = crate::menu_bar::sync_shot_hotkey(&self.keys.get("shot"));
+        }
+        self.save_settings();
+    }
+
+    pub fn pick_accent(&mut self, ix: u8) {
+        self.accent = ix;
+        crate::ui::set_accent(ix);
+        self.save_settings();
     }
 
     pub fn set_theme(&mut self, mode: u8, name: &'static str) {
@@ -403,7 +455,7 @@ impl App {
             screenshot: None,
             frames: 0,
             shot_done: false,
-            tex: None,
+            tex: Vec::new(),
             tex_gen: 0,
             content_gen: 1,
             library: Library::memory(),
@@ -451,6 +503,12 @@ impl App {
             editor_home: None,
             caps: crate::capture_prefs::CapturePrefs::default(),
             cap_menu: 0,
+            settings_open: false,
+            settings_latch: false,
+            shortcut_edit: None,
+            keys: crate::shortcuts::Shortcuts::default(),
+            accent: 0,
+            settings_tab: 0,
         }
     }
 
@@ -568,6 +626,7 @@ impl App {
 }
 
 mod doc;
+pub(crate) use doc::downsample_color;
 mod capture;
 mod arrange;
 mod frame;
@@ -635,6 +694,7 @@ fn guess_scale() -> u32 {
     2
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn crop_region(image: &RgbaImage, region: [f32; 4]) -> RgbaImage {
     crate::tools::crop(image, region)
 }

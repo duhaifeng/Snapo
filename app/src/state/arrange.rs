@@ -7,7 +7,7 @@ use egui::Vec2;
 use image::RgbaImage;
 
 use super::App;
-use crate::model::Mark;
+use crate::model::{Mark, MarkKind};
 
 #[derive(Clone)]
 pub struct DocBuf {
@@ -233,9 +233,29 @@ impl App {
         let Ok(value) = u32::from_str_radix(hex, 16) else {
             return;
         };
-        self.style.rgba = [(value >> 16) as u8, (value >> 8) as u8, value as u8, 255];
-        self.remember_color(self.style.rgba);
-        self.restyle_selected();
+        self.set_ink([(value >> 16) as u8, (value >> 8) as u8, value as u8, 255]);
+    }
+
+    /// Paint with `rgba`. A selected callout keeps its font and picks up the new colour on the fill and the letters.
+    pub fn set_ink(&mut self, rgba: [u8; 4]) {
+        if self.selected.len() == 1 {
+            if let Some(mark) = self.marks.iter().find(|m| m.id == self.selected[0] && matches!(m.kind, MarkKind::Callout { .. })) {
+                let stroke = self.style.width;
+                let mut kept = mark.style.clone();
+                kept.rgba = rgba;
+                kept.width = stroke;
+                self.style = kept;
+            } else {
+                self.style.rgba = rgba;
+            }
+        } else {
+            self.style.rgba = rgba;
+        }
+        self.remember_color(rgba);
+        if !self.selected.is_empty() {
+            self.restyle_selected();
+            self.bump();
+        }
     }
 
     pub fn remember_color(&mut self, color: [u8; 4]) {
@@ -250,11 +270,9 @@ impl App {
             return;
         }
         let p = self.image.get_pixel(x as u32, y as u32).0;
-        self.style.rgba = p;
         self.hex_draft = format!("{:02X}{:02X}{:02X}", p[0], p[1], p[2]);
-        self.remember_color(p);
-        self.restyle_selected();
         self.picking = false;
+        self.set_ink(p);
     }
 
     pub fn take_slot(&self) -> DocBuf {

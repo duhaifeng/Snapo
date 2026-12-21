@@ -13,7 +13,7 @@ fn draw_toolbar(app: &mut App, ui: &mut egui::Ui, bar: Rect) {
     if shot_hit.clicked() {
         app.start_still();
     }
-    let shortcut = if cfg!(target_os = "macos") { "Cmd Shift S" } else { "Ctrl Shift S" };
+    let shortcut = app.keys.get("shot").label();
     shot_hit.on_hover_text(format!("{}  ({shortcut})", app.caps.shot_mode_label()));
     let caret = Rect::from_min_size(shot.right_top(), Vec2::new(16.0, shot.height()));
     let caret_hit = ui.interact(caret, Id::unique("shot-mode"), Sense::click());
@@ -39,17 +39,20 @@ fn draw_toolbar(app: &mut App, ui: &mut egui::Ui, bar: Rect) {
     let copy_width = if bar.width() < 1100.0 { 36.0 } else { 94.0 };
     let copy = Rect::from_min_size(Pos2::new(bar.right() - copy_width - 16.0, center - 16.5), Vec2::new(copy_width, 33.0));
     let tools = [
-        Tool::Favorites, Tool::Arrow, Tool::Text, Tool::Callout, Tool::Shape,
-        Tool::Stamp, Tool::Fill, Tool::Move, Tool::Selection, Tool::Blur,
+        Tool::Move, Tool::Shape, Tool::Text, Tool::Arrow, Tool::Callout,
+        Tool::Stamp, Tool::Fill, Tool::Selection, Tool::Blur,
     ];
-    // Reserve the wider labels before centering the entire tool group.
+    // Reserve the wider Selection label before centering the entire tool group.
     let left = bar.left() + 260.0;
     // The drawing tools keep the gap the export button used to leave.
     let right = bar.right() - copy_width - 144.0;
-    let step = ((right - left - 18.0) / 11.0).min(47.0);
-    let mut x = (left + right - step * 11.0 - 18.0) * 0.5;
+    // Nine tools plus More. Selection's label is 9px wider than the other slots.
+    let slots = 10.0;
+    let extra = 9.0;
+    let step = ((right - left - extra) / slots).min(47.0);
+    let mut x = (left + right - step * slots - extra) * 0.5;
     for tool in tools {
-        let w = step + if matches!(tool, Tool::Favorites | Tool::Selection) { 9.0 } else { 0.0 };
+        let w = step + if matches!(tool, Tool::Selection) { extra } else { 0.0 };
         let rect = slot(x + w * 0.5, w - 1.0);
         let hit = toolbar_item(ui, rect, tool.label(), Icon::for_tool(tool), app.tool == tool, true);
         if hit.double_clicked() {
@@ -63,17 +66,14 @@ fn draw_toolbar(app: &mut App, ui: &mut egui::Ui, bar: Rect) {
             match tool {
                 Tool::Shape => app.open_popup(Popup::Shape, rect),
                 Tool::Stamp => app.open_popup(Popup::Stamp, rect),
-                Tool::Favorites => {
-                    app.apply_quick(app.quick_index);
-                    app.tool = Tool::Favorites;
-                }
                 _ => {}
             }
         }
-        let tip = if tool.shortcut().is_empty() {
+        let letter = app.keys.tool_hint(tool);
+        let tip = if letter.is_empty() {
             tool.label().to_string()
         } else {
-            format!("{}  ({})", tool.label(), tool.shortcut())
+            format!("{}  ({letter})", tool.label())
         };
         hit.on_hover_text(tip);
         x += w;
