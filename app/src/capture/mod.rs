@@ -25,8 +25,12 @@ pub struct ScrollJob {
     pub est_height: u32,
     pub lost: bool,
     pub stitching: bool,
+    /// 0..=1 while the views are being stitched. 0 until Done.
+    pub progress: f32,
     pub finish: bool,
     pub cancel: bool,
+    /// Drop what was collected and capture the same area again.
+    pub restart: bool,
 }
 
 /// What the worker thread reports once a take has been closed and joined.

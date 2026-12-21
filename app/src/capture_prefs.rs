@@ -35,7 +35,14 @@ pub struct CapturePrefs {
     pub delay_secs: u32,
     /// 0 open the editor, 1 leave the current document alone.
     pub open_in: u8,
+    /// The round magnifier beside the capture crosshair.
+    #[serde(default = "magnifier_on")]
+    pub magnifier: bool,
     pub presets: Vec<Preset>,
+}
+
+fn magnifier_on() -> bool {
+    true
 }
 
 impl Default for CapturePrefs {
@@ -50,6 +57,7 @@ impl Default for CapturePrefs {
             delay_on: false,
             delay_secs: 3,
             open_in: 0,
+            magnifier: true,
             presets: Vec::new(),
         }
     }

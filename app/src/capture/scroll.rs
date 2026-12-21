@@ -28,6 +28,8 @@ pub struct ScrollStatus {
     pub est_height: u32,
     pub lost: bool,
     pub stitching: bool,
+    /// 0 while capturing, then 0..=1 while the views are stitched.
+    pub progress: f32,
     pub error: Option<String>,
 }
 
@@ -78,6 +80,7 @@ impl ScrollCollector {
             est_height: self.est_height,
             lost: self.lost,
             stitching: false,
+            progress: 0.0,
             error: None,
         }
     }
@@ -206,13 +209,18 @@ impl ScrollCollector {
     }
 
     /// Flush the most recent buffered frame and stitch all retained keyframes.
-    pub fn finish(mut self) -> StitchResult {
+    #[cfg(test)]
+    pub fn finish(self) -> StitchResult {
+        self.finish_with(&mut |_| {})
+    }
+
+    pub fn finish_with(mut self, on_progress: &mut dyn FnMut(f32)) -> StitchResult {
         if let Some((last, _)) = self.latest.take() {
             if self.keyframes.len() < MAX_KEYFRAMES {
                 self.keyframes.push(last);
             }
         }
-        stitch::stitch_sequence(&self.keyframes, self.max_height)
+        stitch::stitch_sequence_progress(&self.keyframes, self.max_height, on_progress)
     }
 }
 
@@ -244,6 +252,7 @@ impl ScrollSession {
             est_height: first.height(),
             lost: false,
             stitching: false,
+            progress: 0.0,
             error: None,
         };
         let status = Arc::new(Mutex::new(initial));
@@ -410,9 +419,17 @@ impl ScrollSession {
             }
 
             update_status(&collector, true, error.clone());
+            let status_p = Arc::clone(&status_t);
+            let wake_p = Arc::clone(&wake);
             let result = match error {
                 Some(err) if collector.status().frames <= 1 => Err(err),
-                _ => Ok(collector.finish()),
+                _ => Ok(collector.finish_with(&mut |progress| {
+                    if let Ok(mut st) = status_p.lock() {
+                        st.stitching = true;
+                        st.progress = progress;
+                    }
+                    wake_p();
+                })),
             };
             let _ = tx.send(result);
             wake();

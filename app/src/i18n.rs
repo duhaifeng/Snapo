@@ -71,6 +71,8 @@ pub enum Key {
     Shortcuts,
     Theme,
     AccentColor,
+    Magnifier,
+    MagnifierHint,
     Version,
     Change,
     PressKeys,
@@ -242,6 +244,8 @@ fn en(key: Key) -> &'static str {
         Key::Shortcuts => "Shortcuts",
         Key::Theme => "Theme",
         Key::AccentColor => "Accent",
+        Key::Magnifier => "Magnifier",
+        Key::MagnifierHint => "Show it beside the crosshair while capturing",
         Key::Version => "Version",
         Key::Change => "Change",
         Key::PressKeys => "Press keys",
@@ -326,6 +330,8 @@ fn zh(key: Key) -> &'static str {
         Key::Shortcuts => "快捷键",
         Key::Theme => "主题",
         Key::AccentColor => "主题颜色",
+        Key::Magnifier => "放大镜",
+        Key::MagnifierHint => "截图时在十字准星旁边显示",
         Key::Version => "版本",
         Key::Change => "更改",
         Key::PressKeys => "请按键",
@@ -352,7 +358,7 @@ fn zh(key: Key) -> &'static str {
 mod tests {
     use super::*;
 
-    const KEYS: [Key; 79] = [
+    const KEYS: [Key; 81] = [
         Key::File,
         Key::NewFromClipboard,
         Key::New,
@@ -413,6 +419,8 @@ mod tests {
         Key::Shortcuts,
         Key::Theme,
         Key::AccentColor,
+        Key::Magnifier,
+        Key::MagnifierHint,
         Key::Version,
         Key::Change,
         Key::PressKeys,

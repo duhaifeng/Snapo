@@ -689,7 +689,13 @@ struct Segment {
 /// Stitch a sequence of captured frames into one tall image, preserving full
 /// frame width. Handles scroll-back without duplicating rows, keeps sticky
 /// headers/footers once, and counts unrecoverable fast-scroll gaps.
+#[cfg(test)]
 pub fn stitch_sequence(frames: &[RgbaImage], max_height: u32) -> StitchResult {
+    stitch_sequence_progress(frames, max_height, &mut |_| {})
+}
+
+/// Same as `stitch_sequence`. `on_progress` is called with 0..=1 as each view is matched.
+pub fn stitch_sequence_progress(frames: &[RgbaImage], max_height: u32, on_progress: &mut dyn FnMut(f32)) -> StitchResult {
     if frames.is_empty() {
         return StitchResult { image: RgbaImage::new(1, 1), used: 0, gaps: 0, truncated: false };
     }
@@ -849,7 +855,9 @@ pub fn stitch_sequence(frames: &[RgbaImage], max_height: u32) -> StitchResult {
         leftover
     };
 
+    let steps = (frames.len() - 1).max(1) as f32;
     for i in 1..frames.len() {
+        on_progress(i as f32 / steps);
         if truncated {
             break;
         }

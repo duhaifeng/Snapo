@@ -1,6 +1,7 @@
 //! The selection bar and the recording bar. Neither window covers the recorded pixels.
 
-use egui::{Align2, Color32, FontId, Id, Pos2, Rect, Sense, Vec2, ViewportId};
+use std::sync::atomic::{AtomicU8, Ordering};
+use egui::{Align2, Color32, FontId, Id, Pos2, Rect, Sense, Stroke, Vec2, ViewportId};
 
 use crate::state::App;
 use crate::ui::{self, icons, icons::Icon};
@@ -183,22 +184,29 @@ pub fn show_scroll(app: &mut App, ui: &mut egui::Ui) {
     };
     let points = job.points;
     let stitching = job.stitching;
+    let progress = job.progress;
     let lost = job.lost;
-    let label = if stitching {
-        format!("Stitching {} views…", job.frames)
-    } else if lost {
-        format!("{} views  ·  too fast, scroll back up", job.frames)
-    } else if job.frames <= 1 {
-        "Scroll the area, then click Done".to_string()
-    } else {
-        format!("{} views  ·  ~{} px tall", job.frames, job.est_height)
-    };
+    let frames = job.frames;
+    if job.finish {
+        // The capture frame and its bar leave. The editor is already back, and the
+        // stitch keeps running on the worker; this card only reports it.
+        BAR_CLICKS.store(0, Ordering::Relaxed);
+        let ctx = ui.ctx().clone();
+        close_floating(&ctx);
+        ctx.send_viewport_cmd_to(ViewportId::from_hash_of("snapo-scrolling"), egui::ViewportCommand::Close);
+        let mut cancel = false;
+        stitch_card(ui, progress, frames, &mut cancel);
+        if let Some(job) = app.scroll_job.as_mut() {
+            job.cancel |= cancel;
+        }
+        return;
+    }
     let ctx = ui.ctx().clone();
     let screen = ui.input(|i| i.viewport().monitor_size).unwrap_or(Vec2::new(1920.0, 1080.0));
     if windows_follow_position() {
         strips(&ctx, points);
     }
-    let size = [396.0, 48.0];
+    let size = [620.0, 56.0];
     let origin = if windows_follow_position() {
         let mut o = video_edit::bar_origin(points, size, screen.y);
         o[0] = o[0].clamp(8.0, (screen.x - size[0] - 8.0).max(8.0));
@@ -206,62 +214,181 @@ pub fn show_scroll(app: &mut App, ui: &mut egui::Ui) {
     } else {
         [(screen.x - size[0] - 20.0).max(8.0), 28.0]
     };
-    let mut done = false;
-    let mut cancel = false;
-    ctx.show_viewport_immediate(
-        ViewportId::from_hash_of("snapo-scrolling"),
+    let bar_id = ViewportId::from_hash_of("snapo-scrolling");
+    // Deferred: the bar repaints on its own input and this window's frames stay
+    // short even while the capture stream loads the GPU. Clicks come back as bits.
+    let look = lost as u8 | (stitching as u8) << 1;
+    if BAR_LOOK.swap(look, Ordering::Relaxed) != look {
+        ctx.request_repaint_of(bar_id);
+    }
+    ctx.show_viewport_deferred(
+        bar_id,
         egui::ViewportBuilder::default()
             .with_title("Scrolling")
             .with_inner_size(size)
             .with_position(egui::pos2(origin[0], origin[1]))
             .with_always_on_top()
             .with_decorations(false)
-            .with_transparent(false)
+            .with_transparent(true)
             .with_has_shadow(false)
             .with_resizable(false),
-        |ui, _| {
-            let bar = ui.max_rect().shrink(4.0);
-            ui.painter().rect_filled(bar, ui::R12, ui::surface_0());
-            let color = if lost && !stitching { ui::record() } else { ui::text() };
-            ui.painter().text(bar.left_center() + Vec2::new(12.0, 0.0), Align2::LEFT_CENTER, &label, FontId::new(ui::T13, egui::FontFamily::Proportional), color);
-            let done_rect = Rect::from_min_size(bar.right_top() + Vec2::new(-132.0, 6.0), Vec2::new(60.0, 28.0));
-            let cancel_rect = Rect::from_min_size(bar.right_top() + Vec2::new(-66.0, 6.0), Vec2::new(60.0, 28.0));
-            if !stitching {
-                text_button(ui, done_rect, "Done", true, &mut done);
-                if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    done = true;
-                }
-            }
-            text_button(ui, cancel_rect, "Cancel", false, &mut cancel);
-            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                cancel = true;
+        move |ui, _| {
+            let bits = BAR_CLICKS.load(Ordering::Relaxed);
+            let (mut done, mut restart, mut cancel) = (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
+            scroll_bar(ui, lost, stitching, &mut done, &mut restart, &mut cancel);
+            let now = done as u8 | (restart as u8) << 1 | (cancel as u8) << 2;
+            if now != bits {
+                BAR_CLICKS.fetch_or(now, Ordering::Relaxed);
+                ui.ctx().request_repaint_of(ViewportId::ROOT);
             }
         },
     );
+    // Done stays set so the bar keeps looking disabled until the job leaves.
+    let bits = BAR_CLICKS.fetch_and(1, Ordering::Relaxed);
     if let Some(job) = app.scroll_job.as_mut() {
-        job.finish |= done;
-        job.cancel |= cancel;
+        job.finish |= bits & 1 != 0;
+        job.restart |= bits & 2 != 0;
+        job.cancel |= bits & 4 != 0;
     }
 }
 
-fn text_button(ui: &mut egui::Ui, rect: Rect, label: &str, primary: bool, flag: &mut bool) {
-    let hit = ui.interact(rect, Id::unique(("scroll-btn", label)), Sense::click());
-    let fill = match (primary, hit.hovered()) {
-        (true, true) => ui::accent().gamma_multiply(0.85),
-        (true, false) => ui::accent(),
-        (false, true) => ui::surface_3(),
-        (false, false) => ui::surface_2(),
+/// Clicks made in the scrolling bar window: 1 Done, 2 Restart, 4 Cancel.
+static BAR_CLICKS: AtomicU8 = AtomicU8::new(0);
+/// What the bar last showed (lost, stitching), to repaint it only on a change.
+static BAR_LOOK: AtomicU8 = AtomicU8::new(0);
+
+/// The scrolling bar: a blue Done, a yellow tip, then restart and close.
+fn scroll_bar(ui: &mut egui::Ui, lost: bool, stitching: bool, done: &mut bool, restart: &mut bool, cancel: &mut bool) {
+    if ui.input(|i| i.key_pressed(egui::Key::Enter)) && !stitching {
+        *done = true;
+    }
+    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        *cancel = true;
+    }
+    let bar = ui.max_rect();
+    let done_rect = Rect::from_min_size(bar.min + Vec2::new(8.0, 8.0), Vec2::new(112.0, 40.0));
+    let close_rect = Rect::from_min_size(bar.right_top() + Vec2::new(-48.0, 8.0), Vec2::splat(40.0));
+    let again_rect = close_rect.translate(Vec2::new(-48.0, 0.0));
+    let live = !stitching && !*done;
+    if bar_hit(ui, done_rect, "scroll-done", live).0 {
+        *done = true;
+    }
+    let (again_hot, again_hover) = bar_hit(ui, again_rect, "scroll-again", live);
+    let (close_hot, close_hover) = bar_hit(ui, close_rect, "scroll-close", live);
+    if again_hot {
+        *restart = true;
+    }
+    if close_hot {
+        *cancel = true;
+    }
+    let p = ui.painter();
+    p.rect_filled(bar, 14.0, Color32::from_rgb(46, 46, 48));
+    let blue = if !stitching && !*done { Color32::from_rgb(47, 116, 240) } else { Color32::from_rgb(47, 116, 240).gamma_multiply(0.45) };
+    p.rect_filled(done_rect, 10.0, blue);
+    let mark = Rect::from_center_size(done_rect.left_center() + Vec2::new(22.0, 0.0), Vec2::splat(13.0));
+    p.rect_filled(mark, 2.5, Color32::WHITE);
+    p.text(done_rect.left_center() + Vec2::new(38.0, 0.0), Align2::LEFT_CENTER, "Done", FontId::new(15.0, egui::FontFamily::Proportional), Color32::WHITE);
+    let tip = if lost {
+        "Tip: Scroll back up — that was too fast"
+    } else {
+        "Tip: Scroll slowly for the best results"
     };
-    ui.painter().rect_filled(rect, ui::R8, fill);
-    let ink = if primary { Color32::WHITE } else { ui::text() };
-    ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, FontId::new(ui::T13, egui::FontFamily::Proportional), ink);
-    // Same as the icon buttons: a click on an always-on-top bar can arrive as press and release in one frame.
-    let released = ui.input(|i| {
-        i.events.iter().any(|ev| matches!(ev, egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, .. } if rect.contains(*pos)))
-    });
-    if hit.clicked() || released {
+    let tip_rect = Rect::from_min_max(done_rect.right_top(), again_rect.left_bottom());
+    p.text(tip_rect.center(), Align2::CENTER_CENTER, tip, FontId::new(14.0, egui::FontFamily::Proportional), Color32::from_rgb(242, 186, 46));
+    let again_fill = if again_hover { Color32::from_rgb(86, 86, 90) } else { Color32::from_rgb(68, 68, 72) };
+    let close_fill = if close_hover { Color32::from_rgb(86, 86, 90) } else { Color32::from_rgb(68, 68, 72) };
+    p.rect_filled(again_rect, 10.0, again_fill);
+    p.rect_filled(close_rect, 10.0, close_fill);
+    icons::paint(p, again_rect.shrink(9.0), Icon::Reset, Color32::WHITE);
+    icons::paint(p, close_rect.shrink(9.0), Icon::Close, Color32::WHITE);
+}
+
+fn bar_hit(ui: &mut egui::Ui, rect: Rect, id: &str, enabled: bool) -> (bool, bool) {
+    let hit = ui.interact(rect, ui.scope_id().with(id), Sense::click());
+    let pressed = enabled && (hit.clicked() || ui.input(|i| {
+        i.events.iter().any(|ev| {
+            matches!(ev, egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. } if rect.contains(*pos))
+        }) || (i.pointer.primary_pressed() && i.pointer.interact_pos().is_some_and(|p| rect.contains(p)))
+    }));
+    (pressed, hit.hovered())
+}
+
+/// Shown in the editor while the scrolling views are joined. The work itself is on the worker thread.
+fn stitch_card(ui: &mut egui::Ui, progress: f32, frames: u32, cancel: &mut bool) {
+    ui.ctx().request_repaint();
+    let screen = ui.max_rect();
+    let _ = ui.interact(screen, Id::unique("stitch-block"), Sense::click());
+    let card = Rect::from_center_size(screen.center(), Vec2::new(360.0, 132.0));
+    let p = ui.painter();
+    p.rect_filled(screen, 0.0, Color32::from_black_alpha(110));
+    p.rect_filled(card, ui::R12, ui::surface_0());
+    p.rect_stroke(card, ui::R12, Stroke::new(1.0, ui::line()), egui::StrokeKind::Inside);
+    p.text(
+        card.left_top() + Vec2::new(20.0, 28.0),
+        Align2::LEFT_CENTER,
+        "Stitching the picture",
+        FontId::new(ui::T15, egui::FontFamily::Proportional),
+        ui::text(),
+    );
+    p.text(
+        card.left_top() + Vec2::new(20.0, 50.0),
+        Align2::LEFT_CENTER,
+        format!("{frames} views"),
+        FontId::new(ui::T12, egui::FontFamily::Proportional),
+        ui::text_faint(),
+    );
+    let track = Rect::from_min_size(card.left_top() + Vec2::new(20.0, 72.0), Vec2::new(card.width() - 40.0, 8.0));
+    p.rect_filled(track, 4.0, ui::surface_3());
+    let fill = if progress > 0.0 {
+        Rect::from_min_size(track.min, Vec2::new((track.width() * progress.clamp(0.0, 1.0)).max(8.0), track.height()))
+    } else {
+        let t = (ui.input(|i| i.time) as f32 * 0.6).fract();
+        let w = track.width() * 0.3;
+        Rect::from_min_size(Pos2::new(track.left() + (track.width() - w) * t, track.top()), Vec2::new(w, track.height()))
+    };
+    p.rect_filled(fill, 4.0, ui::accent());
+    let cancel_rect = Rect::from_min_size(card.right_bottom() + Vec2::new(-92.0, -44.0), Vec2::new(72.0, 28.0));
+    text_button(ui, cancel_rect, "Cancel", false, true, cancel);
+    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        *cancel = true;
+    }
+}
+
+fn text_button(ui: &mut egui::Ui, rect: Rect, label: &str, primary: bool, enabled: bool, flag: &mut bool) {
+    let id = ui.scope_id().with(("scroll-btn", label));
+    let hit = ui.interact(rect, id, Sense::click());
+    // The press itself counts. Waiting for the release dropped clicks on this always-on-top bar.
+    let down = enabled && {
+        let pressed = ui.input(|i| {
+            i.events.iter().any(|ev| {
+                matches!(ev, egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. } if rect.contains(*pos))
+            }) || (i.pointer.primary_pressed() && i.pointer.interact_pos().is_some_and(|p| rect.contains(p)))
+        });
+        pressed || hit.clicked()
+    };
+    if down {
         *flag = true;
     }
+    let live = enabled && !*flag;
+    let fill = if !live {
+        ui::surface_3()
+    } else {
+        match (primary, hit.hovered()) {
+            (true, true) => ui::accent().gamma_multiply(0.85),
+            (true, false) => ui::accent(),
+            (false, true) => ui::surface_3(),
+            (false, false) => ui::surface_2(),
+        }
+    };
+    ui.painter().rect_filled(rect, ui::R8, fill);
+    let ink = if !live {
+        ui::text_faint()
+    } else if primary {
+        Color32::WHITE
+    } else {
+        ui::text()
+    };
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, FontId::new(ui::T13, egui::FontFamily::Proportional), ink);
 }
 
 fn outline(ctx: &egui::Context, points: [f32; 4], countdown: bool) {
@@ -305,7 +432,9 @@ pub(super) fn strips(ctx: &egui::Context, points: [f32; 4]) {
         (points[0] + points[2], points[1], 3.0, points[3]),
     ];
     for (i, (x, y, w, h)) in edges.iter().enumerate() {
-        ctx.show_viewport_immediate(
+        // Deferred: each strip repaints only when it moves, so the four extra
+        // windows do not slow every frame of the main window (~60ms each).
+        ctx.show_viewport_deferred(
             ViewportId::from_hash_of(("snapo-edge", i)),
             egui::ViewportBuilder::default()
                 .with_title("Edge")

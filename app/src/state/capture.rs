@@ -65,6 +65,7 @@ impl App {
             mode: self.capture_mode,
             preset: self.preset,
             pick_window: self.capture_mode == CaptureMode::Image && self.caps.selection == 0,
+            loupe_on: self.caps.magnifier,
             ..Overlay::default()
         };
         // GNOME only shows the screenshot prompt for the focused app. Ask now,
@@ -149,8 +150,11 @@ impl App {
     pub(super) fn tick_armed_capture(&mut self, ctx: &egui::Context, dt: f32) {
         if !self.arm_capture {
             self.shoot_rx = None;
-            let busy = self.video_job.is_some() || self.scroll_job.is_some();
-            if busy && self.editor_home.is_some() {
+            // A scrolling take stays off-screen only while the user is still scrolling.
+            // Done brings the editor back at once; stitching continues behind the progress bar.
+            let park = self.editor_home.is_some()
+                && (self.video_job.is_some() || self.scroll_job.as_ref().is_some_and(|job| !job.finish));
+            if park {
                 ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(-12000.0, -12000.0)));
                 ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
                 self.editor_hidden = true;
@@ -328,8 +332,10 @@ impl App {
                     est_height,
                     lost: false,
                     stitching: false,
+                    progress: 0.0,
                     finish: false,
                     cancel: false,
+                    restart: false,
                 });
                 self.toast("Scroll the selected area yourself, then click Done.");
             }
@@ -414,6 +420,25 @@ impl App {
             self.toast("Scrolling capture cancelled.");
             return;
         }
+        if job.restart {
+            if let Some(mut session) = job.session.take() {
+                session.cancel();
+            }
+            let w = job.region[2].max(1.0) as u32;
+            let h = job.region[3].max(1.0) as u32;
+            match crate::capture::screen::capture_rect(job.display, job.points, job.region, w, h) {
+                Ok(image) => {
+                    job.est_height = image.height();
+                    job.first = Some(image);
+                    job.frames = 1;
+                    job.lost = false;
+                    job.restart = false;
+                    self.scroll_job = Some(job);
+                }
+                Err(err) => self.toast(err),
+            }
+            return;
+        }
         if let Some(session) = job.session.as_mut() {
             if job.finish {
                 session.finish();
@@ -423,6 +448,7 @@ impl App {
             job.est_height = st.est_height;
             job.lost = st.lost;
             job.stitching = st.stitching || job.finish;
+            job.progress = st.progress;
 
             if let Some(outcome) = session.poll_done() {
                 let scale = job.scale.max(1);

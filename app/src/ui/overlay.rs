@@ -264,17 +264,11 @@ fn paint_display(ui: &mut egui::Ui, overlay: &mut Overlay, index: usize, grab: &
     }
     if let Some(pos) = pointer.filter(|p| screen.contains(*p)) {
         if overlay.guides {
-            // Deep yellow (#B8860B). The short cross on the pointer is heavier than the screen-long guides.
-            let guide = Stroke::new(2.0, CROSSHAIR);
-            let hair = Stroke::new(6.0, CROSSHAIR);
-            let arm = 56.0;
-            ui.painter().line_segment([Pos2::new(0.0, pos.y), Pos2::new(screen.width(), pos.y)], guide);
-            ui.painter().line_segment([Pos2::new(pos.x, 0.0), Pos2::new(pos.x, screen.height())], guide);
-            ui.painter().line_segment([Pos2::new(pos.x - arm, pos.y), Pos2::new(pos.x + arm, pos.y)], hair);
-            ui.painter().line_segment([Pos2::new(pos.x, pos.y - arm), Pos2::new(pos.x, pos.y + arm)], hair);
-        }
-        if overlay.loupe_on {
-            loupe(ui, &grab.image, to_px(pos), pos);
+            let size = match overlay.selection {
+                Some(sel) => format!("{} x {}", sel[2].round() as i32, sel[3].round() as i32),
+                None => format!("{} x {}", grab.size_pts[0].round() as i32, grab.size_pts[1].round() as i32),
+            };
+            crosshair(ui, screen, pos, overlay.selection.is_none(), overlay.loupe_on, &size, &grab.image, to_px(pos));
         }
     }
     if overlay.hints && overlay.active == index {
@@ -282,8 +276,8 @@ fn paint_display(ui: &mut egui::Ui, overlay: &mut Overlay, index: usize, grab: &
     }
 }
 
-/// Deep yellow (#B8860B), shared by the crosshair, the window outline and the region frame.
-const CROSSHAIR: Color32 = Color32::from_rgb(184, 134, 11);
+/// Orange from the capture crosshair, also used for the window outline and the region frame.
+const CROSSHAIR: Color32 = Color32::from_rgb(184, 112, 42);
 
 /// A dashed rectangle whose dashes travel along its edge. `flow` is the distance they have moved.
 fn dashed_rect(painter: &egui::Painter, rect: Rect, stroke: Stroke, flow: f32) {
@@ -338,11 +332,10 @@ fn sel_zero() -> [f32; 4] {
     [0.0, 0.0, 1.0, 1.0]
 }
 
-/// A still capture goes to the editor when the region drag ends.
-/// Video keeps the record bar, and a panorama still waits for Enter.
+/// Releasing a region large enough starts the take: the editor for a still,
+/// the record bar for video, the scroll take for a panorama.
 fn release_opens_editor(mode: CaptureMode, selection: Option<[f32; 4]>) -> bool {
-    matches!(mode, CaptureMode::Image)
-        && selection.is_some_and(|sel| sel[2] >= 4.0 && sel[3] >= 4.0)
+    selection.is_some_and(|sel| sel[2] >= 4.0 && sel[3] >= 4.0) && matches!(mode, CaptureMode::Image | CaptureMode::Video | CaptureMode::Scroll)
 }
 
 fn ensure_tex(ui: &egui::Ui, overlay: &mut Overlay, index: usize, grab: &DisplayGrab) {
@@ -428,38 +421,80 @@ fn shade_outside(ui: &egui::Ui, outer: Rect, hole: Rect) {
     p.rect_filled(Rect::from_min_max(Pos2::new(hole.max.x, hole.min.y), Pos2::new(outer.max.x, hole.max.y)), 0.0, shade);
 }
 
-fn loupe(ui: &egui::Ui, image: &image::RgbaImage, ip: [f32; 2], pos: Pos2) {
-    let size = 96.0;
-    let origin = pos + Vec2::new(24.0, 24.0);
-    let rect = Rect::from_min_size(origin, Vec2::splat(size));
-    ui.painter().rect_filled(rect, 4.0, Color32::from_rgb(16, 16, 16));
-    let scale = 6.0;
-    let x0 = ip[0] as i32 - 8;
-    let y0 = ip[1] as i32 - 8;
-    for row in 0..16 {
-        for col in 0..16 {
+/// Thin orange lines through the pointer, a hint on the left, and a round magnifier below.
+fn crosshair(ui: &egui::Ui, screen: Rect, pos: Pos2, hint: bool, loupe_on: bool, size: &str, image: &image::RgbaImage, ip: [f32; 2]) {
+    let p = ui.painter();
+    let line = Stroke::new(1.5, CROSSHAIR);
+    p.line_segment([Pos2::new(screen.left(), pos.y), Pos2::new(screen.right(), pos.y)], line);
+    p.line_segment([Pos2::new(pos.x, screen.top()), Pos2::new(pos.x, screen.bottom())], line);
+    // 8mm out from the center, each arm carries a 15mm bar. One point is 1/72 inch.
+    let gap = 8.0 / 25.4 * 72.0;
+    let bar = 15.0 / 25.4 * 72.0;
+    let thick = Stroke::new(4.0, CROSSHAIR);
+    for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+        let from = pos + Vec2::new(dx * gap, dy * gap);
+        let to = pos + Vec2::new(dx * (gap + bar), dy * (gap + bar));
+        p.line_segment([from, to], thick);
+    }
+    if hint {
+        let galley = p.layout_no_wrap("Click, hold, and drag to select region".to_string(), FontId::proportional(13.0), Color32::WHITE);
+        let mut pill = Rect::from_center_size(
+            Pos2::new(pos.x - galley.size().x * 0.5 - 36.0, pos.y),
+            Vec2::new(galley.size().x + 22.0, 28.0),
+        );
+        if pill.left() < screen.left() + 8.0 {
+            pill = pill.translate(Vec2::new(pos.x + 28.0 - pill.left(), 0.0));
+        }
+        p.rect_filled(pill, 8.0, Color32::from_rgb(28, 28, 30));
+        p.galley(pill.center() - galley.size() * 0.5, galley, Color32::WHITE);
+    }
+    if loupe_on {
+        round_loupe(p, screen, pos, size, image, ip);
+    }
+}
+
+/// A circle of the pixels under the pointer, with the capture size underneath.
+/// It sits in one quadrant of the cross so the screen-long lines never run through it.
+fn round_loupe(p: &egui::Painter, screen: Rect, pos: Pos2, size: &str, image: &image::RgbaImage, ip: [f32; 2]) {
+    let radius = 46.0;
+    let galley = p.layout_no_wrap(size.to_string(), FontId::proportional(12.0), Color32::WHITE);
+    let label_w = galley.size().x + 18.0;
+    // Right and below when the pointer is in the top-left of the screen, and the opposite
+    // way as it crosses the middle, so the circle stays on screen and off both axes.
+    let sx = if pos.x < screen.center().x { 1.0 } else { -1.0 };
+    let sy = if pos.y < screen.center().y { 1.0 } else { -1.0 };
+    let clear_x = label_w.max(radius * 2.0) * 0.5 + 12.0;
+    let clear_y = if sy > 0.0 { radius + 12.0 } else { radius + 24.0 };
+    let center = Pos2::new(pos.x + sx * clear_x, pos.y + sy * clear_y);
+    let cells = 11i32;
+    let cell = radius * 2.0 / cells as f32;
+    let origin = center - Vec2::splat(radius);
+    let x0 = ip[0] as i32 - cells / 2;
+    let y0 = ip[1] as i32 - cells / 2;
+    for row in 0..cells {
+        for col in 0..cells {
+            let at = origin + Vec2::new((col as f32 + 0.5) * cell, (row as f32 + 0.5) * cell);
+            if at.distance(center) > radius - 1.0 {
+                continue;
+            }
             let x = x0 + col;
             let y = y0 + row;
             let color = if x >= 0 && y >= 0 && (x as u32) < image.width() && (y as u32) < image.height() {
-                let p = image.get_pixel(x as u32, y as u32).0;
-                Color32::from_rgba_unmultiplied(p[0], p[1], p[2], 255)
+                let px = image.get_pixel(x as u32, y as u32).0;
+                Color32::from_rgb(px[0], px[1], px[2])
             } else {
-                Color32::BLACK
+                Color32::from_rgb(40, 40, 40)
             };
-            let cell = Rect::from_min_size(origin + Vec2::new(col as f32 * scale, row as f32 * scale), Vec2::splat(scale));
-            ui.painter().rect_filled(cell, 0.0, color);
+            p.rect_filled(Rect::from_center_size(at, Vec2::splat(cell + 0.6)), 0.0, color);
         }
     }
-    ui.painter().rect_stroke(rect, 4.0, Stroke::new(1.0, Color32::WHITE), egui::StrokeKind::Outside);
-    let px = ip[0].round().max(0.0) as u32;
-    let py = ip[1].round().max(0.0) as u32;
-    let label = if px < image.width() && py < image.height() {
-        let p = image.get_pixel(px, py).0;
-        format!("#{:02X}{:02X}{:02X}", p[0], p[1], p[2])
-    } else {
-        String::new()
-    };
-    ui.painter().text(rect.center_bottom() + Vec2::new(0.0, 14.0), Align2::CENTER_TOP, label, FontId::proportional(11.0), Color32::WHITE);
+    let hair = Stroke::new(1.0, CROSSHAIR);
+    p.line_segment([Pos2::new(center.x - radius, center.y), Pos2::new(center.x + radius, center.y)], hair);
+    p.line_segment([Pos2::new(center.x, center.y - radius), Pos2::new(center.x, center.y + radius)], hair);
+    p.circle_stroke(center, radius, Stroke::new(3.0, Color32::from_rgb(20, 20, 20)));
+    let label = Rect::from_center_size(Pos2::new(center.x, center.y + radius - 2.0), Vec2::new(label_w, 22.0));
+    p.rect_filled(label, 6.0, Color32::from_rgb(20, 20, 20));
+    p.galley(label.center() - galley.size() * 0.5, galley, Color32::WHITE);
 }
 
 #[cfg(test)]
@@ -472,7 +507,7 @@ mod tests {
         assert!(release_opens_editor(CaptureMode::Image, Some([10.0, 20.0, 120.0, 80.0])));
         assert!(!release_opens_editor(CaptureMode::Image, Some([0.0, 0.0, 2.0, 80.0])), "a click is not a region");
         assert!(!release_opens_editor(CaptureMode::Image, None));
-        assert!(!release_opens_editor(CaptureMode::Video, Some([0.0, 0.0, 200.0, 100.0])), "video keeps the record bar");
-        assert!(!release_opens_editor(CaptureMode::Scroll, Some([0.0, 0.0, 200.0, 100.0])), "a panorama still waits");
+        assert!(release_opens_editor(CaptureMode::Video, Some([0.0, 0.0, 200.0, 100.0])), "letting go starts the recording");
+        assert!(release_opens_editor(CaptureMode::Scroll, Some([0.0, 0.0, 200.0, 100.0])), "letting go starts the panorama");
     }
 }

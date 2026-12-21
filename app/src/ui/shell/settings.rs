@@ -373,6 +373,25 @@ fn appearance_tab(app: &mut App, ui: &mut egui::Ui) {
     p.rect_filled(filled, 2.0, ui::accent());
     p.circle_filled(pos2(filled.right(), bar.center().y), 7.0, ui::knob());
     p.circle_stroke(pos2(filled.right(), bar.center().y), 7.0, Stroke::new(1.0, ui::line()));
+
+    section_title(ui, tr(Txt::Shot));
+    let (row, _) = ui.allocate_exact_size(vec2(w, 58.0), Sense::hover());
+    card(&p, row, 12.0);
+    let hit = ui.interact(row, Id::unique("settings-magnifier"), Sense::click());
+    if hit.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    p.text(row.left_center() + vec2(18.0, -9.0), Align2::LEFT_CENTER, tr(Txt::Magnifier), FontId::proportional(13.0), ui::text());
+    p.text(row.left_center() + vec2(18.0, 10.0), Align2::LEFT_CENTER, tr(Txt::MagnifierHint), FontId::proportional(12.0), ui::muted());
+    let on = app.caps.magnifier;
+    let track = Rect::from_min_size(pos2(row.right() - 18.0 - 36.0, row.center().y - 10.0), vec2(36.0, 20.0));
+    p.rect_filled(track, 10.0, if on { ui::accent() } else { ui::track_off() });
+    let knob_x = if on { track.right() - 10.0 } else { track.left() + 10.0 };
+    p.circle_filled(pos2(knob_x, track.center().y), 7.5, ui::knob());
+    if hit.clicked() {
+        app.caps.magnifier = !on;
+        app.caps.save();
+    }
 }
 
 fn about_tab(ui: &mut egui::Ui) {
