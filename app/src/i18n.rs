@@ -84,6 +84,9 @@ pub enum Key {
     SavePath,
     SavePathHint,
     SavePathDefault,
+    Autostart,
+    AutostartHint,
+    AutostartFailed,
     MoveRecordsTitle,
     MoveRecordsYes,
     MoveRecordsNo,
@@ -318,6 +321,9 @@ fn en(key: Key) -> &'static str {
         Key::SavePath => "Save location",
         Key::SavePathHint => "Screenshots are stored in this folder",
         Key::SavePathDefault => "Default",
+        Key::Autostart => "Launch at login",
+        Key::AutostartHint => "Open Snapo when you log in",
+        Key::AutostartFailed => "Could not change launch at login.",
         Key::MoveRecordsTitle => "Move existing records?",
         Key::MoveRecordsYes => "Move",
         Key::MoveRecordsNo => "Don't move",
@@ -419,6 +425,9 @@ fn zh(key: Key) -> &'static str {
         Key::SavePath => "保存路径",
         Key::SavePathHint => "截图会保存到这个文件夹",
         Key::SavePathDefault => "默认",
+        Key::Autostart => "开机启动",
+        Key::AutostartHint => "登录系统后自动启动 Snapo",
+        Key::AutostartFailed => "无法更改开机启动。",
         Key::MoveRecordsTitle => "移动原有记录？",
         Key::MoveRecordsYes => "移动",
         Key::MoveRecordsNo => "不移动",
@@ -449,7 +458,7 @@ fn zh(key: Key) -> &'static str {
 mod tests {
     use super::*;
 
-    const KEYS: [Key; 96] = [
+    const KEYS: [Key; 99] = [
         Key::File,
         Key::NewFromClipboard,
         Key::New,
@@ -523,6 +532,9 @@ mod tests {
         Key::SavePath,
         Key::SavePathHint,
         Key::SavePathDefault,
+        Key::Autostart,
+        Key::AutostartHint,
+        Key::AutostartFailed,
         Key::MoveRecordsTitle,
         Key::MoveRecordsYes,
         Key::MoveRecordsNo,

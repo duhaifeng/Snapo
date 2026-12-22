@@ -562,6 +562,21 @@ fn the_settings_button_opens_the_panel() {
 }
 
 #[test]
+fn appearance_shows_launch_at_login_and_tests_do_not_register_it() {
+    let (ctx, mut app, mut clock) = fresh();
+    let gear_x = if cfg!(target_os = "macos") { 1146.0 } else { 1064.0 };
+    click(&ctx, &mut app, &mut clock, Pos2::new(gear_x, 17.0));
+    assert!(app.settings_open, "the gear opens settings");
+    // Appearance is the middle tab of the settings dialog.
+    click(&ctx, &mut app, &mut clock, Pos2::new(582.5, 159.5));
+    assert_eq!(app.settings_tab, 1, "the appearance tab opens");
+    let before = crate::autostart::enabled();
+    click(&ctx, &mut app, &mut clock, Pos2::new(582.5, 252.5));
+    assert_eq!(crate::autostart::enabled(), before, "a test window must not change the login item");
+    assert!(app.settings_open, "clicking the switch keeps settings open");
+}
+
+#[test]
 fn global_hotkey_reports_the_platform_result() {
     let mut app = App::for_test();
     crate::menu_bar::install(&mut app);

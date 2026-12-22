@@ -1,6 +1,7 @@
 //! Snapo — an original screen capture and marking desk.
 //! Rust + eframe/egui. The name, icons and wording are Snapo's own.
 
+mod autostart;
 mod bench;
 mod brand;
 mod fx;

@@ -407,6 +407,8 @@ impl App {
                 app.theme_name = name;
             }
             app.load_settings();
+            // autostart::refresh — keep the login item pointing at this binary.
+            crate::autostart::refresh();
         }
         crate::menu_bar::install(&mut app);
         if let Some(steps) = std::env::var_os("SNAPO_SCRIPT") {
