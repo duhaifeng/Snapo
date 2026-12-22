@@ -450,8 +450,12 @@ extern "C" {
 }
 
 pub enum WindowPickerUpdate {
+    // Constructed on macOS only; kept for cross-platform match arms.
+    #[allow(dead_code)]
     Running,
+    #[allow(dead_code)]
     Ready,
+    #[allow(dead_code)]
     Cancelled,
     Failed(String),
 }

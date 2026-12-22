@@ -267,7 +267,7 @@ fn install_status_item(ctx: egui::Context) -> Result<(), String> {
     menu.append(&film).map_err(|err| err.to_string())?;
     let (rgba, side) = crate::brand::tray_icon_rgba(128);
     let icon = tray_icon::Icon::from_rgba(rgba, side, side).map_err(|err| err.to_string())?;
-    let mut tray = tray_icon::TrayIconBuilder::new()
+    let tray = tray_icon::TrayIconBuilder::new()
         .with_id("snapo")
         .with_tooltip("Snapo")
         .with_icon(icon)
@@ -275,9 +275,7 @@ fn install_status_item(ctx: egui::Context) -> Result<(), String> {
         .with_menu_on_left_click(true);
     // A template follows the menu bar: black on a light bar, white on a dark one.
     #[cfg(target_os = "macos")]
-    {
-        tray = tray.with_icon_as_template(true);
-    }
+    let tray = tray.with_icon_as_template(true);
     let tray = tray.build().map_err(|err| err.to_string())?;
     // Dropping the icon removes it. It stays for the life of the process.
     std::mem::forget(tray);

@@ -7,6 +7,7 @@
 //! are stitched once in a single verified pass so slow stitching can never
 //! cause dropped frames.
 
+#[cfg(target_os = "macos")]
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
@@ -279,7 +280,10 @@ impl ScrollSession {
                 wake();
             };
 
+            #[cfg(target_os = "macos")]
             let mut used_stream = false;
+            #[cfg(not(target_os = "macos"))]
+            let used_stream = false;
             #[cfg(target_os = "macos")]
             {
                 if let Ok(mut child) = screen::start_scroll_stream(display, local_pts, out_w, out_h) {
