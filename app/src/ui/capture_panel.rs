@@ -192,11 +192,28 @@ fn delay_row(ui: &mut egui::Ui, area: Rect, row: f32, caps: &mut CapturePrefs, m
 }
 
 /// Capture-mode values behind the rows of the mode menu: region, full screen, scrolling, fixed size.
-const SHOT_MODES: [u8; 4] = [0, 2, 3, 4];
+fn shot_modes() -> &'static [u8] {
+    if cfg!(target_os = "macos") {
+        &[0, 2, 3, 4]
+    } else {
+        &[0, 2, 4]
+    }
+}
 
 fn paint_menu(ui: &mut egui::Ui, caps: &mut CapturePrefs, menu: &mut u8, anchor: Pos2) {
     let (id, items): (u8, Vec<String>) = match *menu {
-        1 => (1, ["Region", "Full screen", "Scrolling", "Fixed size"].map(str::to_string).to_vec()),
+        1 => (
+            1,
+            shot_modes()
+                .iter()
+                .map(|&mode| match mode {
+                    2 => "Full screen",
+                    3 => "Scrolling",
+                    4 => "Fixed size",
+                    _ => "Region",
+                }.to_string())
+                .collect(),
+        ),
         2 => (2, ["None", "Border", "Shadow", "Torn edge"].map(str::to_string).to_vec()),
         3 => (3, ["None", "Clipboard", "Folder"].map(str::to_string).to_vec()),
         4 => (4, ["3 seconds", "5 seconds", "10 seconds"].map(str::to_string).to_vec()),
@@ -228,7 +245,7 @@ fn paint_menu(ui: &mut egui::Ui, caps: &mut CapturePrefs, menu: &mut u8, anchor:
     for (i, label) in items.iter().enumerate() {
         let row = Rect::from_min_size(rect.min + Vec2::new(ui::S4, ui::S4 + i as f32 * 28.0), Vec2::new(rect.width() - ui::S8, 26.0));
         let on = match id {
-            1 => caps.selection == SHOT_MODES[i],
+            1 => caps.selection == shot_modes()[i],
             2 => caps.effect == i as u8,
             3 => caps.share == i as u8,
             4 => caps.delay_on && caps.delay_secs == [3, 5, 10][i],
@@ -248,7 +265,7 @@ fn paint_menu(ui: &mut egui::Ui, caps: &mut CapturePrefs, menu: &mut u8, anchor:
         );
         if hit.clicked() {
             match id {
-                1 => caps.selection = SHOT_MODES[i],
+                1 => caps.selection = shot_modes()[i],
                 2 => caps.effect = i as u8,
                 3 => caps.share = i as u8,
                 4 => {

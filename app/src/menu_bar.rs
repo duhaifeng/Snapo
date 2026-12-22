@@ -258,9 +258,13 @@ fn install_status_item(ctx: egui::Context) -> Result<(), String> {
     gtk::init().map_err(|err| err.to_string())?;
     arm_menu_handler(ctx);
     let region = item(STATUS_REGION, t(Key::ModeRegion), None);
-    let scroll = item(STATUS_SCROLL, t(Key::ModeScroll), None);
     let record = item(STATUS_RECORD, t(Key::RecordRegion), None);
+    #[cfg(target_os = "macos")]
+    let scroll = item(STATUS_SCROLL, t(Key::ModeScroll), None);
+    #[cfg(target_os = "macos")]
     let shot = Submenu::with_items(t(Key::ShotMenu), true, &[&region, &scroll]).map_err(|err| err.to_string())?;
+    #[cfg(not(target_os = "macos"))]
+    let shot = Submenu::with_items(t(Key::ShotMenu), true, &[&region]).map_err(|err| err.to_string())?;
     let film = Submenu::with_items(t(Key::RecordMenu), true, &[&record]).map_err(|err| err.to_string())?;
     let menu = Menu::new();
     menu.append(&shot).map_err(|err| err.to_string())?;
@@ -282,6 +286,7 @@ fn install_status_item(ctx: egui::Context) -> Result<(), String> {
     std::mem::forget(shot);
     std::mem::forget(film);
     std::mem::forget(region);
+    #[cfg(target_os = "macos")]
     std::mem::forget(scroll);
     std::mem::forget(record);
     TRAY_ON.store(true, Ordering::Release);

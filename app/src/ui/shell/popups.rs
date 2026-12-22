@@ -435,11 +435,11 @@ fn window_label(shot: &crate::state::WindowShot) -> String {
 }
 
 fn shot_mode_menu(app: &mut App, ui: &mut egui::Ui, mut rect: Rect) {
-    let items = [
-        (0u8, crate::i18n::t(crate::i18n::Key::ModeRegion)),
-        (1u8, crate::i18n::t(crate::i18n::Key::Window)),
-        (3u8, crate::i18n::t(crate::i18n::Key::ModeScroll)),
-    ];
+    let mut items = vec![(0u8, crate::i18n::t(crate::i18n::Key::ModeRegion))];
+    if cfg!(target_os = "macos") {
+        items.push((1u8, crate::i18n::t(crate::i18n::Key::Window)));
+        items.push((3u8, crate::i18n::t(crate::i18n::Key::ModeScroll)));
+    }
     rect.max.y = rect.min.y + items.len() as f32 * 28.0 + 8.0;
     paint_menu_bg(ui, rect);
     app.popup_rect = Some(rect);

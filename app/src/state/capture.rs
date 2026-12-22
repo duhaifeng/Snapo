@@ -12,7 +12,7 @@ const MAX_SCROLL_HEIGHT: u32 = 40_000;
 impl App {
     /// Remember which still the screenshot button runs, without starting one.
     pub fn set_shot_mode(&mut self, selection: u8) {
-        self.caps.selection = selection;
+        self.caps.selection = crate::capture_prefs::selection_for_os(selection);
         if self.persist {
             self.caps.save();
         }
@@ -20,6 +20,7 @@ impl App {
 
     /// Start a still in the saved default mode.
     pub fn start_still(&mut self) {
+        self.caps.selection = crate::capture_prefs::selection_for_os(self.caps.selection);
         if self.caps.selection == 1 {
             self.start_window_shot();
             return;
@@ -36,6 +37,10 @@ impl App {
     /// Remember window mode and list every on-screen window as a thumbnail.
     /// The one the user picks is then captured into the editor.
     pub fn start_window_shot(&mut self) {
+        if !cfg!(target_os = "macos") {
+            self.set_shot_mode(0);
+            return;
+        }
         self.set_shot_mode(1);
         self.popup = Popup::None;
         self.capture_mode = CaptureMode::Image;
@@ -270,7 +275,12 @@ impl App {
         }
         match id {
             crate::menu_bar::STATUS_REGION => self.caps.selection = 0,
-            crate::menu_bar::STATUS_SCROLL => self.caps.selection = 3,
+            crate::menu_bar::STATUS_SCROLL => {
+                if !cfg!(target_os = "macos") {
+                    return false;
+                }
+                self.caps.selection = 3;
+            }
             crate::menu_bar::STATUS_RECORD => {
                 self.start_video();
                 return true;

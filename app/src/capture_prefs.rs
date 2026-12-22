@@ -23,6 +23,7 @@ pub struct Preset {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CapturePrefs {
     /// 0 region (also takes the window under the pointer), 1 a chosen window, 2 full screen, 3 scrolling, 4 fixed size.
+    /// Window and scrolling run on macOS only.
     pub selection: u8,
     /// 0 none, 1 border, 2 shadow, 3 torn edge.
     pub effect: u8,
@@ -63,6 +64,15 @@ impl Default for CapturePrefs {
     }
 }
 
+/// Window (1) and scrolling (3) are macOS captures. Other systems fall back to region.
+pub fn selection_for_os(selection: u8) -> u8 {
+    if cfg!(target_os = "macos") || !matches!(selection, 1 | 3) {
+        selection
+    } else {
+        0
+    }
+}
+
 impl CapturePrefs {
     pub fn selection_label(&self) -> &'static str {
         match self.selection {
@@ -97,7 +107,9 @@ impl CapturePrefs {
 
     pub fn load() -> Self {
         let path = library::data_dir().join("capture.json");
-        std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        let mut prefs: Self = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        prefs.selection = selection_for_os(prefs.selection);
+        prefs
     }
 
     pub fn save(&self) {
@@ -129,7 +141,7 @@ impl CapturePrefs {
 
     pub fn apply_preset(&mut self, index: usize) {
         let Some(p) = self.presets.get(index) else { return };
-        self.selection = p.selection;
+        self.selection = selection_for_os(p.selection);
         self.effect = p.effect;
         self.share = p.share;
         self.preview = p.preview;
@@ -241,5 +253,19 @@ mod tests {
         let torn = CapturePrefs { effect: 3, ..CapturePrefs::default() }.decorate(RgbaImage::from_pixel(40, 40, Rgba([1, 2, 3, 255])));
         assert_eq!(torn.get_pixel(0, 39).0[3], 0, "the torn edge clears pixels");
         assert_eq!(torn.get_pixel(0, 0).0[3], 255, "the rest of the picture stays");
+    }
+
+    #[test]
+    fn window_and_scrolling_stay_on_macos() {
+        if cfg!(target_os = "macos") {
+            assert_eq!(selection_for_os(1), 1);
+            assert_eq!(selection_for_os(3), 3);
+        } else {
+            assert_eq!(selection_for_os(1), 0);
+            assert_eq!(selection_for_os(3), 0);
+        }
+        assert_eq!(selection_for_os(0), 0);
+        assert_eq!(selection_for_os(2), 2);
+        assert_eq!(selection_for_os(4), 4);
     }
 }
