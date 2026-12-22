@@ -974,14 +974,18 @@ impl App {
             if i.key_pressed(egui::Key::Escape) {
                 return Some(None);
             }
+            // On Ubuntu an active input method rewrites the logical key, so a
+            // shortcut capture can see S for every letter. The physical key is
+            // the one the user pressed.
             for event in &i.events {
-                let egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. } = event else {
+                let egui::Event::Key { key, physical_key, pressed: true, repeat: false, modifiers, .. } = event else {
                     continue;
                 };
-                if *key == egui::Key::Escape {
+                if *key == egui::Key::Escape || *physical_key == Some(egui::Key::Escape) {
                     return Some(None);
                 }
-                let Some(name) = crate::shortcuts::canonical(*key) else {
+                let source = physical_key.filter(|k| crate::shortcuts::canonical(*k).is_some()).unwrap_or(*key);
+                let Some(name) = crate::shortcuts::canonical(source) else {
                     continue;
                 };
                 return Some(Some(crate::shortcuts::Chord {

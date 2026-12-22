@@ -524,9 +524,34 @@ fn the_screenshot_button_uses_the_saved_mode() {
 }
 
 #[test]
+fn shortcut_capture_prefers_the_physical_key() {
+    let (ctx, mut app, mut clock) = fresh();
+    app.settings_open = true;
+    app.shortcut_edit = Some("shot".into());
+    let modifiers = Modifiers { command: true, ..Default::default() };
+    step(
+        &ctx,
+        &mut app,
+        &mut clock,
+        vec![Event::Key {
+            key: Key::S,
+            physical_key: Some(Key::J),
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }],
+    );
+    let shot = app.keys.get("shot");
+    assert!(shot.command && !shot.shift && shot.key == "J", "physical key wins, got {}", shot.label());
+}
+
+#[test]
 fn the_settings_button_opens_the_panel() {
     let (ctx, mut app, mut clock) = fresh();
-    click(&ctx, &mut app, &mut clock, Pos2::new(1146.0, 17.0));
+    // macOS keeps the gear at the right edge. Linux and Windows put window
+    // buttons there, and the gear sits just to their left.
+    let gear_x = if cfg!(target_os = "macos") { 1146.0 } else { 1064.0 };
+    click(&ctx, &mut app, &mut clock, Pos2::new(gear_x, 17.0));
     assert!(app.settings_open, "the gear opens settings");
     app.shortcut_edit = Some("shot".into());
     key_press(&ctx, &mut app, &mut clock, Key::J, true, false);
