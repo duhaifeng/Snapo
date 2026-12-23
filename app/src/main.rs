@@ -63,6 +63,15 @@ fn main() -> eframe::Result<()> {
     {
         options.viewport = options.viewport.with_window_level(egui::WindowLevel::AlwaysOnBottom);
     }
+    // A tray click gives a native Wayland app no right to raise a window, and Wayland has no
+    // always-on-top, so the capture layer opened behind other apps. XWayland allows both.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("DISPLAY").is_some() {
+        use winit::platform::x11::EventLoopBuilderExtX11;
+        options.event_loop_builder = Some(Box::new(|builder| {
+            builder.with_x11();
+        }));
+    }
     #[cfg(target_os = "macos")]
     {
         use winit::platform::macos::EventLoopBuilderExtMacOS;

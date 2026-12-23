@@ -341,11 +341,6 @@ impl App {
             if park {
                 ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(-12000.0, -12000.0)));
                 ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
-                // Wayland cannot park the window off-screen. A hidden window is
-                // painted in full by eframe, so the overlay can still appear.
-                if !crate::ui::windows_can_move() {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-                }
                 self.editor_hidden = true;
             } else if !self.overlay.open {
                 if let Some(home) = self.editor_home.take() {
@@ -359,12 +354,6 @@ impl App {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                 }
                 self.editor_hidden = false;
-            } else if !crate::ui::windows_can_move() {
-                // Immediate overlay windows are painted from the parent. Keep
-                // the editor hidden so that paint keeps running while another
-                // app is in front (state::frame::logic).
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
             }
             return;
         }
@@ -385,11 +374,10 @@ impl App {
             }
             ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(-12000.0, -12000.0)));
             // A window in the Dock cannot take focus, and the capture layers would crawl behind it.
-            if docked {
+            // On X11 eframe also cannot open them from a minimized or hidden parent (it panics), so
+            // Linux never hides the editor: where it cannot leave the screen it draws nothing instead.
+            if docked || cfg!(target_os = "linux") {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-            }
-            if !crate::ui::windows_can_move() {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             }
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
             // Milliseconds the window gets to leave the screen (or the Dock) before the picture is taken.
@@ -407,9 +395,6 @@ impl App {
             return;
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(-12000.0, -12000.0)));
-        if !crate::ui::windows_can_move() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-        }
         ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
         if self.shoot_wait > 0 {
             self.shoot_wait = self.shoot_wait.saturating_sub(((dt * 1000.0) as u32).max(1));
@@ -441,6 +426,16 @@ impl App {
         match done.0 {
             Ok(grabs) => {
                 self.overlay.grabs = grabs;
+                // Under XWayland with fractional scaling the picture has fewer pixels than
+                // the window system reports (150% captures 3840 but draws 5120 at 2x), so take
+                // the size in points from the monitor. A different shape means several monitors.
+                #[cfg(target_os = "linux")]
+                if let (Some(screen), [grab]) = (ctx.input(|i| i.viewport().monitor_size), self.overlay.grabs.as_mut_slice()) {
+                    let (w, h) = (grab.image.width() as f32, grab.image.height() as f32);
+                    if (w / h - screen.x / screen.y).abs() < 0.01 {
+                        grab.size_pts = [screen.x, screen.y];
+                    }
+                }
                 self.overlay.error.clear();
             }
             Err(err) => {
@@ -1125,12 +1120,10 @@ mod tests {
         app.arm_capture = false;
         app.shoot_rx = None;
         assert!(hidden, "the tray capture must leave the editor even when the window is not painted");
-        if !crate::ui::windows_can_move() {
-            assert!(
-                commands.contains(&egui::ViewportCommand::Visible(false)),
-                "Wayland cannot park the editor off-screen, so the capture must hide it and keep painting: {commands:?}"
-            );
-        }
+        assert!(
+            !commands.contains(&egui::ViewportCommand::Visible(false)),
+            "a hidden editor cannot open the capture layers on X11: {commands:?}"
+        );
     }
 
     #[test]

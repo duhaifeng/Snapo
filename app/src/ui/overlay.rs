@@ -59,6 +59,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             .with_inner_size(grab.size_pts)
             .with_decorations(false)
             .with_always_on_top()
+            // GNOME picks its own place for a new window and keeps it below the top bar.
+            .with_fullscreen(cfg!(target_os = "linux"))
             .with_resizable(false)
             .with_active(index == overlay.active);
         let id = ViewportId::from_hash_of(("snapo-overlay", grab.index));
