@@ -262,6 +262,115 @@ fn pen_steps_text_fill_and_crop() {
 }
 
 #[test]
+fn dragging_the_picture_edge_crops_and_keeps_the_pixels() {
+    let (ctx, mut app, mut clock) = fresh();
+    {
+        let img = std::sync::Arc::make_mut(&mut app.image);
+        for y in 0..img.height() {
+            for x in 0..img.width() {
+                img.put_pixel(x, y, Rgba([x as u8, y as u8, 90, 255]));
+            }
+        }
+    }
+    app.note_image();
+    let kept = app.image.get_pixel(80, 40).0;
+    drag(&ctx, &mut app, &mut clock, at(0.0, 300.0), at(80.0, 300.0));
+    assert!(app.image.width() < 750, "dragging the left edge crops the picture, width {}", app.image.width());
+    assert!(app.image.width() > 600, "the crop follows the drag instead of eating the picture, width {}", app.image.width());
+    assert_eq!(app.image.get_pixel(0, 40).0, kept, "the pixels that stay keep their colours");
+    assert_ne!(app.image.get_pixel(10, 10).0, [0, 0, 0, 0], "the cropped picture still has its content");
+    key_press(&ctx, &mut app, &mut clock, Key::Z, true, false);
+    assert_eq!(app.image.width(), 750, "undo puts the uncropped picture back");
+    assert_eq!(app.image.get_pixel(80, 40).0, kept);
+
+    let (ctx, mut app, mut clock) = fresh();
+    {
+        let img = std::sync::Arc::make_mut(&mut app.image);
+        for y in 0..img.height() {
+            for x in 0..img.width() {
+                img.put_pixel(x, y, Rgba([x as u8, y as u8, 90, 255]));
+            }
+        }
+    }
+    app.note_image();
+    let right = app.image.get_pixel(669, 40).0;
+    drag(&ctx, &mut app, &mut clock, at(750.0, 300.0), at(670.0, 300.0));
+    assert!(app.image.width() < 750, "dragging the right edge crops the picture, width {}", app.image.width());
+    assert!(app.image.width() > 600, "the right-edge crop follows the drag, width {}", app.image.width());
+    assert_eq!(app.image.get_pixel(app.image.width() - 1, 40).0, right, "the right edge keeps the pixels inside the new border");
+}
+
+#[test]
+fn cropping_a_small_picture_keeps_the_unmoved_edge_still() {
+    let (ctx, mut app, mut clock) = fresh();
+    app.image = std::sync::Arc::new(image::RgbaImage::from_pixel(24, 24, Rgba([200, 40, 40, 255])));
+    app.note_image();
+    app.zoom = 8.0;
+    app.fit_pending = true;
+    app.pan = Vec2::ZERO;
+    frame_once(&ctx, &mut app, &mut clock);
+    let canvas = egui::Rect::from_min_max(Pos2::new(0.0, 82.0), Pos2::new(896.0, 550.0));
+    let origin = |app: &App| {
+        let size = Vec2::new(app.image.width() as f32, app.image.height() as f32) * app.zoom;
+        canvas.center() - size * 0.5 + app.pan
+    };
+    let start = origin(&app);
+    let right = start.x + app.image.width() as f32 * app.zoom;
+    let left = Pos2::new(start.x - 3.0, start.y + app.image.height() as f32 * app.zoom * 0.5);
+    step(&ctx, &mut app, &mut clock, vec![Event::PointerMoved(left)]);
+    step(
+        &ctx,
+        &mut app,
+        &mut clock,
+        vec![
+            Event::PointerMoved(left),
+            Event::PointerButton {
+                pos: left,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::default(),
+            },
+        ],
+    );
+    for i in 1..=12 {
+        let pos = Pos2::new(left.x + i as f32, left.y);
+        step(&ctx, &mut app, &mut clock, vec![Event::PointerMoved(pos)]);
+        let now = origin(&app);
+        let now_right = now.x + app.image.width() as f32 * app.zoom;
+        assert!(
+            (now_right - right).abs() < 0.6,
+            "the uncropped right edge stays put while the left edge moves, frame {i}: {now_right} vs {right}, size {}",
+            app.image.width()
+        );
+    }
+    step(
+        &ctx,
+        &mut app,
+        &mut clock,
+        vec![Event::PointerButton {
+            pos: Pos2::new(left.x + 12.0, left.y),
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::default(),
+        }],
+    );
+
+    let (ctx, mut app, mut clock) = fresh();
+    app.image = std::sync::Arc::new(image::RgbaImage::from_pixel(8, 8, Rgba([20, 180, 90, 255])));
+    app.note_image();
+    app.zoom = 8.0;
+    app.fit_pending = true;
+    frame_once(&ctx, &mut app, &mut clock);
+    let canvas = egui::Rect::from_min_max(Pos2::new(0.0, 82.0), Pos2::new(896.0, 550.0));
+    let size = Vec2::new(app.image.width() as f32, app.image.height() as f32) * app.zoom;
+    let start = canvas.center() - size * 0.5 + app.pan;
+    let left = Pos2::new(start.x - 3.0, start.y + app.image.height() as f32 * app.zoom * 0.5);
+    drag(&ctx, &mut app, &mut clock, left, Pos2::new(left.x + 16.0, left.y));
+    assert!(app.image.width() >= 1, "a tiny picture can still be cropped");
+    assert_eq!(app.image.get_pixel(0, 0).0, [20, 180, 90, 255], "the tiny picture keeps its colour");
+}
+
+#[test]
 fn fill_click_stays_inside_the_mark_under_the_pointer() {
     let (red, blue) = ([231, 16, 16, 255], [66, 126, 255, 255]);
     let (a, b) = ([200.0, 150.0], [400.0, 300.0]);

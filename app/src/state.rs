@@ -29,7 +29,14 @@ pub enum Popup {
 pub enum Drag {
     Create { origin: [f32; 2] },
     Move { origin: [f32; 2], snapshot: Vec<Mark> },
-    ResizeImage { handle: usize, w: u32, h: u32 },
+    ResizeImage {
+        handle: usize,
+        w: u32,
+        h: u32,
+        pan: Vec2,
+        source: Arc<image::RgbaImage>,
+        marks: Vec<Mark>,
+    },
     ResizeMark { id: u64, handle: u8, origin: [f32; 4] },
     Marquee { origin: [f32; 2] },
     Pan { origin: Pos2, pan: Vec2 },

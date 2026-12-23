@@ -160,18 +160,6 @@ pub fn crop(image: &RgbaImage, rect: [f32; 4]) -> RgbaImage {
     out
 }
 
-pub fn resize_canvas(image: &RgbaImage, new_w: u32, new_h: u32, ax: i32, ay: i32) -> RgbaImage {
-    let mut out = RgbaImage::new(new_w.max(1), new_h.max(1));
-    for (x, y, p) in image.enumerate_pixels() {
-        let nx = x as i32 + ax;
-        let ny = y as i32 + ay;
-        if nx >= 0 && ny >= 0 && (nx as u32) < out.width() && (ny as u32) < out.height() {
-            out.put_pixel(nx as u32, ny as u32, *p);
-        }
-    }
-    out
-}
-
 pub fn effect_border(image: &RgbaImage, color: [u8; 4], thickness: u32) -> RgbaImage {
     let t = thickness.max(1);
     let w = image.width() + t * 2;

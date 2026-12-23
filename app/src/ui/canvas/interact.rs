@@ -115,6 +115,9 @@ fn interact(app: &mut App, ui: &mut egui::Ui, canvas: Rect, view: &View) {
                 handle,
                 w: app.image.width(),
                 h: app.image.height(),
+                pan: app.pan,
+                source: app.image.clone(),
+                marks: app.marks.clone(),
             });
             return;
         } else {
@@ -192,8 +195,8 @@ fn interact(app: &mut App, ui: &mut egui::Ui, canvas: Rect, view: &View) {
                 }
                 app.bump();
             }
-            Some(Drag::ResizeImage { handle, w, h }) => {
-                resize_canvas(app, view, handle, w, h, image_pt);
+            Some(Drag::ResizeImage { .. }) => {
+                crop_by_edge(app, canvas, pointer);
             }
             Some(Drag::ResizeMark { id, handle, origin }) => {
                 if let Some(mark) = app.marks.iter_mut().find(|m| m.id == id) {
@@ -526,43 +529,46 @@ fn image_handle(view: &View, pointer: Pos2) -> Option<usize> {
     pts.iter().position(|p| p.distance(pointer) <= 8.0)
 }
 
-fn resize_canvas(app: &mut App, view: &View, handle: usize, w: u32, h: u32, image_pt: [f32; 2]) {
-    let mut nw = w as i32;
-    let mut nh = h as i32;
-    let mut ax = 0i32;
-    let mut ay = 0i32;
+fn crop_by_edge(app: &mut App, canvas: Rect, pointer: Pos2) {
+    let Some(Drag::ResizeImage { handle, w, h, pan, source, marks }) = app.drag.clone() else {
+        return;
+    };
+    // 指针按拖动开始时的原图坐标算。裁完后画布会重排，再用当前视图会把边拖飞。
+    let origin = View::new(canvas, w as f32, h as f32, app.zoom, pan);
+    let p = origin.to_image(pointer);
+    let mut x0 = 0.0;
+    let mut y0 = 0.0;
+    let mut x1 = w as f32;
+    let mut y1 = h as f32;
     match handle {
-        0 | 6 | 7 => {
-            nw = (w as f32 - image_pt[0]).round() as i32;
-            ax = w as i32 - nw;
-        }
-        2 | 3 | 4 => {
-            nw = image_pt[0].round() as i32;
-        }
+        0 | 6 | 7 => x0 = p[0],
+        2 | 3 | 4 => x1 = p[0],
         _ => {}
     }
     match handle {
-        0 | 1 | 2 => {
-            nh = (h as f32 - image_pt[1]).round() as i32;
-            ay = h as i32 - nh;
-        }
-        4 | 5 | 6 => {
-            nh = image_pt[1].round() as i32;
-        }
+        0 | 1 | 2 => y0 = p[1],
+        4 | 5 | 6 => y1 = p[1],
         _ => {}
     }
-    nw = nw.clamp(16, 8000);
-    nh = nh.clamp(16, 8000);
-    let resized = crate::tools::resize_canvas(&app.image, nw as u32, nh as u32, ax, ay);
-    app.image = std::sync::Arc::new(resized);
+    let min = 1.0;
+    x0 = x0.clamp(0.0, (w as f32 - min).max(0.0));
+    y0 = y0.clamp(0.0, (h as f32 - min).max(0.0));
+    x1 = x1.clamp((x0 + min).min(w as f32), w as f32);
+    y1 = y1.clamp((y0 + min).min(h as f32), h as f32);
+    let rect = [x0, y0, x1 - x0, y1 - y0];
+    // tools::clamp_rect, tools::crop. 画面按整像素裁，平移也用同一组整数，否则小图会跟着小数指针晃。
+    let (cx, cy, x1i, y1i) = crate::tools::clamp_rect(&source, rect);
+    app.image = std::sync::Arc::new(crate::tools::crop(&source, [cx as f32, cy as f32, (x1i - cx) as f32, (y1i - cy) as f32]));
     app.note_image();
-    if ax != 0 || ay != 0 {
-        for mark in &mut app.marks {
-            mark.translate(ax as f32, ay as f32);
-        }
+    app.marks = marks;
+    for mark in &mut app.marks {
+        mark.translate(-(cx as f32), -(cy as f32));
     }
+    // 裁掉的边离开后，剩下的像素停在原来的屏幕位置。
+    let nw = app.image.width() as f32;
+    let nh = app.image.height() as f32;
+    app.pan = pan + Vec2::new((cx as f32 - (w as f32 - nw) * 0.5) * app.zoom, (cy as f32 - (h as f32 - nh) * 0.5) * app.zoom);
     app.bump();
-    let _ = view;
 }
 
 /// 沿笔迹删除碰到的控件。容差按屏幕像素折算，和选中用的是同一套命中。
