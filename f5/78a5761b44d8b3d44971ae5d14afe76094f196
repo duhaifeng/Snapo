@@ -1,0 +1,19 @@
+package-mac.sh
+  s_94d83995a82090::t_3939565d867969 91-96
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "f578a5761b44d8b3d44971ae5d14afe76094f196",
+  "prompts": {},
+  "sessions": {
+    "s_94d83995a82090": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "d45b97b8-a453-4e35-94d7-302751a98dfa",
+        "model": "grok-4.7"
+      },
+      "human_author": "duhaifeng <duhaifeng@jd.com>"
+    }
+  }
+}
