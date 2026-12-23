@@ -1,0 +1,31 @@
+app/src/flows.rs
+  s_c2b84b0e9242cd::t_c0ae7725a71a5d 807
+app/Cargo.toml
+  s_c2b84b0e9242cd::t_3d6e823e041db3 3
+app/Cargo.lock
+  s_e6ae9fcc11c572::t_1bbd772515cdc8 3724
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "e4cc13140a21f6f3a3c4e81460201e17b4940124",
+  "prompts": {},
+  "sessions": {
+    "s_c2b84b0e9242cd": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "412132cc-e9a5-4609-a85e-e7ca66b40d51",
+        "model": "grok-4.7"
+      },
+      "human_author": "duhaifeng <duhaifeng@jd.com>"
+    },
+    "s_e6ae9fcc11c572": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "2e3d74d2-83b4-48f8-9529-b3fae21eb1ae",
+        "model": "grok-4.7"
+      },
+      "human_author": "duhaifeng <duhaifeng@jd.com>"
+    }
+  }
+}
