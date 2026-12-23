@@ -7,6 +7,7 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use muda::accelerator::{Accelerator, Code, Modifiers};
 use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
@@ -88,7 +89,17 @@ pub fn poll(app: &mut App, ctx: &egui::Context) {
     // loop. Without a pending timer the process sleeps until Snapo is focused
     // again, so the shortcut appears to work only while the window is active.
     if app.hotkey_live {
-        ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        ctx.request_repaint_after(Duration::from_millis(200));
+    } else if app.persist {
+        // Another app may hold the chord when Snapo starts at login, and the
+        // system does not report when it lets go. Keep asking until it is free.
+        let mut tried = HOTKEY_TRIED.lock().unwrap_or_else(|err| err.into_inner());
+        if tried.is_none_or(|at| at.elapsed() >= HOTKEY_RETRY) {
+            *tried = Some(Instant::now());
+            // menu_bar::sync_shot_hotkey — register the screenshot chord again.
+            app.hotkey_live = sync_shot_hotkey(&app.keys.get("shot"), &mut app.hotkey_note);
+        }
+        ctx.request_repaint_after(if app.hotkey_live { Duration::from_millis(200) } else { HOTKEY_RETRY });
     }
 }
 
@@ -184,6 +195,8 @@ fn register_hotkey(chord: &crate::shortcuts::Chord) -> Result<(), String> {
             return Ok(());
         }
         let _ = manager.unregister(prev);
+        // If the new chord is refused, going back to the old one must register it again.
+        *current = None;
     }
     manager.register(hotkey).map_err(|err| err.to_string())?;
     *current = Some(hotkey);
@@ -192,6 +205,8 @@ fn register_hotkey(chord: &crate::shortcuts::Chord) -> Result<(), String> {
 
 static MANAGER: OnceLock<global_hotkey::GlobalHotKeyManager> = OnceLock::new();
 static CURRENT: Mutex<Option<global_hotkey::hotkey::HotKey>> = Mutex::new(None);
+static HOTKEY_TRIED: Mutex<Option<Instant>> = Mutex::new(None);
+const HOTKEY_RETRY: Duration = Duration::from_secs(3);
 static MENU_QUEUE: Mutex<VecDeque<MenuEvent>> = Mutex::new(VecDeque::new());
 static MENU_HANDLER: AtomicBool = AtomicBool::new(false);
 static TRAY_ON: AtomicBool = AtomicBool::new(false);
