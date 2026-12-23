@@ -66,7 +66,8 @@ pub fn poll(app: &mut App, ctx: &egui::Context) {
     ensure_status_item(app, ctx);
     // Ubuntu delivers status-menu clicks on the GTK context. Winit does not
     // pump that context, so a short wake keeps the icon's menu live.
-    #[cfg(target_os = "linux")]
+    // Tests call `logic` from worker threads, and GTK may only run on the main thread.
+    #[cfg(all(target_os = "linux", not(test)))]
     if TRAY_ON.load(Ordering::Acquire) {
         while gtk::events_pending() {
             gtk::main_iteration_do(false);

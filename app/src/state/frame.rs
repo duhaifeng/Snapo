@@ -48,6 +48,16 @@ impl eframe::App for App {
         self.poll_window_pick(ctx);
         // state::doc::poll_picker — the answer of an open file dialog.
         self.poll_picker(ctx);
+        // A covered or unfocused window may never get `ui`. The tray click is
+        // handled above, so the shot itself has to start here as well
+        // (state::capture::tick_armed_capture).
+        let dt = ctx.input(|i| i.unstable_dt).min(0.25);
+        self.tick_armed_capture(ctx, dt);
+        self.capture_ticked = true;
+        // The overlay writes its result from a child window. A covered editor
+        // may only run logic, so the still has to be accepted here as well
+        // (state::capture::finish_overlay_result).
+        self.finish_overlay_result();
         // `ui` is skipped while the window is covered, minimized or parked off the screen, but a
         // capture is started and the editor is brought back there (tick_armed_capture). Asking
         // from here, which always runs, means one missed frame cannot strand the window.
@@ -104,6 +114,13 @@ impl eframe::App for App {
         self.tick_jobs(now);
         crate::ui::show(self, ui);
         self.finish_overlay_result();
+        // Overlay selection writes `overlay.result` from a child window. If the
+        // editor is hidden on Wayland, bring it back on this same painted frame
+        // (state::capture::tick_armed_capture).
+        if !self.overlay.open && self.editor_hidden && !self.arm_capture {
+            let dt = ctx.input(|i| i.unstable_dt).min(0.25);
+            self.tick_armed_capture(&ctx, dt);
+        }
         if self.screenshot.is_some() && !self.shot_done && self.frames >= 120 {
             self.shot_done = true;
             let path = self.screenshot.clone().unwrap();

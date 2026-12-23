@@ -212,6 +212,8 @@ pub struct App {
     /// How long the Copy All button stays on the "Copied!" look.
     pub copy_left: f32,
     pub arm_capture: bool,
+    /// `logic` already advanced the capture this pass, so `ui` must not tick it again.
+    capture_ticked: bool,
     /// Milliseconds left for the editor to leave the screen before a shot.
     pub shoot_wait: u32,
     /// The shot being taken on a worker thread: pictures and the window list.
@@ -359,6 +361,7 @@ impl App {
             toast_left: 0.0,
             copy_left: 0.0,
             arm_capture: false,
+            capture_ticked: false,
             shoot_wait: 0,
             shoot_rx: None,
             gallery: None,
@@ -726,6 +729,7 @@ impl App {
             toast_left: 0.0,
             copy_left: 0.0,
             arm_capture: false,
+            capture_ticked: false,
             shoot_wait: 0,
             shoot_rx: None,
             gallery: None,
@@ -795,7 +799,13 @@ impl App {
         if self.editing.is_some() || self.overlay.countdown > 0.0 {
             ctx.request_repaint_after(std::time::Duration::from_millis(400));
         }
-        self.tick_armed_capture(ctx, dt);
+        // `logic` already ran this on a covered window. A painted frame must not
+        // hide the editor and start the shot a second time.
+        if self.capture_ticked {
+            self.capture_ticked = false;
+        } else {
+            self.tick_armed_capture(ctx, dt);
+        }
     }
 
     pub fn bump(&mut self) {

@@ -341,13 +341,30 @@ impl App {
             if park {
                 ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(-12000.0, -12000.0)));
                 ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+                // Wayland cannot park the window off-screen. A hidden window is
+                // painted in full by eframe, so the overlay can still appear.
+                if !crate::ui::windows_can_move() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                }
                 self.editor_hidden = true;
             } else if !self.overlay.open {
                 if let Some(home) = self.editor_home.take() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(home));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                 }
+                // Show the editor again only after a capture hid it. Sending
+                // this on every idle frame would keep the window awake.
+                if self.editor_hidden && !crate::ui::windows_can_move() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                }
                 self.editor_hidden = false;
+            } else if !crate::ui::windows_can_move() {
+                // Immediate overlay windows are painted from the parent. Keep
+                // the editor hidden so that paint keeps running while another
+                // app is in front (state::frame::logic).
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
             }
             return;
         }
@@ -371,6 +388,9 @@ impl App {
             if docked {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             }
+            if !crate::ui::windows_can_move() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            }
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
             // Milliseconds the window gets to leave the screen (or the Dock) before the picture is taken.
             self.shoot_wait = if docked { 400 } else { 90 };
@@ -387,6 +407,9 @@ impl App {
             return;
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(-12000.0, -12000.0)));
+        if !crate::ui::windows_can_move() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
         ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
         if self.shoot_wait > 0 {
             self.shoot_wait = self.shoot_wait.saturating_sub(((dt * 1000.0) as u32).max(1));
@@ -1072,6 +1095,43 @@ fn read_window_manifest(dir: &std::path::Path) -> Vec<WindowShot> {
 mod tests {
     use super::App;
     use egui::{Context, Event, Key, Modifiers, RawInput};
+
+    #[test]
+    fn a_covered_window_still_starts_the_tray_capture() {
+        let ctx = Context::default();
+        let mut app = App::for_test();
+        app.persist = true;
+        assert!(app.start_status_capture(crate::menu_bar::STATUS_REGION));
+        assert!(app.arm_capture);
+        assert!(!app.editor_hidden);
+
+        // The compositor can withhold a paint while another window is in front.
+        // eframe then runs only App::logic, which is what a tray click gets.
+        let mut frame = eframe::Frame::_new_kittest();
+        let output = ctx.run_logic(
+            &RawInput {
+                time: Some(1.0),
+                predicted_dt: 0.05,
+                ..Default::default()
+            },
+            |ctx| eframe::App::logic(&mut app, ctx, &mut frame),
+        );
+        let hidden = app.editor_hidden;
+        let commands = output
+            .viewport_commands
+            .get(&egui::ViewportId::ROOT)
+            .cloned()
+            .unwrap_or_default();
+        app.arm_capture = false;
+        app.shoot_rx = None;
+        assert!(hidden, "the tray capture must leave the editor even when the window is not painted");
+        if !crate::ui::windows_can_move() {
+            assert!(
+                commands.contains(&egui::ViewportCommand::Visible(false)),
+                "Wayland cannot park the editor off-screen, so the capture must hide it and keep painting: {commands:?}"
+            );
+        }
+    }
 
     #[test]
     fn escape_cancels_an_armed_screenshot() {
