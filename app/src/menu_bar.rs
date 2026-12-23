@@ -1,18 +1,20 @@
 //! The system menu, the background shortcut, and the resident status icon.
 //! The menu and the shortcut call the same commands as the toolbar. The
 //! status icon stays in the macOS menu bar and the Ubuntu top panel; its
-//! menu starts a capture directly. Screenshot options live in Preferences.
+//! menu starts a capture directly, as a single list, and can quit the app.
+//! Screenshot options live in Preferences.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use muda::accelerator::{Accelerator, Code, Modifiers};
-use muda::{Menu, MenuEvent, MenuItem, Submenu};
+use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 
 pub const STATUS_REGION: &str = "tray-shot-region";
 pub const STATUS_SCROLL: &str = "tray-shot-scroll";
 pub const STATUS_RECORD: &str = "tray-record-region";
+pub const STATUS_QUIT: &str = "tray-quit";
 
 use crate::i18n::{t, Key};
 use crate::state::App;
@@ -205,6 +207,9 @@ fn dispatch(app: &mut App, ctx: &egui::Context, id: &str) {
                 ctx.request_repaint();
             }
         }
+        STATUS_QUIT => {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         "copy-flat" => app.copy_all(ctx),
         other => app.perform(other),
     }
@@ -257,18 +262,19 @@ fn install_status_item(ctx: egui::Context) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     gtk::init().map_err(|err| err.to_string())?;
     arm_menu_handler(ctx);
-    let region = item(STATUS_REGION, t(Key::ModeRegion), None);
+    let region = item(STATUS_REGION, t(Key::CaptureRegion), None);
     let record = item(STATUS_RECORD, t(Key::RecordRegion), None);
+    let quit = item(STATUS_QUIT, t(Key::Quit), None);
+    let sep = PredefinedMenuItem::separator();
     #[cfg(target_os = "macos")]
-    let scroll = item(STATUS_SCROLL, t(Key::ModeScroll), None);
-    #[cfg(target_os = "macos")]
-    let shot = Submenu::with_items(t(Key::ShotMenu), true, &[&region, &scroll]).map_err(|err| err.to_string())?;
-    #[cfg(not(target_os = "macos"))]
-    let shot = Submenu::with_items(t(Key::ShotMenu), true, &[&region]).map_err(|err| err.to_string())?;
-    let film = Submenu::with_items(t(Key::RecordMenu), true, &[&record]).map_err(|err| err.to_string())?;
+    let scroll = item(STATUS_SCROLL, t(Key::CaptureScroll), None);
     let menu = Menu::new();
-    menu.append(&shot).map_err(|err| err.to_string())?;
-    menu.append(&film).map_err(|err| err.to_string())?;
+    menu.append(&region).map_err(|err| err.to_string())?;
+    #[cfg(target_os = "macos")]
+    menu.append(&scroll).map_err(|err| err.to_string())?;
+    menu.append(&record).map_err(|err| err.to_string())?;
+    menu.append(&sep).map_err(|err| err.to_string())?;
+    menu.append(&quit).map_err(|err| err.to_string())?;
     let (rgba, side) = crate::brand::tray_icon_rgba(128);
     let icon = tray_icon::Icon::from_rgba(rgba, side, side).map_err(|err| err.to_string())?;
     let tray = tray_icon::TrayIconBuilder::new()
@@ -283,12 +289,12 @@ fn install_status_item(ctx: egui::Context) -> Result<(), String> {
     let tray = tray.build().map_err(|err| err.to_string())?;
     // Dropping the icon removes it. It stays for the life of the process.
     std::mem::forget(tray);
-    std::mem::forget(shot);
-    std::mem::forget(film);
     std::mem::forget(region);
     #[cfg(target_os = "macos")]
     std::mem::forget(scroll);
     std::mem::forget(record);
+    std::mem::forget(sep);
+    std::mem::forget(quit);
     TRAY_ON.store(true, Ordering::Release);
     Ok(())
 }

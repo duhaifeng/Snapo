@@ -53,7 +53,7 @@ pub fn frame_once(ctx: &Context, app: &mut App, clock: &mut f64) {
     frame(ctx, app, Vec::new(), *clock);
 }
 
-fn frame(ctx: &Context, app: &mut App, events: Vec<Event>, time: f64) {
+fn frame(ctx: &Context, app: &mut App, events: Vec<Event>, time: f64) -> egui::CursorIcon {
     let mut output = ctx.run_ui(
         RawInput {
             screen_rect: Some(screen()),
@@ -65,6 +65,24 @@ fn frame(ctx: &Context, app: &mut App, events: Vec<Event>, time: f64) {
         |ui| crate::ui::show(app, ui),
     );
     output.textures_delta.clear();
+    output.platform_output.cursor_icon
+}
+
+#[cfg(test)]
+fn painted_shapes(ctx: &Context, app: &mut App, clock: &mut f64) -> Vec<egui::epaint::ClippedShape> {
+    *clock += 0.05;
+    let mut output = ctx.run_ui(
+        RawInput {
+            screen_rect: Some(screen()),
+            time: Some(*clock),
+            predicted_dt: 1.0 / 60.0,
+            events: Vec::new(),
+            ..Default::default()
+        },
+        |ui| crate::ui::show(app, ui),
+    );
+    output.textures_delta.clear();
+    output.shapes
 }
 
 fn click(ctx: &Context, app: &mut App, clock: &mut f64, pos: Pos2) {
@@ -111,6 +129,13 @@ fn pointer(ctx: &Context, app: &mut App, clock: &mut f64, pos: Pos2, button: Poi
 fn step(ctx: &Context, app: &mut App, clock: &mut f64, events: Vec<Event>) {
     *clock += 0.05;
     frame(ctx, app, events, *clock);
+}
+
+#[cfg(test)]
+fn hover_cursor(ctx: &Context, app: &mut App, clock: &mut f64, pos: Pos2) -> egui::CursorIcon {
+    step(ctx, app, clock, vec![Event::PointerMoved(pos)]);
+    *clock += 0.05;
+    frame(ctx, app, vec![Event::PointerMoved(pos)], *clock)
 }
 
 #[cfg(test)]

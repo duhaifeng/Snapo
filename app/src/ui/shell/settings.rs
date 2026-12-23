@@ -483,38 +483,50 @@ fn draw_save_move(app: &mut App, ui: &mut egui::Ui) {
         ui.ctx().request_repaint();
     }
     let screen = ui.max_rect();
-    let _block = ui.interact(screen, Id::unique("save-move-dim"), Sense::click());
-    if !moving {
-        let no = tr(Txt::MoveRecordsNo).to_string();
-        let yes = tr(Txt::MoveRecordsYes).to_string();
-        let question = crate::i18n::move_records_prompt(count);
-        let p = ui.painter().clone();
-        let wrapped = p.layout(question, FontId::proportional(13.5), ui::text(), 392.0);
-        let card_h = 36.0 + wrapped.size().y + 74.0;
-        let card = Rect::from_center_size(screen.center(), vec2(440.0, card_h));
-        let yes_w = (p.layout_no_wrap(yes.clone(), FontId::proportional(13.0), ui::on_accent()).size().x + 28.0).max(72.0);
-        let no_w = (p.layout_no_wrap(no.clone(), FontId::proportional(13.0), ui::text()).size().x + 28.0).max(72.0);
-        let yes_rect = Rect::from_min_size(pos2(card.right() - 20.0 - yes_w, card.bottom() - 20.0 - 32.0), vec2(yes_w, 32.0));
-        let no_rect = Rect::from_min_size(pos2(yes_rect.left() - 8.0 - no_w, yes_rect.top()), vec2(no_w, 32.0));
-        let yes_hit = ui.interact(yes_rect, Id::unique("save-move-yes"), Sense::click());
-        let no_hit = ui.interact(no_rect, Id::unique("save-move-no"), Sense::click());
-        if yes_hit.clicked() {
-            app.accept_record_move();
-            moving = true;
-        } else if no_hit.clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            app.decline_record_move();
-            return;
-        }
-        if !moving {
-            paint_move_ask(ui, card, &wrapped, &no_rect, &yes_rect, &no_hit, &yes_hit, &no, &yes);
-            return;
-        }
-    }
-    let done = if total == 0 { 0 } else { (shown * total as f32).round() as usize };
-    paint_move_progress(ui, screen, done, total, shown);
-    if caught_up {
-        app.complete_save_move();
-    }
+    // The settings body is an Area on Order::Foreground, so this prompt has to
+    // sit above that layer or the appearance controls paint through the card.
+    let ctx = ui.ctx().clone();
+    egui::Area::new(Id::unique("save-move"))
+        .order(egui::Order::Tooltip)
+        .movable(false)
+        .fade_in(false)
+        .constrain(false)
+        .fixed_pos(screen.min)
+        .show(&ctx, |ui| {
+            ui.set_min_size(screen.size());
+            let _block = ui.interact(screen, Id::unique("save-move-dim"), Sense::click());
+            if !moving {
+                let no = tr(Txt::MoveRecordsNo).to_string();
+                let yes = tr(Txt::MoveRecordsYes).to_string();
+                let question = crate::i18n::move_records_prompt(count);
+                let p = ui.painter().clone();
+                let wrapped = p.layout(question, FontId::proportional(13.5), ui::text(), 392.0);
+                let card_h = 36.0 + wrapped.size().y + 74.0;
+                let card = Rect::from_center_size(screen.center(), vec2(440.0, card_h));
+                let yes_w = (p.layout_no_wrap(yes.clone(), FontId::proportional(13.0), ui::on_accent()).size().x + 28.0).max(72.0);
+                let no_w = (p.layout_no_wrap(no.clone(), FontId::proportional(13.0), ui::text()).size().x + 28.0).max(72.0);
+                let yes_rect = Rect::from_min_size(pos2(card.right() - 20.0 - yes_w, card.bottom() - 20.0 - 32.0), vec2(yes_w, 32.0));
+                let no_rect = Rect::from_min_size(pos2(yes_rect.left() - 8.0 - no_w, yes_rect.top()), vec2(no_w, 32.0));
+                let yes_hit = ui.interact(yes_rect, Id::unique("save-move-yes"), Sense::click());
+                let no_hit = ui.interact(no_rect, Id::unique("save-move-no"), Sense::click());
+                if yes_hit.clicked() {
+                    app.accept_record_move();
+                    moving = true;
+                } else if no_hit.clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    app.decline_record_move();
+                    return;
+                }
+                if !moving {
+                    paint_move_ask(ui, card, &wrapped, &no_rect, &yes_rect, &no_hit, &yes_hit, &no, &yes);
+                    return;
+                }
+            }
+            let done = if total == 0 { 0 } else { (shown * total as f32).round() as usize };
+            paint_move_progress(ui, screen, done, total, shown);
+            if caught_up {
+                app.complete_save_move();
+            }
+        });
 }
 
 fn paint_move_ask(

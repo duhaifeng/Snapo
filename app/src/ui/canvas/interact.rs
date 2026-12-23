@@ -30,11 +30,14 @@ fn interact(app: &mut App, ui: &mut egui::Ui, canvas: Rect, view: &View) {
             egui::CursorIcon::Grab
         } else if app.tool == Tool::Move {
             egui::CursorIcon::Move
+        } else if app.tool == Tool::Eraser {
+            // 系统没有橡皮光标，藏起指针，由画布自己画橡皮形状。
+            egui::CursorIcon::None
         } else {
             egui::CursorIcon::Crosshair
         });
         // 悬停在手柄上（含画布边缘的手柄）时显示拉缩光标；放在后面以覆盖工具光标。
-        if !space && app.drag.is_none() {
+        if !space && app.drag.is_none() && app.tool != Tool::Eraser {
             if let Some(p) = ui.input(|i| i.pointer.hover_pos()) {
                 let grip = mark_handle_hit(app, view, p)
                     .and_then(|(id, handle, _)| app.marks.iter().find(|m| m.id == id).map(|m| handle_cursor(m.uses_box_handles(), handle as usize)))

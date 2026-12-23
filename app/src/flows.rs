@@ -1,4 +1,4 @@
-use super::{click, drag, drag_one_frame, frame_once, key_press, right_click, step, type_text};
+use super::{click, drag, drag_one_frame, frame_once, hover_cursor, key_press, painted_shapes, right_click, step, type_text};
 use crate::model::{CaptureMode, MarkKind, ShapeKind, Tool};
 use crate::state::App;
 use egui::{Context, Event, Key, Modifiers, PointerButton, Pos2, Vec2};
@@ -1354,4 +1354,105 @@ fn a_file_dialog_does_not_block_the_window() {
     }
     assert!(path.is_file(), "the answer still exports the picture");
     let _ = std::fs::remove_file(&path);
+}
+
+fn asking_to_move_records(app: &mut App) {
+    app.settings_open = true;
+    app.settings_latch = true;
+    app.settings_tab = 1;
+    app.save_move = Some(crate::state::SaveMove {
+        from: std::path::PathBuf::from("/tmp/snapo-from"),
+        to: std::path::PathBuf::from("/tmp/snapo-to"),
+        count: 3,
+        done: 0,
+        total: 3,
+        shown: 0.0,
+        moving: false,
+        outcome: None,
+        rx: None,
+    });
+}
+
+fn painted_text(shapes: &[egui::epaint::ClippedShape]) -> Vec<(usize, String, egui::Rect)> {
+    fn walk(shape: &egui::Shape, index: usize, out: &mut Vec<(usize, String, egui::Rect)>) {
+        match shape {
+            egui::Shape::Vec(list) => {
+                for child in list {
+                    walk(child, index, out);
+                }
+            }
+            egui::Shape::Text(text) => {
+                out.push((index, text.galley.text().to_string(), shape.visual_bounding_rect()));
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for (index, clipped) in shapes.iter().enumerate() {
+        walk(&clipped.shape, index, &mut out);
+    }
+    out
+}
+
+#[test]
+fn the_save_move_prompt_paints_above_the_settings_body() {
+    let (ctx, mut app, mut clock) = fresh();
+    asking_to_move_records(&mut app);
+    let mut shapes = Vec::new();
+    for _ in 0..8 {
+        shapes = painted_shapes(&ctx, &mut app, &mut clock);
+    }
+    let texts = painted_text(&shapes);
+    let title = crate::i18n::t(crate::i18n::Key::MoveRecordsTitle);
+    let Some((title_at, _, title_rect)) = texts.iter().find(|(_, text, _)| text == title) else {
+        panic!("the move prompt title is missing");
+    };
+    let card = title_rect.expand2(Vec2::new(220.0, 90.0));
+    let covered: Vec<_> = texts
+        .iter()
+        .filter(|(index, text, rect)| {
+            *index > *title_at
+                && card.intersects(*rect)
+                && text != title
+                && text != crate::i18n::t(crate::i18n::Key::MoveRecordsYes)
+                && text != crate::i18n::t(crate::i18n::Key::MoveRecordsNo)
+                && !text.contains("records")
+                && !text.contains("记录")
+        })
+        .map(|(_, text, _)| text.clone())
+        .collect();
+    assert!(
+        covered.is_empty(),
+        "settings controls painted over the move prompt: {covered:?}"
+    );
+}
+
+#[test]
+fn clicking_keep_records_closes_the_save_move_prompt() {
+    let (ctx, mut app, mut clock) = fresh();
+    asking_to_move_records(&mut app);
+    let dir = std::env::temp_dir().join(format!("snapo-keep-{}", std::process::id()));
+    app.save_move.as_mut().unwrap().to = dir.clone();
+    let mut shapes = Vec::new();
+    for _ in 0..8 {
+        shapes = painted_shapes(&ctx, &mut app, &mut clock);
+    }
+    let no = crate::i18n::t(crate::i18n::Key::MoveRecordsNo);
+    let texts = painted_text(&shapes);
+    let Some((_, _, rect)) = texts.iter().find(|(_, text, _)| text == no) else {
+        panic!("the keep button is missing");
+    };
+    click(&ctx, &mut app, &mut clock, rect.center());
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(app.save_move.is_none(), "Don't move closes the prompt");
+    assert!(app.settings_open, "the click stays on the settings panel");
+}
+
+#[test]
+fn eraser_uses_a_hidden_system_cursor_over_the_canvas() {
+    let (ctx, mut app, mut clock) = fresh();
+    crate::ui::icons::install(&ctx);
+    app.tool = Tool::Eraser;
+    let icon = hover_cursor(&ctx, &mut app, &mut clock, at(200.0, 180.0));
+    assert_eq!(icon, egui::CursorIcon::None, "the eraser draws its own pointer over the canvas");
 }

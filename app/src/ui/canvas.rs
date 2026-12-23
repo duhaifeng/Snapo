@@ -204,6 +204,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, canvas: Rect) {
 
     interact(app, ui, canvas, &view);
     inline_text(app, ui, &view, canvas);
+    if app.tool == Tool::Eraser {
+        paint_eraser_cursor(ui, canvas);
+    }
     if app.tool == Tool::Fill && app.screenshot.is_none() {
         let bar = Rect::from_min_size(canvas.min + Vec2::new(16.0, canvas.height() - 36.0), Vec2::new(240.0, 22.0));
         ui.put(bar, egui::Slider::new(&mut app.fill_tolerance, 0..=80).text("Tolerance"));
@@ -347,6 +350,29 @@ fn checker(painter: &egui::Painter, rect: Rect, zoom: f32) {
 
 include!("canvas/interact.rs");
 include!("canvas/gesture.rs");
+
+fn paint_eraser_cursor(ui: &egui::Ui, canvas: Rect) {
+    if ui.input(|i| i.key_down(egui::Key::Space)) {
+        return;
+    }
+    let Some(pos) = ui.input(|i| i.pointer.hover_pos()) else {
+        return;
+    };
+    if !canvas.contains(pos) {
+        return;
+    }
+    let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::unique("eraser-cursor")));
+    let size = 22.0;
+    // 热点落在橡皮下沿，看起来像在擦指针所指的位置。
+    let center = pos + Vec2::new(7.0, -8.0);
+    let glyph = crate::ui::icons::Icon::Eraser.glyph().to_string();
+    let font = egui::FontId::new(size, egui::FontFamily::Name("lucide".into()));
+    for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0), (-1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (1.0, -1.0)] {
+        painter.text(center + Vec2::new(dx, dy), egui::Align2::CENTER_CENTER, glyph.clone(), font.clone(), Color32::WHITE);
+    }
+    painter.text(center, egui::Align2::CENTER_CENTER, glyph, font, Color32::from_rgb(36, 38, 42));
+}
+
 fn paint_mark(painter: &egui::Painter, view: &View, ctx: &egui::Context, mark: &Mark) {
     let ink = crate::paint::with_alpha(mark.style.rgba, mark.style.opacity);
     let color = Color32::from_rgba_unmultiplied(ink[0], ink[1], ink[2], ink[3]);

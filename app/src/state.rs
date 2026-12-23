@@ -239,7 +239,7 @@ pub enum PickFor {
     Export(RgbaImage, bool),
 }
 
-enum SaveMoveNote {
+pub(crate) enum SaveMoveNote {
     Step(usize, usize),
     Done(Result<(usize, usize), String>),
 }
@@ -254,7 +254,7 @@ pub struct SaveMove {
     pub shown: f32,
     pub moving: bool,
     pub(crate) outcome: Option<Result<(usize, usize), String>>,
-    rx: Option<std::sync::mpsc::Receiver<SaveMoveNote>>,
+    pub(crate) rx: Option<std::sync::mpsc::Receiver<SaveMoveNote>>,
 }
 
 impl App {
