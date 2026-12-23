@@ -179,9 +179,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, canvas: Rect) {
         if let Some(mark) = app.marks.iter().find(|m| m.id == *id) {
             if mark.uses_box_handles() {
                 let r = view.rect_screen(mark.edit_rect());
-                if matches!(mark.kind, MarkKind::Text { .. } | MarkKind::Callout { .. }) {
+                if matches!(mark.kind, MarkKind::Text { .. }) {
                     dashed_rect(&painter, r, ui::select());
-                } else {
+                } else if !matches!(mark.kind, MarkKind::Callout { .. }) {
+                    // A balloon shows its own outline. A box here would cross the opening of the tail.
                     painter.rect_stroke(r, 2.0, Stroke::new(1.0, ui::select()), egui::StrokeKind::Outside);
                 }
             }
@@ -231,31 +232,30 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, canvas: Rect) {
 }
 
 fn paint_effects(app: &mut App, painter: &egui::Painter, view: &View, ctx: &egui::Context) {
-    let mut jobs: Vec<(u64, MarkKind, [u8; 4])> = app
-        .marks
-        .iter()
-        .filter(|m| crate::fx::is_effect(&m.kind))
-        .map(|m| (m.id, m.kind.clone(), m.style.rgba))
-        .collect();
-    if let Some(mark) = &app.preview {
-        if crate::fx::is_effect(&mark.kind) {
-            jobs.push((mark.id, mark.kind.clone(), mark.style.rgba));
-        }
-    }
-    for (id, kind, color) in jobs {
-        let sig = crate::fx::signature(&kind) ^ app.image_gen.rotate_left(8) ^ ((color[0] as u64) << 40);
+    let mut jobs: Vec<Mark> = app.marks.iter().filter(|m| crate::fx::is_effect(&m.kind)).cloned().collect();
+    jobs.extend(app.preview.iter().filter(|m| crate::fx::is_effect(&m.kind)).cloned());
+    for mark in jobs {
+        let id = mark.id;
+        // fx::signature, fx::patch
+        let sig = crate::fx::signature(&mark) ^ app.image_gen.rotate_left(8);
         let stale = app.effect_cache.get(&id).map(|(s, _)| *s != sig).unwrap_or(true);
         if stale {
-            if let Some((patch, _)) = crate::fx::patch(&app.image, &kind, color) {
+            if let Some((patch, _)) = crate::fx::patch(&app.image, &mark) {
                 let raw_max = ctx.input(|i| i.max_texture_side) as u32;
                 let max_side = if raw_max == 0 { 2048 } else { raw_max };
                 let image = crate::state::downsample_color(&patch, max_side);
-                let tex = ctx.load_texture(format!("fx-{id}"), image, egui::TextureOptions::LINEAR);
+                // 马赛克要保住方块边缘。线性过滤会把格子抹开，看起来就像模糊。
+                let filter = if matches!(mark.kind, MarkKind::Blur { pixelate: true, .. }) {
+                    egui::TextureOptions::NEAREST
+                } else {
+                    egui::TextureOptions::LINEAR
+                };
+                let tex = ctx.load_texture(format!("fx-{id}"), image, filter);
                 app.effect_cache.insert(id, (sig, tex));
             }
         }
         if let Some((_, tex)) = app.effect_cache.get(&id) {
-            let rect = crate::fx::bounds(&app.image, &kind);
+            let rect = crate::fx::bounds(&app.image, &mark.kind);
             painter.image(tex.id(), view.rect_screen(rect), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
         }
     }
@@ -412,22 +412,10 @@ fn paint_mark(painter: &egui::Painter, view: &View, ctx: &egui::Context, mark: &
             paint_raster(painter, view, ctx, &format!("balloon-{}", mark.id), origin, &image);
         }
         MarkKind::Shape { kind, a, b, .. } => paint_shape(painter, view, mark, *kind, *a, *b, stroke),
-        MarkKind::Step { center, n, radius } => {
-            let at = view.to_screen(*center);
-            painter.circle_filled(at, radius * view.zoom, color);
-            let hole = (*radius - mark.style.width.max(2.0)).max(1.0);
-            if hole < *radius {
-                painter.circle_filled(at, hole * view.zoom, Color32::WHITE);
-            }
-            let mut style = mark.style.clone();
-            style.align = 1;
-            let label = n.to_string();
-            let laid = crate::text_draw::layout(&label, &style, (radius * 2.0).max(8.0), ink);
-            let origin = [
-                center[0] - laid.image.width() as f32 * 0.5,
-                center[1] - laid.image.height() as f32 * 0.5,
-            ];
-            paint_raster(painter, view, ctx, &format!("step-{}", mark.id), origin, &laid.image);
+        MarkKind::Step { .. } => {
+            // render::step::raster
+            let (origin, image) = crate::render::step::raster(mark);
+            paint_raster(painter, view, ctx, &format!("step-{}", mark.id), origin, &image);
         }
         MarkKind::Pen { pts } => {
             for pair in pts.windows(2) {

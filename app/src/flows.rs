@@ -32,7 +32,7 @@ fn blur_changes_pixels_inside_the_region_only() {
     let (ctx, mut app, mut clock) = fresh();
     sharp(&mut app);
     let outside = app.image.get_pixel(10, 10).0;
-    click(&ctx, &mut app, &mut clock, Pos2::new(796.0, 54.0));
+    click(&ctx, &mut app, &mut clock, Pos2::new(762.5, 54.0));
     assert_eq!(app.tool, Tool::Blur);
     drag(&ctx, &mut app, &mut clock, at(180.0, 160.0), at(360.0, 320.0));
     assert!(matches!(app.marks[0].kind, MarkKind::Blur { pixelate: false, .. }));
@@ -43,10 +43,10 @@ fn blur_changes_pixels_inside_the_region_only() {
 
 #[test]
 fn pixelate_spotlight_magnify_and_highlight_change_the_export() {
-    for (row_y, expect) in [(328.0, "pixelate"), (160.0, "spotlight"), (132.0, "magnify"), (188.0, "highlight")] {
+    for (row_y, expect) in [(300.0, "pixelate"), (160.0, "spotlight"), (132.0, "magnify")] {
         let (ctx, mut app, mut clock) = fresh();
         sharp(&mut app);
-        click(&ctx, &mut app, &mut clock, Pos2::new(841.0, 54.0));
+        click(&ctx, &mut app, &mut clock, Pos2::new(809.5, 54.0));
         click(&ctx, &mut app, &mut clock, Pos2::new(858.0, row_y));
         drag(&ctx, &mut app, &mut clock, at(180.0, 160.0), at(360.0, 320.0));
         let flat = app.flat();
@@ -58,7 +58,7 @@ fn pixelate_spotlight_magnify_and_highlight_change_the_export() {
                 })
             }
             MarkKind::Spotlight { .. } => flat.get_pixel(10, 10).0 != app.image.get_pixel(10, 10).0,
-            MarkKind::Blur { rect, .. } | MarkKind::Highlight { rect } => {
+            MarkKind::Blur { rect, .. } => {
                 let x0 = rect[0].max(0.0) as u32;
                 let y0 = rect[1].max(0.0) as u32;
                 let x1 = (rect[0] + rect[2]).min(flat.width() as f32) as u32;
@@ -76,11 +76,11 @@ fn align_distribute_stack_lock_group_and_paste() {
     let (ctx, mut app, mut clock) = fresh();
     let spots = [(220.0, 180.0, 300.0, 250.0), (340.0, 200.0, 430.0, 280.0), (480.0, 170.0, 560.0, 260.0)];
     for (x0, y0, x1, y1) in spots {
-        click(&ctx, &mut app, &mut clock, Pos2::new(570.0, 54.0));
+        click(&ctx, &mut app, &mut clock, Pos2::new(480.5, 54.0));
         drag(&ctx, &mut app, &mut clock, at(x0, y0), at(x1, y1));
     }
     assert_eq!(app.marks.len(), 3);
-    click(&ctx, &mut app, &mut clock, Pos2::new(745.0, 54.0));
+    click(&ctx, &mut app, &mut clock, Pos2::new(429.0, 54.0));
     drag(&ctx, &mut app, &mut clock, at(20.0, 20.0), at(700.0, 520.0));
     assert_eq!(app.selected.len(), 3, "the marquee selects every shape");
     let menu_at = at(40.0, 40.0);
@@ -124,13 +124,13 @@ fn align_distribute_stack_lock_group_and_paste() {
 #[test]
 fn quick_style_and_colour_picker() {
     let (ctx, mut app, mut clock) = fresh();
-    click(&ctx, &mut app, &mut clock, Pos2::new(570.0, 54.0));
+    click(&ctx, &mut app, &mut clock, Pos2::new(480.5, 54.0));
     drag(&ctx, &mut app, &mut clock, at(80.0, 80.0), at(220.0, 180.0));
     let dir = std::env::temp_dir().join(format!("snapo-styles-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     app.persist = true;
     app.library = crate::library::Library::in_dir(dir.clone());
-    click(&ctx, &mut app, &mut clock, Pos2::new(1089.0, 160.0));
+    click(&ctx, &mut app, &mut clock, Pos2::new(1089.0, 206.0));
     assert!(app.popup == crate::state::Popup::Color);
     let blue = app.popup_rect.unwrap().min + Vec2::new(161.0, 23.0);
     click(&ctx, &mut app, &mut clock, blue);
@@ -146,8 +146,8 @@ fn quick_style_and_colour_picker() {
 #[test]
 fn pen_steps_text_fill_and_crop() {
     let (ctx, mut app, mut clock) = fresh();
-    click(&ctx, &mut app, &mut clock, Pos2::new(841.0, 54.0));
-    click(&ctx, &mut app, &mut clock, Pos2::new(858.0, 216.0));
+    click(&ctx, &mut app, &mut clock, Pos2::new(809.5, 54.0));
+    click(&ctx, &mut app, &mut clock, Pos2::new(858.0, 188.0));
     assert_eq!(app.tool, Tool::Pen);
     let start = at(80.0, 80.0);
     step(&ctx, &mut app, &mut clock, vec![egui::Event::PointerMoved(start)]);
@@ -185,7 +185,7 @@ fn pen_steps_text_fill_and_crop() {
     }
 
     for p in [at(60.0, 240.0), at(120.0, 240.0), at(180.0, 240.0)] {
-        click(&ctx, &mut app, &mut clock, Pos2::new(841.0, 54.0));
+        click(&ctx, &mut app, &mut clock, Pos2::new(809.5, 54.0));
         click(&ctx, &mut app, &mut clock, Pos2::new(858.0, 104.0));
         click(&ctx, &mut app, &mut clock, p);
     }
@@ -210,7 +210,7 @@ fn pen_steps_text_fill_and_crop() {
         .collect();
     assert_eq!(steps_n, vec![1, 2], "deleting a step renumbers the rest");
 
-    click(&ctx, &mut app, &mut clock, Pos2::new(477.0, 54.0));
+    click(&ctx, &mut app, &mut clock, Pos2::new(527.5, 54.0));
     click(&ctx, &mut app, &mut clock, at(300.0, 300.0));
     assert!(app.editing.is_some());
     let blank = app.marks.iter().find_map(|m| match &m.kind {
@@ -242,7 +242,7 @@ fn pen_steps_text_fill_and_crop() {
         }
     }
     app.note_image();
-    click(&ctx, &mut app, &mut clock, Pos2::new(657.0, 54.0));
+    click(&ctx, &mut app, &mut clock, Pos2::new(715.5, 54.0));
     assert_eq!(app.tool, Tool::Fill);
     drag(&ctx, &mut app, &mut clock, Pos2::new(40.0, 524.0), Pos2::new(220.0, 524.0));
     assert!(app.fill_tolerance > 18, "the tolerance slider is its own control");
@@ -252,13 +252,75 @@ fn pen_steps_text_fill_and_crop() {
     let (ctx, mut app, mut clock) = fresh();
     sharp(&mut app);
     let w = app.image.width();
-    click(&ctx, &mut app, &mut clock, Pos2::new(841.0, 54.0));
-    click(&ctx, &mut app, &mut clock, Pos2::new(858.0, 272.0));
+    click(&ctx, &mut app, &mut clock, Pos2::new(809.5, 54.0));
+    click(&ctx, &mut app, &mut clock, Pos2::new(858.0, 244.0));
     drag(&ctx, &mut app, &mut clock, at(100.0, 80.0), at(400.0, 300.0));
     assert_eq!(app.image.width(), w, "crop waits for Enter");
     assert!(app.crop_rect.is_some());
     key_press(&ctx, &mut app, &mut clock, Key::Enter, false, false);
     assert!(app.image.width() < w, "Enter commits the crop");
+}
+
+#[test]
+fn fill_click_stays_inside_the_mark_under_the_pointer() {
+    let (red, blue) = ([231, 16, 16, 255], [66, 126, 255, 255]);
+    let (a, b) = ([200.0, 150.0], [400.0, 300.0]);
+    let shape = |kind| MarkKind::Shape { kind, a, b, points: Vec::new() };
+    let callout = MarkKind::Callout { rect: [200.0, 150.0, 200.0, 150.0], tail: [240.0, 340.0], text: String::new() };
+    for kind in [shape(ShapeKind::Rect), shape(ShapeKind::RoundRect), shape(ShapeKind::Ellipse), callout] {
+        let (ctx, mut app, mut clock) = fresh();
+        let mut style = crate::model::Style::default();
+        style.width = 4.0;
+        style.corner = 1.0;
+        app.marks.push(crate::model::Mark::make(1, kind.clone(), style));
+        app.selected = vec![1];
+        app.tool = Tool::Fill;
+        frame_once(&ctx, &mut app, &mut clock);
+        app.set_ink(blue);
+        assert_eq!(app.marks[0].style.rgba, red, "{kind:?}: picking the fill colour leaves the outline alone");
+        let base = app.image.clone();
+        click(&ctx, &mut app, &mut clock, at(300.0, 225.0));
+        assert_eq!(app.marks[0].style.fill, blue, "{kind:?}");
+        assert_eq!(app.image.as_raw(), base.as_raw(), "{kind:?}: the picture under it is untouched");
+        let flat = app.flat();
+        assert_eq!(flat.get_pixel(300, 225).0, blue, "{kind:?}: the export is filled too");
+        assert_eq!(flat.get_pixel(100, 100).0[3], 0, "{kind:?}: nothing outside is filled");
+        if !matches!(kind, MarkKind::Shape { kind: ShapeKind::Rect, .. }) {
+            assert_eq!(flat.get_pixel(202, 152).0[3], 0, "{kind:?}: the fill follows the round corner");
+        }
+        app.undo();
+        assert_eq!(app.marks[0].style.fill[3], 0, "{kind:?}: one undo empties it");
+    }
+}
+
+#[test]
+fn fill_drag_makes_one_solid_box() {
+    let (ctx, mut app, mut clock) = fresh();
+    app.tool = Tool::Fill;
+    let base = app.image.clone();
+    drag(&ctx, &mut app, &mut clock, at(200.0, 150.0), at(400.0, 300.0));
+    assert_eq!(app.marks.len(), 1);
+    assert_eq!(app.image.as_raw(), base.as_raw(), "the drag does not flood the picture");
+    let flat = app.flat();
+    assert_eq!(flat.get_pixel(300, 225).0, app.style.rgba);
+    assert_eq!(flat.get_pixel(100, 100).0[3], 0, "only the box is filled");
+    let blue = [66, 126, 255, 255];
+    app.tool = Tool::Move;
+    app.selected = vec![app.marks[0].id];
+    app.set_ink(blue);
+    assert_eq!((app.marks[0].style.rgba, app.marks[0].style.fill), (blue, blue), "a solid box changes colour as one");
+    app.undo();
+    assert!(app.marks.is_empty(), "one undo removes the box");
+}
+
+#[test]
+fn fill_opacity_lets_the_picture_show_through() {
+    let (ctx, mut app, mut clock) = fresh();
+    app.tool = Tool::Fill;
+    app.style.opacity = 40.0;
+    drag(&ctx, &mut app, &mut clock, at(200.0, 150.0), at(400.0, 300.0));
+    let faded = app.flat().get_pixel(300, 225).0;
+    assert!(faded[3] > 80 && faded[3] < 140, "opacity thins the filled box, got {faded:?}");
 }
 
 #[test]
@@ -272,7 +334,7 @@ fn fill_undo_puts_the_old_pixels_back() {
     app.push_undo();
     {
         let img = std::sync::Arc::make_mut(&mut app.image);
-        crate::tools::flood_fill(img, 10, 10, [231, 16, 16, 255], 0);
+        crate::tools::flood_fill(img, 10, 10, [231, 16, 16, 255], 0, 100.0);
     }
     app.note_image();
     let shown = app.image_gen;
@@ -369,7 +431,7 @@ fn font_size_changes_the_drawn_text() {
 #[test]
 fn documents_prompt_and_sidecar_roundtrip() {
     let (ctx, mut app, mut clock) = fresh();
-    click(&ctx, &mut app, &mut clock, Pos2::new(570.0, 54.0));
+    click(&ctx, &mut app, &mut clock, Pos2::new(480.5, 54.0));
     drag(&ctx, &mut app, &mut clock, at(70.0, 70.0), at(180.0, 160.0));
     assert!(app.dirty);
     let kind = app.marks[0].kind.clone();
@@ -446,7 +508,7 @@ fn placed_controls_are_stored_beside_the_picture() {
 #[test]
 fn menu_commands_follow_the_same_path_as_shortcuts() {
     let (ctx, mut app, mut clock) = fresh();
-    click(&ctx, &mut app, &mut clock, Pos2::new(570.0, 54.0));
+    click(&ctx, &mut app, &mut clock, Pos2::new(480.5, 54.0));
     drag(&ctx, &mut app, &mut clock, at(80.0, 80.0), at(200.0, 160.0));
     let w = app.image.width();
     app.perform("flip-h");
@@ -548,7 +610,7 @@ fn the_toolbar_cursor_switch_is_what_the_next_shot_uses() {
 #[test]
 fn the_properties_panel_picks_the_shape() {
     let (ctx, mut app, mut clock) = fresh();
-    click(&ctx, &mut app, &mut clock, Pos2::new(424.5, 62.5));
+    click(&ctx, &mut app, &mut clock, Pos2::new(480.5, 62.5));
     assert_eq!(app.tool, Tool::Shape);
     click(&ctx, &mut app, &mut clock, Pos2::new(1060.6, 156.0));
     assert_eq!(app.shape_kind, ShapeKind::Ellipse);
@@ -672,7 +734,7 @@ fn fast_drag_starts_where_the_button_went_down() {
     assert_eq!(app.tool, Tool::Arrow, "the drawing tool stays armed");
     assert_eq!(app.marks[0].guide_points().len(), 3);
     assert!(!app.marks[0].uses_box_handles());
-    click(&ctx, &mut app, &mut clock, Pos2::new(570.0, 54.0));
+    click(&ctx, &mut app, &mut clock, Pos2::new(480.5, 54.0));
     drag(&ctx, &mut app, &mut clock, at(80.0, 80.0), at(200.0, 160.0));
     assert_eq!(app.tool, Tool::Shape, "a shape does not fall back to Move");
 }
@@ -801,11 +863,11 @@ fn tall_document_is_split_into_tiles_under_gpu_limit() {
 #[test]
 fn empty_text_is_discarded_and_export_has_no_frame() {
     let (ctx, mut app, mut clock) = fresh();
-    click(&ctx, &mut app, &mut clock, Pos2::new(477.0, 54.0));
+    click(&ctx, &mut app, &mut clock, Pos2::new(527.5, 54.0));
     click(&ctx, &mut app, &mut clock, at(120.0, 80.0));
     key_press(&ctx, &mut app, &mut clock, Key::Escape, false, false);
     assert!(app.marks.iter().all(|m| !matches!(m.kind, MarkKind::Text { .. })));
-    click(&ctx, &mut app, &mut clock, Pos2::new(477.0, 54.0));
+    click(&ctx, &mut app, &mut clock, Pos2::new(527.5, 54.0));
     click(&ctx, &mut app, &mut clock, at(120.0, 80.0));
     type_text(&ctx, &mut app, &mut clock, "Hello");
     key_press(&ctx, &mut app, &mut clock, Key::Escape, false, false);
@@ -858,7 +920,7 @@ fn library_drops_a_missing_picture_and_tests_avoid_the_user_folder() {
 #[test]
 fn hello_export_matches_the_canvas_raster() {
     let (ctx, mut app, mut clock) = fresh();
-    click(&ctx, &mut app, &mut clock, Pos2::new(477.0, 54.0));
+    click(&ctx, &mut app, &mut clock, Pos2::new(527.5, 54.0));
     click(&ctx, &mut app, &mut clock, at(80.0, 70.0));
     type_text(&ctx, &mut app, &mut clock, "Hello");
     key_press(&ctx, &mut app, &mut clock, Key::Escape, false, false);
@@ -979,16 +1041,15 @@ fn blur_on_noise_changes_only_the_inside() {
     }
     app.note_image();
     let outside = app.image.get_pixel(4, 4).0;
-    click(&ctx, &mut app, &mut clock, Pos2::new(796.0, 54.0));
+    click(&ctx, &mut app, &mut clock, Pos2::new(762.5, 54.0));
     drag(&ctx, &mut app, &mut clock, at(160.0, 140.0), at(340.0, 280.0));
     let flat = app.flat();
     assert_ne!(flat.get_pixel(250, 200).0, app.image.get_pixel(250, 200).0);
     assert_eq!(flat.get_pixel(4, 4).0, outside);
-    let kind = app.marks[0].kind.clone();
-    let (patch, _) = crate::fx::patch(&app.image, &kind, app.marks[0].style.rgba).unwrap();
+    let (patch, _) = crate::fx::patch(&app.image, &app.marks[0]).unwrap();
     assert_ne!(patch.get_pixel(patch.width() / 2, patch.height() / 2).0, app.image.get_pixel(250, 200).0);
-    click(&ctx, &mut app, &mut clock, Pos2::new(841.0, 54.0));
-    click(&ctx, &mut app, &mut clock, Pos2::new(858.0, 328.0));
+    click(&ctx, &mut app, &mut clock, Pos2::new(809.5, 54.0));
+    click(&ctx, &mut app, &mut clock, Pos2::new(858.0, 300.0));
     drag(&ctx, &mut app, &mut clock, at(40.0, 40.0), at(90.0, 90.0));
     let flat = app.flat();
     assert_ne!(flat.get_pixel(60, 60).0, app.image.get_pixel(60, 60).0, "pixelate changes the noisy pixels");
@@ -1180,6 +1241,82 @@ fn font_row_changes_the_selected_text() {
     assert!(big > small, "larger letters leave more ink, {small} -> {big}");
 }
 
+/// Drags each properties row of one selected mark, and checks what it changed.
+#[test]
+fn the_properties_panel_offers_what_each_mark_uses() {
+    let rect = [200.0, 150.0, 180.0, 100.0];
+    let arrow = MarkKind::Arrow { a: [200.0, 150.0], b: [420.0, 260.0], bend: None };
+    let callout = MarkKind::Callout { rect, tail: [236.0, 278.0], text: "Hi".into() };
+    let round = MarkKind::Shape { kind: ShapeKind::RoundRect, a: [200.0, 150.0], b: [380.0, 250.0], points: Vec::new() };
+    type Read = fn(&crate::model::Style) -> f32;
+    let rows: [(MarkKind, f32, Read); 6] = [
+        (arrow, 289.0, |s| s.end_size),
+        (callout, 289.0, |s| s.width),
+        (round, 377.0, |s| s.corner),
+        (MarkKind::Blur { rect, pixelate: false }, 247.0, |s| s.blur),
+        (MarkKind::Blur { rect, pixelate: true }, 247.0, |s| s.block),
+        (MarkKind::Magnify { rect }, 247.0, |s| s.zoom),
+    ];
+    for (kind, y, read) in rows {
+        let (ctx, mut app, mut clock) = fresh();
+        sharp(&mut app);
+        app.tool = Tool::Move;
+        let mut style = crate::model::Style::default();
+        style.width = 4.0;
+        app.marks.push(crate::model::Mark::make(1, kind.clone(), style));
+        app.selected = vec![1];
+        let (before, flat) = (app.marks[0].style.clone(), app.flat());
+        drag(&ctx, &mut app, &mut clock, Pos2::new(1000.0, y), Pos2::new(1084.0, y));
+        let set = read(&app.marks[0].style);
+        assert!(set > read(&before), "{kind:?}: the row at {y} raises its property, got {set}");
+        assert_ne!(app.flat().as_raw(), flat.as_raw(), "{kind:?}: the export follows the slider");
+        app.set_ink([20, 40, 200, 255]);
+        assert_eq!(read(&app.marks[0].style), set, "{kind:?}: a new colour keeps the property");
+        app.undo();
+        assert_eq!(read(&app.marks[0].style), read(&before), "{kind:?}: one undo reverses the drag");
+    }
+}
+
+#[test]
+fn a_step_and_its_number_keep_one_size() {
+    let (ctx, mut app, mut clock) = fresh();
+    app.tool = Tool::Step;
+    click(&ctx, &mut app, &mut clock, at(300.0, 300.0));
+    let size = |app: &App| match app.marks[0].kind {
+        MarkKind::Step { radius, .. } => (radius, app.marks[0].style.font_size),
+        _ => panic!("step"),
+    };
+    let first = size(&app);
+    drag(&ctx, &mut app, &mut clock, Pos2::new(1000.0, 247.0), Pos2::new(1084.0, 247.0));
+    let big = size(&app);
+    assert!(big.1 > first.1 && big.0 > first.0, "the font row grows the disc too, {first:?} -> {big:?}");
+    drag(&ctx, &mut app, &mut clock, Pos2::new(1084.0, 247.0), Pos2::new(1000.0, 247.0));
+    assert!(size(&app).0 < big.0, "and shrinks it again");
+    let r = size(&app);
+    app.marks[0].set_edit_rect([200.0, 200.0, 100.0, 100.0]);
+    assert!(size(&app).0 == 50.0 && size(&app).1 > r.1, "resizing the disc resizes the number");
+}
+
+#[test]
+fn a_block_size_chosen_before_drawing_is_used() {
+    let (ctx, mut app, mut clock) = fresh();
+    app.tool = Tool::Pixelate;
+    app.style.block = 33.0;
+    drag(&ctx, &mut app, &mut clock, at(100.0, 100.0), at(300.0, 250.0));
+    assert_eq!(app.marks[0].style.block, 33.0);
+}
+
+#[test]
+fn an_exported_arrow_has_one_head_like_the_canvas() {
+    let mut app = App::for_test();
+    let kind = MarkKind::Arrow { a: [100.0, 100.0], b: [300.0, 100.0], bend: None };
+    app.marks.push(crate::model::Mark::make(1, kind, crate::model::Style::default()));
+    let flat = app.flat();
+    let tall = |x: u32| (0..200).filter(|y| flat.get_pixel(x, *y).0[3] > 0).count();
+    assert!(tall(285) > 12, "the tip has a head");
+    assert!(tall(115) <= 11, "the start is only the shaft, got {}", tall(115));
+}
+
 #[test]
 fn move_tool_drags_a_callout_body() {
     let (ctx, mut app, mut clock) = fresh();
@@ -1218,6 +1355,206 @@ fn move_tool_drags_a_callout_body() {
     };
     assert!(sized[2] > rect[2] + 20.0, "the corner handle still changes the width, {rect:?} -> {sized:?}");
     assert!(sized[3] > rect[3] + 10.0, "the corner handle still changes the height, {rect:?} -> {sized:?}");
+}
+
+#[test]
+fn a_growing_callout_keeps_its_tail() {
+    let (ctx, mut app, mut clock) = fresh();
+    app.tool = Tool::Callout;
+    drag(&ctx, &mut app, &mut clock, at(120.0, 80.0), at(280.0, 140.0));
+    let gap = |app: &App| match &app.marks[0].kind {
+        MarkKind::Callout { rect, tail, .. } => (rect[3], tail[1] - rect[1] - rect[3]),
+        other => panic!("callout, got {other:?}"),
+    };
+    let (height, below) = gap(&app);
+    assert!(below > 0.0);
+    type_text(&ctx, &mut app, &mut clock, &"many words in a small balloon ".repeat(6));
+    let (tall, still) = gap(&app);
+    assert!(tall > height + 60.0, "the text makes the balloon taller, {height} -> {tall}");
+    assert!((still - below).abs() < 0.5, "the tail stays below the body, {below} -> {still}");
+
+    // Pulling the bottom edge past the tail keeps it too.
+    app.finish_editing();
+    let MarkKind::Callout { rect, .. } = app.marks[0].kind.clone() else { panic!("callout") };
+    let x = rect[0] + rect[2] * 0.5;
+    drag(&ctx, &mut app, &mut clock, at(x, rect[1] + rect[3]), at(x, rect[1] + rect[3] + 60.0));
+    let (pulled, still) = gap(&app);
+    assert!(pulled > tall + 40.0 && (still - below).abs() < 0.5, "{tall} -> {pulled}, tail {still}");
+}
+
+#[test]
+fn a_click_selects_the_control_and_its_tool() {
+    let (ctx, mut app, mut clock) = fresh();
+    let kinds = [
+        (MarkKind::Arrow { a: [60.0, 60.0], b: [200.0, 60.0], bend: None }, [130.0, 60.0], Tool::Arrow),
+        (MarkKind::Shape { kind: ShapeKind::Rect, a: [60.0, 120.0], b: [200.0, 220.0], points: Vec::new() }, [130.0, 170.0], Tool::Shape),
+        (MarkKind::Callout { rect: [300.0, 60.0, 160.0, 80.0], tail: [330.0, 170.0], text: "Hi".into() }, [380.0, 100.0], Tool::Callout),
+        (MarkKind::Blur { rect: [300.0, 220.0, 120.0, 80.0], pixelate: true }, [360.0, 260.0], Tool::Pixelate),
+        (MarkKind::Step { center: [560.0, 100.0], n: 1, radius: 20.0 }, [560.0, 100.0], Tool::Step),
+    ];
+    for (i, (kind, ..)) in kinds.iter().enumerate() {
+        app.marks.push(crate::model::Mark::make(i as u64 + 1, kind.clone(), crate::model::Style::default()));
+    }
+    app.next_id = 20;
+    let count = app.marks.len();
+    for (i, (_, spot, tool)) in kinds.iter().enumerate() {
+        app.tool = if *tool == Tool::Arrow { Tool::Shape } else { Tool::Arrow };
+        app.selected.clear();
+        click(&ctx, &mut app, &mut clock, at(spot[0], spot[1]));
+        assert_eq!(app.selected, vec![i as u64 + 1], "{tool:?} is selected");
+        assert_eq!(app.tool, *tool, "the toolbar follows the selected control");
+        click(&ctx, &mut app, &mut clock, at(620.0, 480.0));
+        if *tool != Tool::Step {
+            assert!(app.selected.is_empty(), "{tool:?}: a click on nothing clears the selection");
+            assert_eq!(app.marks.len(), count);
+        }
+    }
+    assert_eq!(app.marks.len(), count + 1, "the step tool still places a step on an empty spot");
+
+    // Move stays Move, so the next drag still moves whatever it starts on.
+    app.tool = Tool::Move;
+    click(&ctx, &mut app, &mut clock, at(130.0, 60.0));
+    assert_eq!((app.selected.clone(), app.tool), (vec![1], Tool::Move));
+    click(&ctx, &mut app, &mut clock, at(500.0, 400.0));
+    assert!(app.selected.is_empty());
+
+    // A number goes inside a hollow box. Its edge selects the box.
+    app.tool = Tool::Step;
+    click(&ctx, &mut app, &mut clock, at(130.0, 170.0));
+    assert_eq!(app.marks.len(), count + 2, "a step can be placed inside a box");
+    click(&ctx, &mut app, &mut clock, at(60.0, 200.0));
+    assert_eq!((app.selected.clone(), app.tool), (vec![2], Tool::Shape));
+
+    // The empty part of a dialog belongs to the dialog.
+    click(&ctx, &mut app, &mut clock, Pos2::new(1089.0, 206.0));
+    assert!(app.popup == crate::state::Popup::Color);
+    let blank = app.popup_rect.unwrap().left_bottom() + Vec2::new(8.0, -8.0);
+    click(&ctx, &mut app, &mut clock, blank);
+    assert_eq!(app.selected, vec![2], "a click inside the colour dialog leaves the selection alone");
+    app.popup = crate::state::Popup::None;
+    app.settings_open = true;
+    click(&ctx, &mut app, &mut clock, at(500.0, 400.0));
+    assert_eq!(app.selected, vec![2], "a click on a dialog leaves the selection alone");
+}
+
+#[test]
+fn a_new_control_copies_the_selected_one_of_its_kind() {
+    let rect = [60.0, 60.0, 140.0, 90.0];
+    let shape = |kind| MarkKind::Shape { kind, a: [60.0, 60.0], b: [200.0, 150.0], points: Vec::new() };
+    let kinds = [
+        MarkKind::Arrow { a: [60.0, 60.0], b: [200.0, 150.0], bend: None },
+        shape(ShapeKind::RoundRect),
+        shape(ShapeKind::Ellipse),
+        MarkKind::Callout { rect, tail: [90.0, 180.0], text: "Hi".into() },
+        MarkKind::Step { center: [130.0, 105.0], n: 1, radius: 30.0 },
+        MarkKind::Stamp { kind: crate::model::StampKind::Heart, rect },
+        MarkKind::Blur { rect, pixelate: false },
+        MarkKind::Blur { rect, pixelate: true },
+        MarkKind::Magnify { rect },
+    ];
+    for start in [Tool::Pen, Tool::Move] {
+        for kind in &kinds {
+            let (ctx, mut app, mut clock) = fresh();
+            let mut style = crate::model::Style::default();
+            style.rgba = [20, 40, 200, 255];
+            style.text_rgba = style.rgba;
+            style.fill = [255, 230, 90, 255];
+            style.width = 7.0;
+            style.opacity = 60.0;
+            style.end_size = 6.0;
+            style.corner = 0.8;
+            style.font_size = 31.0;
+            style.bold = true;
+            style.balloon = 2;
+            style.align = 2;
+            style.blur = 15.0;
+            style.block = 22.0;
+            style.zoom = 3.0;
+            let mark = crate::model::Mark::make(1, kind.clone(), style.clone());
+            let tool = mark.tool_family();
+            app.marks.push(mark);
+            // A plain arrow on top of the pile. Selecting it must not disturb the other tools.
+            app.marks.push(crate::model::Mark::make(2, MarkKind::Arrow { a: [500.0, 60.0], b: [640.0, 60.0], bend: None }, Default::default()));
+            app.next_id = 3;
+            app.tool = start;
+            click(&ctx, &mut app, &mut clock, at(130.0, 105.0));
+            assert_eq!(app.selected, vec![1], "{kind:?}");
+            app.tool = tool;
+            if matches!(tool, Tool::Step | Tool::Stamp) {
+                click(&ctx, &mut app, &mut clock, at(400.0, 350.0));
+            } else {
+                drag(&ctx, &mut app, &mut clock, at(330.0, 300.0), at(470.0, 400.0));
+            }
+            let new = app.marks.last().unwrap();
+            assert_eq!((app.marks.len(), new.tool_family()), (3, tool), "{kind:?}");
+            match (kind, &new.kind) {
+                (MarkKind::Shape { kind: a, .. }, MarkKind::Shape { kind: b, .. }) => assert_eq!(a, b),
+                (MarkKind::Stamp { kind: a, .. }, MarkKind::Stamp { kind: b, .. }) => assert_eq!(a, b),
+                _ => {}
+            }
+            let used = |s: &crate::model::Style| match tool {
+                Tool::Arrow => format!("{:?}", (s.rgba, s.opacity, s.width, s.end_size)),
+                Tool::Shape => format!("{:?}", (s.rgba, s.opacity, s.width, s.fill, s.corner)),
+                Tool::Callout => format!("{:?}", (s.rgba, s.opacity, s.width, s.fill, s.font_size, s.bold, s.balloon, s.align)),
+                Tool::Step => format!("{:?}", (s.rgba, s.opacity, s.font_size, s.bold)),
+                Tool::Stamp => format!("{:?}", (s.rgba, s.opacity)),
+                Tool::Blur => format!("{:?}", s.blur),
+                Tool::Pixelate => format!("{:?}", s.block),
+                _ => format!("{:?}", s.zoom),
+            };
+            assert_eq!(used(&new.style), used(&style), "{tool:?} selected with {start:?}");
+        }
+    }
+}
+
+#[test]
+fn each_tool_keeps_what_the_others_do_not_use() {
+    let (ctx, mut app, mut clock) = fresh();
+    let mut thick = crate::model::Style::default();
+    thick.width = 14.0;
+    thick.end_size = 7.0;
+    let mut solid = crate::model::Style::default();
+    solid.fill = solid.rgba;
+    solid.width = 3.0;
+    let shape = MarkKind::Shape { kind: ShapeKind::Rect, a: [60.0, 200.0], b: [200.0, 280.0], points: Vec::new() };
+    app.marks.push(crate::model::Mark::make(1, MarkKind::Arrow { a: [60.0, 60.0], b: [200.0, 60.0], bend: None }, thick));
+    app.marks.push(crate::model::Mark::make(2, shape, solid));
+    app.next_id = 3;
+    app.tool = Tool::Move;
+    click(&ctx, &mut app, &mut clock, at(130.0, 60.0));
+    click(&ctx, &mut app, &mut clock, at(130.0, 240.0));
+    app.tool = Tool::Arrow;
+    drag(&ctx, &mut app, &mut clock, at(330.0, 60.0), at(470.0, 100.0));
+    let arrow = &app.marks.last().unwrap().style;
+    assert_eq!((arrow.width, arrow.end_size), (14.0, 7.0), "a thin shape does not thin the next arrow");
+    // The solid shape stays solid in a colour chosen later, with nothing selected.
+    app.selected.clear();
+    app.set_ink([20, 40, 200, 255]);
+    app.tool = Tool::Shape;
+    drag(&ctx, &mut app, &mut clock, at(330.0, 200.0), at(470.0, 280.0));
+    let shape = app.marks.last().unwrap().style.clone();
+    assert_eq!((shape.width, shape.rgba, shape.fill), (3.0, [20, 40, 200, 255], [20, 40, 200, 255]));
+    // Recolouring a solid shape, then changing something else, must not bring the old colour back.
+    app.set_ink([10, 160, 60, 255]);
+    app.restyle_selected();
+    let style = &app.marks.last().unwrap().style;
+    assert_eq!((style.rgba, style.fill), ([10, 160, 60, 255], [10, 160, 60, 255]));
+    // The Width row, with nothing selected, is what the next shape gets.
+    app.selected.clear();
+    drag(&ctx, &mut app, &mut clock, Pos2::new(1000.0, 293.0), Pos2::new(1050.0, 293.0));
+    drag(&ctx, &mut app, &mut clock, at(330.0, 320.0), at(470.0, 400.0));
+    let width = app.marks.last().unwrap().style.width;
+    assert!(width > 15.0, "the width chosen before drawing is used, got {width}");
+    // A step enlarged by its handle sets the size of the next one.
+    app.tool = Tool::Step;
+    click(&ctx, &mut app, &mut clock, at(560.0, 200.0));
+    let b = app.marks.last().unwrap().bounds();
+    drag(&ctx, &mut app, &mut clock, at(b[0] + b[2], b[1] + b[3]), at(b[0] + b[2] + 30.0, b[1] + b[3] + 30.0));
+    let large = app.marks.last().unwrap().bounds();
+    assert!(large[2] > b[2] + 20.0, "the handle enlarges the step");
+    click(&ctx, &mut app, &mut clock, at(560.0, 400.0));
+    let next = app.marks.last().unwrap().bounds();
+    assert!(next[1] > 300.0 && (next[2] - large[2]).abs() < 0.5, "{next:?} is as large as {large:?}");
 }
 
 #[test]

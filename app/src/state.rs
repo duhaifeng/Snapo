@@ -192,6 +192,8 @@ pub struct App {
     pub alt_key: bool,
     pub fill_tolerance: u8,
     pub effect_cache: HashMap<u64, (u64, TextureHandle)>,
+    /// The last selected shape and balloon. Their width, fill and alignment are not shared with other tools.
+    pub outline: HashMap<Tool, Style>,
     pub dirty: bool,
     /// Marks changed since the sidecar was last written.
     marks_unsaved: bool,
@@ -280,7 +282,8 @@ impl App {
             tool: Tool::Arrow,
             shape_kind: ShapeKind::Rect,
             stamp_kind: StampKind::Check,
-            style: Style::default(),
+            // 10px 的格子在视网膜截图上太细，远看像模糊，所以起始值给大一些。
+            style: Style { block: 20.0, ..Style::default() },
             quick: vec![QuickStyle {
                 tool: Tool::Arrow,
                 style: Style::default(),
@@ -340,6 +343,7 @@ impl App {
             alt_key: false,
             fill_tolerance: 18,
             effect_cache: HashMap::new(),
+            outline: HashMap::new(),
             dirty: false,
             marks_unsaved: false,
             close_prompt: false,
@@ -649,7 +653,8 @@ impl App {
             tool: Tool::Arrow,
             shape_kind: ShapeKind::Rect,
             stamp_kind: StampKind::Check,
-            style: Style::default(),
+            // 10px 的格子在视网膜截图上太细，远看像模糊，所以起始值给大一些。
+            style: Style { block: 20.0, ..Style::default() },
             quick: vec![QuickStyle {
                 tool: Tool::Arrow,
                 style: Style::default(),
@@ -705,6 +710,7 @@ impl App {
             alt_key: false,
             fill_tolerance: 18,
             effect_cache: HashMap::new(),
+            outline: HashMap::new(),
             dirty: false,
             marks_unsaved: false,
             close_prompt: false,

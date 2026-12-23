@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use image::RgbaImage;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Tool {
     Favorites,
     Arrow,
@@ -75,7 +75,6 @@ impl Tool {
             Tool::Step
                 | Tool::Magnify
                 | Tool::Spotlight
-                | Tool::Highlight
                 | Tool::Pen
                 | Tool::Eraser
                 | Tool::Crop
@@ -154,13 +153,15 @@ impl StampKind {
     }
 }
 
+/// A field missing from an older file takes the value in `Style::default`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Style {
     pub rgba: [u8; 4],
     pub fill: [u8; 4],
     pub width: f32,
     pub opacity: f32,
-    pub start_size: f32,
+    /// Arrow head size, relative to the stroke width.
     pub end_size: f32,
     pub corner: f32,
     pub font_size: f32,
@@ -177,6 +178,10 @@ pub struct Style {
     pub text_rgba: [u8; 4],
     #[serde(default)]
     pub balloon: u8,
+    /// Blur radius, pixelate block side, and magnifier zoom.
+    pub blur: f32,
+    pub block: f32,
+    pub zoom: f32,
 }
 
 fn default_ink() -> [u8; 4] {
@@ -190,7 +195,6 @@ impl Default for Style {
             fill: [255, 255, 255, 0],
             width: crate::paint::ARROW_STROKE,
             opacity: 100.0,
-            start_size: 3.0,
             end_size: 3.0,
             corner: crate::paint::CORNER_RATIO,
             font_size: crate::paint::LABEL_SIZE,
@@ -203,6 +207,9 @@ impl Default for Style {
             align: 0,
             text_rgba: default_ink(),
             balloon: 0,
+            blur: 6.0,
+            block: 10.0,
+            zoom: 2.0,
         }
     }
 }
@@ -218,6 +225,50 @@ impl Style {
             style.width = 1.5;
         }
         style
+    }
+
+    /// Copy what a control of this kind draws with, and leave the rest alone.
+    /// The width of a shape or balloon is not copied: arrows and pens share `width`.
+    pub fn take(&mut self, from: &Style, family: Tool) {
+        if !matches!(family, Tool::Blur | Tool::Pixelate | Tool::Magnify) {
+            self.rgba = from.rgba;
+            self.opacity = from.opacity;
+        }
+        match family {
+            Tool::Arrow | Tool::Favorites | Tool::Pen => {
+                self.width = from.width;
+                self.dashed = from.dashed;
+            }
+            Tool::Text | Tool::Callout | Tool::Step => {
+                self.font_size = from.font_size;
+                self.font_family = from.font_family;
+                self.bold = from.bold;
+                self.italic = from.italic;
+                self.underline = from.underline;
+            }
+            Tool::Blur => self.blur = from.blur,
+            Tool::Pixelate => self.block = from.block,
+            Tool::Magnify => self.zoom = from.zoom,
+            _ => {}
+        }
+        match family {
+            Tool::Arrow | Tool::Favorites => {
+                self.end_size = from.end_size;
+                self.curved = from.curved;
+            }
+            Tool::Shape => {
+                self.fill = from.fill;
+                self.corner = from.corner;
+                self.dashed = from.dashed;
+            }
+            Tool::Callout => {
+                self.fill = from.fill;
+                self.align = from.align;
+                self.balloon = from.balloon;
+                self.text_rgba = from.rgba;
+            }
+            _ => {}
+        }
     }
 }
 
@@ -266,7 +317,6 @@ pub enum MarkKind {
     },
     Magnify {
         rect: [f32; 4],
-        factor: f32,
     },
     Step {
         center: [f32; 2],
@@ -442,11 +492,23 @@ fn box_points(rect: [f32; 4]) -> Vec<[f32; 2]> {
             | MarkKind::Blur { rect: slot, .. }
             | MarkKind::Highlight { rect: slot }
             | MarkKind::Spotlight { rect: slot }
-            | MarkKind::Magnify { rect: slot, .. }
-            | MarkKind::Callout { rect: slot, .. } => *slot = rect,
+            | MarkKind::Magnify { rect: slot, .. } => *slot = rect,
+            MarkKind::Callout { rect: slot, tail, .. } => {
+                // The tail rides on the side it points out of. Left behind, a growing body would cover it.
+                for i in 0..2 {
+                    if tail[i] > slot[i] + slot[i + 2] {
+                        tail[i] += rect[i] + rect[i + 2] - slot[i] - slot[i + 2];
+                    } else if tail[i] < slot[i] {
+                        tail[i] += rect[i] - slot[i];
+                    }
+                }
+                *slot = rect;
+            }
             MarkKind::Step { center, radius, .. } => {
                 *center = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
                 *radius = (rect[2].min(rect[3]) * 0.5).max(6.0);
+                // The number scales with its disc.
+                self.style.font_size = *radius / crate::paint::STEP_RATIO;
             }
             MarkKind::Pen { .. } => {}
         }

@@ -108,6 +108,7 @@ pub fn measure_width(text: &str, size: f32, family: u8) -> f32 {
 }
 
 /// Grow a text or callout box so a larger font size stays inside the handles.
+/// A step's disc follows the size of its number both ways.
 pub fn grow_box(mark: &mut crate::model::Mark) {
     let style = mark.style.clone();
     match &mut mark.kind {
@@ -122,9 +123,12 @@ pub fn grow_box(mark: &mut crate::model::Mark) {
             let lines = line_count(text, &style, (rect[2] - 16.0).max(24.0));
             let need = lines as f32 * style.font_size * 1.35 + 28.0;
             if need > rect[3] {
-                rect[3] = need;
+                // model::Mark::set_edit_rect moves the tail with the edge.
+                let grown = [rect[0], rect[1], rect[2], need];
+                mark.set_edit_rect(grown);
             }
         }
+        crate::model::MarkKind::Step { radius, .. } => *radius = style.font_size * crate::paint::STEP_RATIO,
         _ => {}
     }
 }

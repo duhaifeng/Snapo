@@ -12,6 +12,8 @@ pub const ARROW_STROKE: f32 = 10.0;
 pub const RECT_STROKE: f32 = 5.0;
 pub const CORNER_RATIO: f32 = 0.25;
 pub const LABEL_SIZE: f32 = 24.0;
+/// Radius of a step badge for each unit of its font size.
+pub const STEP_RATIO: f32 = 1.05;
 pub const ARROW_CONTROL_X: f32 = 0.9;
 pub const ARROW_CONTROL_MIN: f32 = 0.6;
 pub const ARROW_CONTROL_MAX: f32 = 0.95;
@@ -71,43 +73,26 @@ pub fn line(image: &mut RgbaImage, ax: f32, ay: f32, bx: f32, by: f32, color: [u
     }
 }
 
-pub fn triangle(image: &mut RgbaImage, a: (f32, f32), b: (f32, f32), c: (f32, f32), color: [u8; 4]) {
-    let sign = |p: (f32, f32), q: (f32, f32), r: (f32, f32)| {
-        (p.0 - r.0) * (q.1 - r.1) - (q.0 - r.0) * (p.1 - r.1)
-    };
-    let d1 = sign(a, b, c);
-    let neg = d1 < 0.0;
-    let inside = |x: f32, y: f32| {
-        let p = (x, y);
-        let s1 = sign(p, b, c);
-        let s2 = sign(p, c, a);
-        let s3 = sign(p, a, b);
-        if neg {
-            s1 <= 0.0 && s2 <= 0.0 && s3 <= 0.0
-        } else {
-            s1 >= 0.0 && s2 >= 0.0 && s3 >= 0.0
-        }
-    };
-    let min_x = a.0.min(b.0).min(c.0).floor() as i32;
-    let max_x = a.0.max(b.0).max(c.0).ceil() as i32;
-    let min_y = a.1.min(b.1).min(c.1).floor() as i32;
-    let max_y = a.1.max(b.1).max(c.1).ceil() as i32;
-    for y in min_y..=max_y {
-        for x in min_x..=max_x {
-            if inside(x as f32 + 0.5, y as f32 + 0.5) {
-                blend(image, x, y, color);
+/// Fills a closed convex outline. A pixel counts when its centre is inside.
+pub fn fill_convex(image: &mut RgbaImage, path: &[(f32, f32)], color: [u8; 4]) {
+    let top = path.iter().map(|p| p.1).fold(f32::MAX, f32::min).max(0.0) as i32;
+    let bottom = path.iter().map(|p| p.1).fold(0.0, f32::max).min(image.height() as f32).ceil() as i32;
+    for y in top..bottom {
+        let cy = y as f32 + 0.5;
+        let (mut x0, mut x1) = (f32::MAX, f32::MIN);
+        for pair in path.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            if (a.1 <= cy) != (b.1 <= cy) {
+                let x = a.0 + (cy - a.1) / (b.1 - a.1) * (b.0 - a.0);
+                x0 = x0.min(x);
+                x1 = x1.max(x);
             }
         }
-    }
-}
-
-pub fn fill_rect(image: &mut RgbaImage, x: i32, y: i32, w: i32, h: i32, color: [u8; 4]) {
-    if w <= 0 || h <= 0 {
-        return;
-    }
-    for yy in y..(y + h) {
-        for xx in x..(x + w) {
-            blend(image, xx, yy, color);
+        if x0 < x1 {
+            let (from, to) = (x0.max(0.0), x1.min(image.width() as f32));
+            for x in (from - 0.5).ceil() as i32..(to - 0.5).ceil() as i32 {
+                blend(image, x, y, color);
+            }
         }
     }
 }

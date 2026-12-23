@@ -41,18 +41,55 @@ pub(crate) fn downsample_color(img: &RgbaImage, max_side: u32) -> egui::ColorIma
 
 impl App {
     pub fn restyle_selected(&mut self) {
-        let style = self.style.clone();
-        let ids = self.selected.clone();
         for mark in &mut self.marks {
-            if ids.contains(&mark.id) {
-                mark.style = if matches!(mark.kind, MarkKind::Callout { .. }) {
-                    style.as_callout()
-                } else {
-                    style.clone()
-                };
+            if self.selected.contains(&mark.id) {
+                // model::Style::take, text_draw::grow_box
+                mark.style.take(&self.style, mark.tool_family());
                 crate::text_draw::grow_box(mark);
             }
         }
+    }
+
+    /// The next control of the same kind starts with this one's properties.
+    pub fn adopt(&mut self, id: u64) {
+        let Some(mark) = self.marks.iter().find(|m| m.id == id) else {
+            return;
+        };
+        let family = mark.tool_family();
+        // model::Style::take
+        self.style.take(&mark.style, family);
+        match &mark.kind {
+            MarkKind::Shape { kind, .. } => self.shape_kind = *kind,
+            MarkKind::Stamp { kind, .. } => self.stamp_kind = *kind,
+            _ => {}
+        }
+        if matches!(family, Tool::Shape | Tool::Callout) {
+            self.outline.insert(family, mark.style.clone());
+        }
+    }
+
+    /// What a new control of this kind is drawn with.
+    pub fn tool_style(&self, tool: Tool) -> Style {
+        let mut style = self.style.clone();
+        if !matches!(tool, Tool::Shape | Tool::Callout) {
+            return style;
+        }
+        if let Some(last) = self.outline.get(&tool) {
+            style.width = last.width;
+            style.align = last.align;
+            // A solid shape stays one colour when the colour changes.
+            style.fill = if last.fill == last.rgba { style.rgba } else { last.fill };
+        } else {
+            style.fill[3] = 0;
+            if tool == Tool::Callout {
+                style = style.as_callout();
+                style.align = 1;
+            } else {
+                style.width = paint::RECT_STROKE;
+            }
+        }
+        style.text_rgba = style.rgba;
+        style
     }
 
     pub fn ensure_tex(&mut self, ctx: &Context) {

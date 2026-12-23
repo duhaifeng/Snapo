@@ -5,16 +5,19 @@
 
 use image::{Rgba, RgbaImage};
 
-use crate::model::MarkKind;
+use crate::model::{Mark, MarkKind};
 use crate::tools;
 
-pub fn apply(image: &mut RgbaImage, kind: &MarkKind, color: [u8; 4]) {
-    match kind {
-        MarkKind::Blur { rect, pixelate: false } => tools::box_blur(image, *rect, 6),
-        MarkKind::Blur { rect, pixelate: true } => tools::pixelate(image, *rect, 10),
+pub fn apply(image: &mut RgbaImage, mark: &Mark) {
+    let style = &mark.style;
+    let color = crate::paint::with_alpha(style.rgba, style.opacity);
+    match &mark.kind {
+        // tools::box_blur, tools::pixelate
+        MarkKind::Blur { rect, pixelate: false } => tools::box_blur(image, *rect, style.blur as i32),
+        MarkKind::Blur { rect, pixelate: true } => tools::pixelate(image, *rect, style.block as u32),
         MarkKind::Highlight { rect } => multiply(image, *rect, color),
-        MarkKind::Spotlight { rect } => dim_outside(image, *rect),
-        MarkKind::Magnify { rect, factor } => magnify(image, *rect, *factor),
+        MarkKind::Spotlight { rect } => dim_outside(image, *rect, color[3]),
+        MarkKind::Magnify { rect } => magnify(image, *rect, style.zoom),
         _ => {}
     }
 }
@@ -35,16 +38,18 @@ pub fn bounds(image: &RgbaImage, kind: &MarkKind) -> [f32; 4] {
     }
 }
 
-pub fn signature(kind: &MarkKind) -> u64 {
-    let r = match kind {
-        MarkKind::Blur { rect, pixelate } => (*rect, if *pixelate { 1u64 } else { 2 }),
-        MarkKind::Highlight { rect } => (*rect, 3),
-        MarkKind::Spotlight { rect } => (*rect, 4),
-        MarkKind::Magnify { rect, factor } => (*rect, 5 + (*factor * 10.0) as u64),
-        _ => ([0.0; 4], 0),
-    };
-    let bits = |v: f32| v.to_bits() as u64;
-    bits(r.0[0]) ^ bits(r.0[1]).rotate_left(8) ^ bits(r.0[2]).rotate_left(16) ^ bits(r.0[3]).rotate_left(24) ^ r.1.rotate_left(4)
+/// Changes whenever the mark would paint a different patch.
+pub fn signature(mark: &Mark) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    let style = &mark.style;
+    mark.tool_family().label().hash(&mut hash);
+    style.rgba.hash(&mut hash);
+    let [x, y, w, h] = mark.edit_rect();
+    for v in [x, y, w, h, style.opacity, style.blur, style.block, style.zoom] {
+        v.to_bits().hash(&mut hash);
+    }
+    hash.finish()
 }
 
 fn multiply(image: &mut RgbaImage, rect: [f32; 4], color: [u8; 4]) {
@@ -62,7 +67,10 @@ fn multiply(image: &mut RgbaImage, rect: [f32; 4], color: [u8; 4]) {
     }
 }
 
-fn dim_outside(image: &mut RgbaImage, hole: [f32; 4]) {
+/// Full opacity leaves a third of the light. Lower opacity dims less.
+fn dim_outside(image: &mut RgbaImage, hole: [f32; 4], alpha: u8) {
+    let keep = 255 - alpha as u32 * 170 / 255;
+    let dim = |c: u8| (c as u32 * keep / 255) as u8;
     let (x0, y0, x1, y1) = (
         hole[0].floor() as i32,
         hole[1].floor() as i32,
@@ -75,7 +83,7 @@ fn dim_outside(image: &mut RgbaImage, hole: [f32; 4]) {
                 continue;
             }
             let p = image.get_pixel(x as u32, y as u32).0;
-            image.put_pixel(x as u32, y as u32, Rgba([p[0] / 3, p[1] / 3, p[2] / 3, p[3]]));
+            image.put_pixel(x as u32, y as u32, Rgba([dim(p[0]), dim(p[1]), dim(p[2]), p[3]]));
         }
     }
 }
@@ -101,12 +109,12 @@ fn magnify(image: &mut RgbaImage, rect: [f32; 4], factor: f32) {
     crate::paint::line(image, rect[0] + rect[2], rect[1], rect[0] + rect[2], rect[1] + rect[3], [255, 255, 255, 230], 2.0);
 }
 
-pub fn patch(base: &RgbaImage, kind: &MarkKind, color: [u8; 4]) -> Option<(RgbaImage, [f32; 4])> {
-    if !is_effect(kind) {
+pub fn patch(base: &RgbaImage, mark: &Mark) -> Option<(RgbaImage, [f32; 4])> {
+    if !is_effect(&mark.kind) {
         return None;
     }
     let mut copy = base.clone();
-    apply(&mut copy, kind, color);
-    let rect = bounds(&copy, kind);
+    apply(&mut copy, mark);
+    let rect = bounds(&copy, &mark.kind);
     Some((tools::crop(&copy, rect), rect))
 }

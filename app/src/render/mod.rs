@@ -1,6 +1,7 @@
 //! Flatten marks onto a picture at the picture's own pixel size.
 
 pub mod stamp;
+pub mod step;
 
 use image::{ImageEncoder, RgbaImage};
 #[cfg(test)]
@@ -53,15 +54,15 @@ fn draw_mark_body(image: &mut RgbaImage, mark: &Mark) {
         },
         MarkKind::Stamp { kind, rect } => stamp::draw(image, *kind, *rect, color),
         MarkKind::Blur { .. } | MarkKind::Highlight { .. } | MarkKind::Spotlight { .. } | MarkKind::Magnify { .. } => {
-            crate::fx::apply(image, &mark.kind, color);
+            // fx::apply
+            crate::fx::apply(image, mark);
         }
-        MarkKind::Step { center, n, radius } => {
-            paint::disc(image, center[0], center[1], *radius, color);
-            let hole = (*radius - mark.style.width.max(2.0)).max(1.0);
-            if hole < *radius {
-                paint::disc(image, center[0], center[1], hole, [255, 255, 255, 255]);
+        MarkKind::Step { .. } => {
+            // step::raster
+            let (origin, art) = step::raster(mark);
+            for (x, y, p) in art.enumerate_pixels() {
+                paint::blend(image, origin[0] as i32 + x as i32, origin[1] as i32 + y as i32, p.0);
             }
-            step_digit(image, &n.to_string(), center[0], center[1], *radius, color, &mark.style);
         }
         MarkKind::Pen { pts } => {
             for pair in pts.windows(2) {
@@ -94,11 +95,6 @@ fn draw_arrow(image: &mut RgbaImage, a: [f32; 2], b: [f32; 2], bend: Option<[f32
     if let (Some(prev), Some(end)) = (pts.iter().rev().nth(1), pts.last()) {
         head(image, (prev.0, prev.1), (end.0, end.1), mark.style.width, mark.style.end_size, color);
     }
-    if mark.style.start_size > 0.4 {
-        if let (Some(first), Some(next)) = (pts.first(), pts.get(1)) {
-            head(image, (next.0, next.1), (first.0, first.1), mark.style.width, mark.style.start_size, color);
-        }
-    }
 }
 
 fn head(image: &mut RgbaImage, from: (f32, f32), to: (f32, f32), width: f32, size: f32, color: [u8; 4]) {
@@ -111,32 +107,18 @@ fn head(image: &mut RgbaImage, from: (f32, f32), to: (f32, f32), width: f32, siz
     let half = head_len * 0.42;
     let bx = to.0 - ux * head_len;
     let by = to.1 - uy * head_len;
-    paint::triangle(
-        image,
-        to,
-        (bx - uy * half, by + ux * half),
-        (bx + uy * half, by - ux * half),
-        color,
-    );
+    // Two strokes, like canvas::paint_arrow_head.
+    paint::line(image, to.0, to.1, bx - uy * half, by + ux * half, color, width);
+    paint::line(image, to.0, to.1, bx + uy * half, by - ux * half, color, width);
 }
 
 fn stroke_rect(image: &mut RgbaImage, a: [f32; 2], b: [f32; 2], color: [u8; 4], mark: &Mark, ratio: f32) {
     let path = paint::rounded_rect_path((a[0], a[1]), (b[0], b[1]), ratio);
-    stroke_path(image, &path, color, mark.style.width, mark.style.dashed);
+    // The outline goes on top of the fill, like canvas::paint_shape.
     if mark.style.fill[3] > 0 {
-        let x0 = a[0].min(b[0]);
-        let y0 = a[1].min(b[1]);
-        let w = (a[0] - b[0]).abs();
-        let h = (a[1] - b[1]).abs();
-        paint::fill_rect(
-            image,
-            (x0 + 2.0) as i32,
-            (y0 + 2.0) as i32,
-            (w - 4.0) as i32,
-            (h - 4.0) as i32,
-            with_alpha(mark.style.fill, mark.style.opacity),
-        );
+        paint::fill_convex(image, &path, with_alpha(mark.style.fill, mark.style.opacity));
     }
+    stroke_path(image, &path, color, mark.style.width, mark.style.dashed);
 }
 
 fn stroke_path(image: &mut RgbaImage, path: &[(f32, f32)], color: [u8; 4], width: f32, dashed: bool) {
@@ -155,33 +137,16 @@ fn stroke_ellipse(image: &mut RgbaImage, a: [f32; 2], b: [f32; 2], color: [u8; 4
     let rx = (a[0] - b[0]).abs() * 0.5;
     let ry = (a[1] - b[1]).abs() * 0.5;
     let steps = 48;
-    let mut prev = (cx + rx, cy);
-    for i in 1..=steps {
-        let t = i as f32 / steps as f32 * std::f32::consts::TAU;
-        let p = (cx + rx * t.cos(), cy + ry * t.sin());
-        paint::line(image, prev.0, prev.1, p.0, p.1, color, mark.style.width);
-        prev = p;
+    let path: Vec<(f32, f32)> = (0..=steps)
+        .map(|i| {
+            let t = i as f32 / steps as f32 * std::f32::consts::TAU;
+            (cx + rx * t.cos(), cy + ry * t.sin())
+        })
+        .collect();
+    if mark.style.fill[3] > 0 {
+        paint::fill_convex(image, &path, with_alpha(mark.style.fill, mark.style.opacity));
     }
-}
-
-fn step_digit(
-    image: &mut RgbaImage,
-    glyph: &str,
-    cx: f32,
-    cy: f32,
-    r: f32,
-    ink: [u8; 4],
-    font: &crate::model::Style,
-) {
-    let mut style = font.clone();
-    style.align = 1;
-    let laid = crate::text_draw::layout(glyph, &style, (r * 2.0).max(style.font_size), ink);
-    crate::text_draw::blit(
-        image,
-        (cx - laid.image.width() as f32 * 0.5).round() as i32,
-        (cy - laid.image.height() as f32 * 0.5).round() as i32,
-        &laid.image,
-    );
+    stroke_path(image, &path, color, mark.style.width, false);
 }
 
 fn dash_line(image: &mut RgbaImage, ax: f32, ay: f32, bx: f32, by: f32, color: [u8; 4], width: f32) {
@@ -235,69 +200,6 @@ mod tests {
         let out = flatten(&base, &[mark]);
         assert_eq!(out.dimensions(), (12, 8));
         assert_ne!(out.get_pixel(2, 2).0, [1, 2, 3, 255]);
-    }
-
-    #[test]
-    fn step_width_changes_the_ring_and_font_size_changes_the_digit() {
-        let base = RgbaImage::from_pixel(80, 80, Rgba([0, 0, 0, 255]));
-        let mut style = Style::default();
-        style.rgba = [231, 16, 16, 255];
-        style.width = 4.0;
-        style.font_size = 11.0;
-        let thin = flatten(
-            &base,
-            &[Mark::make(
-                1,
-                MarkKind::Step {
-                    center: [40.0, 40.0],
-                    n: 8,
-                    radius: 22.0,
-                },
-                style.clone(),
-            )],
-        );
-        style.width = 14.0;
-        let thick = flatten(
-            &base,
-            &[Mark::make(
-                1,
-                MarkKind::Step {
-                    center: [40.0, 40.0],
-                    n: 8,
-                    radius: 22.0,
-                },
-                style.clone(),
-            )],
-        );
-        // 16px from the centre: inside the thin hole, on the thick ring.
-        assert_eq!(thin.get_pixel(56, 40).0, [255, 255, 255, 255]);
-        assert!(thick.get_pixel(56, 40).0[0] > 180 && thick.get_pixel(56, 40).0[1] < 80);
-
-        style.width = 4.0;
-        style.font_size = 32.0;
-        let large = flatten(
-            &base,
-            &[Mark::make(
-                1,
-                MarkKind::Step {
-                    center: [40.0, 40.0],
-                    n: 8,
-                    radius: 22.0,
-                },
-                style,
-            )],
-        );
-        let ink = |image: &RgbaImage| {
-            image
-                .enumerate_pixels()
-                .filter(|(x, y, p)| {
-                    let dx = *x as f32 - 40.0;
-                    let dy = *y as f32 - 40.0;
-                    dx * dx + dy * dy < 15.0 * 15.0 && p.0[0] > 150 && p.0[1] < 80
-                })
-                .count()
-        };
-        assert!(ink(&large) > ink(&thin), "a larger font paints more of the digit");
     }
 
     #[test]

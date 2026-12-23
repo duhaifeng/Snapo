@@ -289,7 +289,7 @@ mod tests {
         let ctx = Context::default();
         let mut app = App::for_test();
         let mut clock = 0.0;
-        click(&ctx, &mut app, &mut clock, Pos2::new(570.0, 54.0));
+        click(&ctx, &mut app, &mut clock, Pos2::new(480.5, 54.0));
         assert_eq!(app.tool, Tool::Shape);
         let (x0, y0) = image_to_screen(80.0, 80.0);
         let (x1, y1) = image_to_screen(280.0, 220.0);
@@ -326,7 +326,7 @@ mod tests {
         let ctx = Context::default();
         let mut app = App::for_test();
         let mut clock = 0.0;
-        click(&ctx, &mut app, &mut clock, Pos2::new(477.0, 54.0));
+        click(&ctx, &mut app, &mut clock, Pos2::new(527.5, 54.0));
         let (x, y) = image_to_screen(120.0, 140.0);
         click(&ctx, &mut app, &mut clock, Pos2::new(x, y));
         assert!(matches!(app.marks[0].kind, MarkKind::Text { .. }));
@@ -343,18 +343,18 @@ mod tests {
         let ctx = Context::default();
         let mut app = App::for_test();
         let mut clock = 0.0;
-        click(&ctx, &mut app, &mut clock, Pos2::new(570.0, 54.0));
+        click(&ctx, &mut app, &mut clock, Pos2::new(480.5, 54.0));
         let (x0, y0) = image_to_screen(90.0, 90.0);
         let (x1, y1) = image_to_screen(200.0, 180.0);
         drag(&ctx, &mut app, &mut clock, Pos2::new(x0, y0), Pos2::new(x1, y1));
-        click(&ctx, &mut app, &mut clock, Pos2::new(1075.0, 199.0));
+        click(&ctx, &mut app, &mut clock, Pos2::new(1075.0, 245.0));
         assert!(
             app.marks[0].style.rgba[2] > app.marks[0].style.rgba[0],
             "the blue swatch recolours the shape that is already there"
         );
-        click(&ctx, &mut app, &mut clock, Pos2::new(1032.0, 247.0));
+        click(&ctx, &mut app, &mut clock, Pos2::new(1032.0, 293.0));
         assert_eq!(app.marks[0].style.width, 16.0);
-        drag(&ctx, &mut app, &mut clock, Pos2::new(1086.0, 289.0), Pos2::new(1030.0, 289.0));
+        drag(&ctx, &mut app, &mut clock, Pos2::new(1086.0, 335.0), Pos2::new(1030.0, 335.0));
         assert!((45.0..55.0).contains(&app.marks[0].style.opacity));
         app.undo();
         assert_eq!(app.marks[0].style.opacity, 100.0, "one undo reverses the whole drag");

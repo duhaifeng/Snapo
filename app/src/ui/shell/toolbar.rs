@@ -50,8 +50,8 @@ fn draw_toolbar(app: &mut App, ui: &mut egui::Ui, bar: Rect) {
     let copy_width = if bar.width() < 1100.0 { 36.0 } else { 94.0 };
     let mut copy = Rect::from_min_size(Pos2::new(bar.right() - copy_width - 16.0, center - 16.5), Vec2::new(copy_width, 33.0));
     let tools = [
-        Tool::Move, Tool::Shape, Tool::Text, Tool::Arrow, Tool::Callout,
-        Tool::Stamp, Tool::Fill, Tool::Selection, Tool::Blur,
+        Tool::Move, Tool::Selection, Tool::Shape, Tool::Text, Tool::Arrow,
+        Tool::Callout, Tool::Stamp, Tool::Fill, Tool::Blur,
     ];
     // Reserve the wider Selection label before centering the entire tool group.
     let left = bar.left() + 260.0;

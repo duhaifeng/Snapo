@@ -2,6 +2,10 @@ fn interact(app: &mut App, ui: &mut egui::Ui, canvas: Rect, view: &View) {
     app.shift_key = ui.input(|i| i.modifiers.shift);
     app.alt_key = ui.input(|i| i.modifiers.alt);
     let response = ui.interact(canvas, Id::unique("canvas"), Sense::click_and_drag());
+    // 填充工具只认指针下的位置。留着选中项的话，挑颜色会改到它的描边，拖拽也会先抓到它的手柄。
+    if app.tool == Tool::Fill {
+        app.selected.clear();
+    }
     let space = ui.input(|i| i.key_down(egui::Key::Space));
     if response.hovered() {
         let scroll = ui.input(|i| i.smooth_scroll_delta);
@@ -134,13 +138,6 @@ fn interact(app: &mut App, ui: &mut egui::Ui, canvas: Rect, view: &View) {
                     app.drag = Some(Drag::Pen);
                     app.bump();
                 }
-                Tool::Fill => {
-                    app.push_undo();
-                    let img = std::sync::Arc::make_mut(&mut app.image);
-                    crate::tools::flood_fill(img, image_pt[0] as i32, image_pt[1] as i32, app.style.rgba, app.fill_tolerance);
-                    app.note_image();
-                    app.bump();
-                }
                 Tool::Text | Tool::Step | Tool::Stamp => {}
                 Tool::Favorites => app.apply_quick(app.quick_index),
                 _ => {
@@ -254,6 +251,9 @@ fn interact(app: &mut App, ui: &mut egui::Ui, canvas: Rect, view: &View) {
                     }
                 }
                 app.marquee = None;
+                if let [id] = app.selected[..] {
+                    app.adopt(id);
+                }
             }
             Some(Drag::Pen) => {
                 if let Some(mark) = app.marks.last_mut() {
@@ -261,6 +261,11 @@ fn interact(app: &mut App, ui: &mut egui::Ui, canvas: Rect, view: &View) {
                         *pts = smooth_stroke(pts);
                     }
                 }
+            }
+            Some(Drag::ResizeMark { id, .. }) => {
+                // state::doc::adopt，序号的大小会随手柄改变。
+                app.adopt(id);
+                app.preview = None;
             }
             _ => app.preview = None,
         }
@@ -270,23 +275,33 @@ fn interact(app: &mut App, ui: &mut egui::Ui, canvas: Rect, view: &View) {
         erase_along(app, &[image_pt]);
     }
 
-    if response.clicked() && app.tool == Tool::Fill {
-        app.push_undo();
-        let img = std::sync::Arc::make_mut(&mut app.image);
-        crate::tools::flood_fill(img, image_pt[0] as i32, image_pt[1] as i32, app.style.rgba, app.fill_tolerance);
-        app.note_image();
-        app.bump();
+    if response.clicked() && app.tool == Tool::Fill && !app.picking {
+        fill_at(app, image_pt);
     }
 
-    if response.clicked() && matches!(app.tool, Tool::Text | Tool::Step | Tool::Stamp) {
+    // 任何工具下单击控件都会选中它。填充、橡皮擦、取色和待确认的裁剪，单击另有用途；
+    // 弹层空白处的点击会落到画布上，也不算。
+    let covered = app.prefs_open
+        || app.close_prompt
+        || (app.popup != crate::state::Popup::None && app.popup_rect.is_some_and(|r| r.contains(pointer)));
+    let picks = response.clicked()
+        && !covered
+        && !app.picking
+        && !matches!(app.tool, Tool::Fill | Tool::Eraser)
+        && !(matches!(app.tool, Tool::Crop | Tool::CutOut) && app.crop_rect.is_some());
+    let placing = matches!(app.tool, Tool::Text | Tool::Step | Tool::Stamp);
+    let mut hit = if picks { top_hit(app, image_pt, placing) } else { None };
+    if picks && app.tool == Tool::Text {
+        if let Some(id) = text_mark_at(app, image_pt) {
+            open_text(app, id);
+            hit = Some(id);
+        }
+    }
+    if picks && placing && hit.is_none() {
         match app.tool {
             Tool::Text => {
-                if let Some(id) = text_mark_at(app, image_pt) {
-                    open_text(app, id);
-                } else {
-                    app.finish_editing();
-                    place_text(app, image_pt);
-                }
+                app.finish_editing();
+                place_text(app, image_pt);
             }
             Tool::Step => place_step(app, image_pt),
             Tool::Stamp => place_stamp(app, image_pt),
@@ -318,9 +333,9 @@ fn interact(app: &mut App, ui: &mut egui::Ui, canvas: Rect, view: &View) {
         }
     }
 
-    if response.clicked() && matches!(app.tool, Tool::Selection | Tool::Move) {
-        if let Some(id) = top_hit(app, image_pt) {
-            let shift = ui.input(|i| i.modifiers.shift);
+    if picks {
+        let shift = ui.input(|i| i.modifiers.shift);
+        if let Some(id) = hit {
             if shift {
                 if let Some(pos) = app.selected.iter().position(|x| *x == id) {
                     app.selected.remove(pos);
@@ -330,6 +345,18 @@ fn interact(app: &mut App, ui: &mut egui::Ui, canvas: Rect, view: &View) {
             } else {
                 app.selected = vec![id];
             }
+            if app.selected.contains(&id) {
+                // state::doc::adopt，之后画的同类控件沿用它的参数。
+                app.adopt(id);
+            }
+            // 工具栏跟着切到同类工具。Move 和 Selection 保持不变，否则选中后就不能接着拖动。
+            if !matches!(app.tool, Tool::Move | Tool::Selection) {
+                if let Some(mark) = app.marks.iter().find(|m| m.id == id) {
+                    app.tool = mark.tool_family();
+                }
+            }
+        } else if !placing && !shift {
+            app.selected.clear();
         }
     }
 
@@ -338,6 +365,42 @@ fn interact(app: &mut App, ui: &mut egui::Ui, canvas: Rect, view: &View) {
             open_text(app, id);
         }
     }
+}
+
+/// 点在封闭图形或气泡里只填它的内部，点在底图上按颜色泛洪。
+fn fill_at(app: &mut App, p: [f32; 2]) {
+    app.push_undo();
+    let color = app.style.rgba;
+    let hit = app.marks.iter_mut().rev().find(|m| {
+        let [x, y, w, h] = m.edit_rect();
+        match &m.kind {
+            MarkKind::Shape { kind: ShapeKind::Line, .. } => false,
+            MarkKind::Shape { kind: ShapeKind::Ellipse, .. } => {
+                let (dx, dy) = ((p[0] - x) / w * 2.0 - 1.0, (p[1] - y) / h * 2.0 - 1.0);
+                dx * dx + dy * dy <= 1.0
+            }
+            MarkKind::Shape { .. } | MarkKind::Callout { .. } => rect_contains([x, y, w, h], p),
+            _ => false,
+        }
+    });
+    if let Some(mark) = hit {
+        // 边线和内部同色的实心图形，换色时边线跟着变，不留一圈旧颜色。
+        if matches!(mark.kind, MarkKind::Shape { .. }) && mark.style.fill == mark.style.rgba {
+            mark.style.rgba = color;
+        }
+        mark.style.fill = color;
+        mark.style.opacity = app.style.opacity;
+        let id = mark.id;
+        if app.selected == [id] {
+            app.adopt(id);
+        }
+    } else {
+        // tools::flood_fill
+        let img = std::sync::Arc::make_mut(&mut app.image);
+        crate::tools::flood_fill(img, p[0] as i32, p[1] as i32, color, app.fill_tolerance, app.style.opacity);
+        app.note_image();
+    }
+    app.bump();
 }
 
 fn text_mark_at(app: &App, p: [f32; 2]) -> Option<u64> {
@@ -357,17 +420,17 @@ fn open_text(app: &mut App, id: u64) {
         return;
     }
     let found = app.marks.iter().find(|m| m.id == id).and_then(|m| match &m.kind {
-        MarkKind::Text { text, .. } | MarkKind::Callout { text, .. } => Some((text.clone(), m.style.clone())),
+        MarkKind::Text { text, .. } | MarkKind::Callout { text, .. } => Some(text.clone()),
         _ => None,
     });
-    let Some((text, style)) = found else {
+    let Some(text) = found else {
         return;
     };
     app.finish_editing();
     app.editing = Some(id);
     app.edit_text = text;
     app.selected = vec![id];
-    app.style = style;
+    app.adopt(id);
     app.push_undo();
 }
 
@@ -389,8 +452,11 @@ fn smooth_stroke(pts: &[[f32; 2]]) -> Vec<[f32; 2]> {
 
 fn begin_move(app: &mut App, image_pt: [f32; 2]) {
     // 只移动按下点下面的控件：压在已选中的控件上则整体移动，压在别的控件上则改选它，空白处不动。
-    match top_hit(app, image_pt) {
-        Some(id) if !app.selected.contains(&id) => app.selected = vec![id],
+    match top_hit(app, image_pt, false) {
+        Some(id) if !app.selected.contains(&id) => {
+            app.selected = vec![id];
+            app.adopt(id);
+        }
         Some(_) => {}
         None => return,
     }
@@ -409,10 +475,28 @@ fn hit_selected(app: &App, p: [f32; 2]) -> bool {
     app.marks.iter().rev().any(|m| app.selected.contains(&m.id) && mark_hit(m, p, 0.0))
 }
 
-fn top_hit(app: &App, p: [f32; 2]) -> Option<u64> {
+/// placing 为真时（文字、序号、图章），图形和大块区域只有边线算命中，这样能把序号放进框里。
+fn top_hit(app: &App, p: [f32; 2], placing: bool) -> Option<u64> {
     // 容差按屏幕 6px 折算，缩放后手感一致。
     let tol = 6.0 / app.zoom.max(0.1);
-    app.marks.iter().rev().find(|m| mark_hit(m, p, tol)).map(|m| m.id)
+    let inside = |m: &Mark| {
+        let [x, y, w, h] = pad(m.edit_rect(), -tol);
+        match &m.kind {
+            _ if w <= 0.0 || h <= 0.0 => false,
+            MarkKind::Shape { kind: ShapeKind::Line, .. } => false,
+            MarkKind::Shape { kind: ShapeKind::Ellipse, .. } => {
+                let (dx, dy) = ((p[0] - x) / w * 2.0 - 1.0, (p[1] - y) / h * 2.0 - 1.0);
+                dx * dx + dy * dy <= 1.0
+            }
+            MarkKind::Shape { .. }
+            | MarkKind::Blur { .. }
+            | MarkKind::Highlight { .. }
+            | MarkKind::Spotlight { .. }
+            | MarkKind::Magnify { .. } => rect_contains([x, y, w, h], p),
+            _ => false,
+        }
+    };
+    app.marks.iter().rev().find(|m| mark_hit(m, p, tol) && !(placing && inside(m))).map(|m| m.id)
 }
 
 fn pad(r: [f32; 4], n: f32) -> [f32; 4] {
@@ -535,7 +619,7 @@ fn place_step(app: &mut App, p: [f32; 2]) {
         MarkKind::Step {
             center: p,
             n,
-            radius: 16.0 + app.style.width,
+            radius: app.style.font_size * crate::paint::STEP_RATIO,
         },
         app.style.clone(),
     ));

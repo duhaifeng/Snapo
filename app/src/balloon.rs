@@ -2,63 +2,61 @@
 //! same function, so the file matches the picture.
 
 use image::RgbaImage;
+use tiny_skia::{FillRule, LineJoin, Paint, Path, PathBuilder, Pixmap, Stroke, Transform};
 
 use crate::model::{Mark, MarkKind};
-use crate::paint::{self, with_alpha};
+use crate::paint;
 use crate::text_draw;
 
-/// The same pixels the canvas uploads, with the balloon's top-left in image space.
-pub fn raster(mark: &Mark) -> ([f32; 2], RgbaImage) {
+/// The whole pixels a balloon can touch: body, tail and outline.
+fn bounds(mark: &Mark) -> [f32; 4] {
     let rect = mark.edit_rect();
     let tail = match &mark.kind {
         MarkKind::Callout { tail, .. } => *tail,
         _ => [rect[0], rect[1]],
     };
-    let min_x = (rect[0].min(tail[0]) - 6.0).floor();
-    let min_y = (rect[1].min(tail[1]) - 6.0).floor();
-    let max_x = ((rect[0] + rect[2]).max(tail[0]) + 6.0).ceil();
-    let max_y = ((rect[1] + rect[3]).max(tail[1]) + 6.0).ceil();
-    let w = (max_x - min_x).ceil().max(1.0) as u32;
-    let h = (max_y - min_y).ceil().max(1.0) as u32;
-    let mut image = RgbaImage::new(w, h);
-    let mut shifted = mark.clone();
-    shifted.translate(-min_x, -min_y);
-    stamp(&mut image, &shifted);
-    ([min_x, min_y], image)
+    let pad = 6.0 + mark.style.width;
+    let x0 = (rect[0].min(tail[0]) - pad).floor();
+    let y0 = (rect[1].min(tail[1]) - pad).floor();
+    let x1 = ((rect[0] + rect[2]).max(tail[0]) + pad).ceil();
+    let y1 = ((rect[1] + rect[3]).max(tail[1]) + pad).ceil();
+    [x0, y0, (x1 - x0).max(1.0), (y1 - y0).max(1.0)]
 }
 
-pub fn stamp(image: &mut RgbaImage, mark: &Mark) {
+/// The same pixels the canvas uploads, with the balloon's top-left in image space.
+pub fn raster(mark: &Mark) -> ([f32; 2], RgbaImage) {
+    let [x0, y0, bw, bh] = bounds(mark);
+    let mut image = RgbaImage::new(bw as u32, bh as u32);
     let MarkKind::Callout { rect, tail, text } = &mark.kind else {
-        return;
+        return ([x0, y0], image);
     };
-    let fill = mark.style.fill;
-    let outline = with_alpha(mark.style.rgba, mark.style.opacity);
-    let width = mark.style.width.max(1.0);
     let (x, y, w, h) = (rect[0], rect[1], rect[2], rect[3]);
-    match mark.style.balloon {
-        1 => {
-            fill_box(image, x, y, w, h, fill);
-            stroke_box(image, x, y, w, h, outline, width);
-            tail_triangle(image, x, y, w, h, *tail, fill, outline, width);
+    if let (Some(path), Some(mut art)) = (outline(*rect, *tail, mark.style.balloon), Pixmap::new(bw as u32, bh as u32)) {
+        let at = Transform::from_translate(-x0, -y0);
+        let mut ink = Paint::default();
+        let [r, g, b, a] = mark.style.fill;
+        if a > 0 {
+            ink.set_color_rgba8(r, g, b, a);
+            art.fill_path(&path, &ink, FillRule::Winding, at, None);
         }
-        2 => {
-            fill_ellipse(image, x, y, w, h, fill);
-            stroke_ellipse(image, x, y, w, h, outline, width);
-            tail_triangle(image, x, y, w, h, *tail, fill, outline, width);
-        }
-        3 => {
-            fill_ellipse(image, x, y, w, h, fill);
-            stroke_ellipse(image, x, y, w, h, outline, width);
-            thought(image, x, y, w, h, *tail, fill, outline);
-        }
-        _ => {
-            fill_round(image, x, y, w, h, fill);
-            stroke_round(image, x, y, w, h, outline, width);
-            tail_triangle(image, x, y, w, h, *tail, fill, outline, width);
+        let [r, g, b, a] = mark.style.rgba;
+        ink.set_color_rgba8(r, g, b, a);
+        let pen = Stroke { width: mark.style.width.max(1.0), line_join: LineJoin::Round, ..Stroke::default() };
+        art.stroke_path(&path, &ink, &pen, at, None);
+        // Opacity applies to the finished balloon, so the outline does not show the fill under it.
+        for (i, pixel) in art.pixels().iter().enumerate() {
+            if pixel.alpha() == 0 {
+                continue;
+            }
+            let c = pixel.demultiply();
+            let (px, py) = (i as i32 % bw as i32, i as i32 / bw as i32);
+            // paint::with_alpha, paint::blend
+            let color = paint::with_alpha([c.red(), c.green(), c.blue(), c.alpha()], mark.style.opacity);
+            paint::blend(&mut image, px, py, color);
         }
     }
     if text.trim().is_empty() {
-        return;
+        return ([x0, y0], image);
     }
     let inner = (w - 16.0).max(20.0);
     let laid = text_draw::layout(text, &mark.style, inner, mark.style.text_rgba);
@@ -66,132 +64,115 @@ pub fn stamp(image: &mut RgbaImage, mark: &Mark) {
     // Center the painted glyphs, not the line box. The CJK face leaves a large
     // gap under the characters, which otherwise lifts them off the balloon's midline.
     let (_, dy) = text_draw::placed_origin([x, y, w, h], &laid.image);
-    text_draw::blit(image, dx.round() as i32, dy.round() as i32, &laid.image);
+    text_draw::blit(&mut image, (dx - x0).round() as i32, (dy - y0).round() as i32, &laid.image);
+    ([x0, y0], image)
 }
 
-fn fill_box(image: &mut RgbaImage, x: f32, y: f32, w: f32, h: f32, color: [u8; 4]) {
-    if color[3] == 0 {
-        return;
-    }
-    paint::fill_rect(image, x as i32, y as i32, w as i32, h as i32, color);
-}
-
-fn stroke_box(image: &mut RgbaImage, x: f32, y: f32, w: f32, h: f32, color: [u8; 4], width: f32) {
-    paint::line(image, x, y, x + w, y, color, width);
-    paint::line(image, x + w, y, x + w, y + h, color, width);
-    paint::line(image, x + w, y + h, x, y + h, color, width);
-    paint::line(image, x, y + h, x, y, color, width);
-}
-
-fn fill_round(image: &mut RgbaImage, x: f32, y: f32, w: f32, h: f32, color: [u8; 4]) {
-    if color[3] == 0 {
-        return;
-    }
-    let r = (w.min(h) * 0.18).clamp(4.0, 18.0);
-    paint::fill_rect(image, (x + r) as i32, y as i32, (w - r * 2.0) as i32, h as i32, color);
-    paint::fill_rect(image, x as i32, (y + r) as i32, w as i32, (h - r * 2.0) as i32, color);
-    for (cx, cy) in [(x + r, y + r), (x + w - r, y + r), (x + r, y + h - r), (x + w - r, y + h - r)] {
-        paint::disc(image, cx, cy, r, color);
+/// Lays the canvas raster on the exported picture.
+pub fn stamp(image: &mut RgbaImage, mark: &Mark) {
+    let (origin, art) = raster(mark);
+    for (x, y, p) in art.enumerate_pixels() {
+        paint::blend(image, origin[0] as i32 + x as i32, origin[1] as i32 + y as i32, p.0);
     }
 }
 
-fn stroke_round(image: &mut RgbaImage, x: f32, y: f32, w: f32, h: f32, color: [u8; 4], width: f32) {
-    let path = paint::rounded_rect_path((x, y), (x + w, y + h), 0.18);
-    for pair in path.windows(2) {
-        paint::line(image, pair[0].0, pair[0].1, pair[1].0, pair[1].1, color, width);
+/// Body and tail as one closed path. Stroking them separately left the body's
+/// edge running across the opening of the tail.
+fn outline(rect: [f32; 4], tail: [f32; 2], balloon: u8) -> Option<Path> {
+    let [x, y, w, h] = rect;
+    let [tx, ty] = tail;
+    let mut b = PathBuilder::new();
+    if balloon == 2 || balloon == 3 {
+        let (cx, cy) = (x + w * 0.5, y + h * 0.5);
+        let (rx, ry) = ((w * 0.5).max(1.0), (h * 0.5).max(1.0));
+        let (nx, ny) = ((tx - cx) / rx, (ty - cy) / ry);
+        let outside = nx * nx + ny * ny > 1.0;
+        let aim = ny.atan2(nx);
+        // Leave a gap around the direction of the tail and close it through the tip.
+        let gap = if balloon == 2 && outside { 0.2 } else { 0.0 };
+        let steps = 120;
+        for i in 0..=steps {
+            let t = aim + gap + (std::f32::consts::TAU - gap * 2.0) * i as f32 / steps as f32;
+            let (px, py) = (cx + rx * t.cos(), cy + ry * t.sin());
+            if i == 0 { b.move_to(px, py) } else { b.line_to(px, py) }
+        }
+        if gap > 0.0 {
+            b.line_to(tx, ty);
+        }
+        b.close();
+        if balloon == 3 && outside {
+            let (fx, fy) = (cx + rx * aim.cos(), cy + ry * aim.sin());
+            for (t, r) in [(0.35, 7.0), (0.62, 5.0), (0.88, 3.5)] {
+                b.push_circle(fx + (tx - fx) * t, fy + (ty - fy) * t, r);
+            }
+        }
+        return b.finish();
     }
+    let r = if balloon == 1 { 0.0 } else { (w.min(h) * 0.18).clamp(4.0, 18.0).min(w * 0.5).min(h * 0.5) };
+    // Clockwise from the top edge: where each side starts, its direction, its
+    // length, and how far the tip lies beyond it. The tail leaves the farthest one.
+    let sides = [
+        ((x, y), (1.0, 0.0), w, y - ty),
+        ((x + w, y), (0.0, 1.0), h, tx - (x + w)),
+        ((x + w, y + h), (-1.0, 0.0), w, ty - (y + h)),
+        ((x, y + h), (0.0, -1.0), h, x - tx),
+    ];
+    let far = sides.iter().map(|s| s.3).fold(0.0, f32::max);
+    let mut open = far > 0.0;
+    b.move_to(x + r, y);
+    for i in 0..4 {
+        let ((sx, sy), (dx, dy), len, beyond) = sides[i];
+        if open && beyond == far {
+            open = false;
+            let half = (w.min(h) * 0.16).clamp(5.0, 18.0).min((len * 0.5 - r).max(0.0));
+            let along = (tx - sx) * dx + (ty - sy) * dy;
+            // Follow the tip, but stay on the straight part of the side.
+            let mid = (len * 0.5 + (along - len * 0.5) * 0.6).max(r + half).min(len - r - half);
+            b.line_to(sx + dx * (mid - half), sy + dy * (mid - half));
+            b.line_to(tx, ty);
+            b.line_to(sx + dx * (mid + half), sy + dy * (mid + half));
+        }
+        b.line_to(sx + dx * (len - r), sy + dy * (len - r));
+        if r > 0.0 {
+            let ((ex, ey), (nx, ny), ..) = sides[(i + 1) % 4];
+            b.quad_to(ex, ey, ex + nx * r, ey + ny * r);
+        }
+    }
+    b.close();
+    b.finish()
 }
 
-fn fill_ellipse(image: &mut RgbaImage, x: f32, y: f32, w: f32, h: f32, color: [u8; 4]) {
-    if color[3] == 0 {
-        return;
-    }
-    let cx = x + w * 0.5;
-    let cy = y + h * 0.5;
-    let rx = w * 0.5;
-    let ry = h * 0.5;
-    let y0 = y.floor() as i32;
-    let y1 = (y + h).ceil() as i32;
-    let x0 = x.floor() as i32;
-    let x1 = (x + w).ceil() as i32;
-    for py in y0..=y1 {
-        for px in x0..=x1 {
-            let nx = (px as f32 - cx) / rx.max(1.0);
-            let ny = (py as f32 - cy) / ry.max(1.0);
-            if nx * nx + ny * ny <= 1.0 {
-                put(image, px, py, color);
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Style;
+
+    /// The tail opens into the body: no line crosses its base, and the outline has no leak.
+    #[test]
+    fn the_tail_opens_into_the_body_on_every_side() {
+        let (rect, mid) = ([60.0, 60.0, 200.0, 100.0], [160.0, 110.0]);
+        for balloon in 0..3u8 {
+            // The tip, and the point where the tail meets the body.
+            for (tail, base) in [
+                ([160.0, 200.0], [160.0, 160.0]),
+                ([160.0, 20.0], [160.0, 60.0]),
+                ([20.0, 110.0], [60.0, 110.0]),
+                ([300.0, 110.0], [260.0, 110.0]),
+            ] {
+                let mut style = Style { width: 2.0, ..Style::default() };
+                style.balloon = balloon;
+                let mark = Mark::make(1, MarkKind::Callout { rect, tail, text: String::new() }, style);
+                let (origin, mut image) = raster(&mark);
+                let at = |p: [f32; 2]| ((p[0] - origin[0]) as u32, (p[1] - origin[1]) as u32);
+                let (bx, by) = at(base);
+                for (x, y) in (bx - 3..=bx + 3).flat_map(|x| (by - 3..=by + 3).map(move |y| (x, y))) {
+                    assert_eq!(image.get_pixel(x, y).0[3], 0, "style {balloon}, tail {tail:?}: a line crosses the opening");
+                }
+                let (cx, cy) = at(mid);
+                crate::tools::flood_fill(&mut image, cx as i32, cy as i32, [0, 0, 255, 255], 0, 100.0);
+                assert_eq!(image.get_pixel(bx, by).0, [0, 0, 255, 255], "the body and the tail are one space");
+                assert_eq!(image.get_pixel(0, 0).0[3], 0, "style {balloon}, tail {tail:?}: the outline leaks");
             }
         }
     }
-}
-
-fn stroke_ellipse(image: &mut RgbaImage, x: f32, y: f32, w: f32, h: f32, color: [u8; 4], width: f32) {
-    let cx = x + w * 0.5;
-    let cy = y + h * 0.5;
-    let rx = w * 0.5;
-    let ry = h * 0.5;
-    let steps = 64;
-    let mut prev = (cx + rx, cy);
-    for i in 1..=steps {
-        let t = i as f32 / steps as f32 * std::f32::consts::TAU;
-        let p = (cx + rx * t.cos(), cy + ry * t.sin());
-        paint::line(image, prev.0, prev.1, p.0, p.1, color, width);
-        prev = p;
-    }
-}
-
-fn tail_triangle(
-    image: &mut RgbaImage,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    tail: [f32; 2],
-    fill: [u8; 4],
-    outline: [u8; 4],
-    width: f32,
-) {
-    let a = (x + w * 0.28, y + h - 1.0);
-    let b = (x + w * 0.55, y + h - 1.0);
-    if fill[3] > 0 {
-        paint::triangle(image, a, b, (tail[0], tail[1]), fill);
-    }
-    paint::line(image, a.0, a.1, tail[0], tail[1], outline, width);
-    paint::line(image, b.0, b.1, tail[0], tail[1], outline, width);
-}
-
-fn thought(image: &mut RgbaImage, x: f32, y: f32, w: f32, h: f32, tail: [f32; 2], fill: [u8; 4], outline: [u8; 4]) {
-    let from = [x + w * 0.35, y + h];
-    for (t, r) in [(0.35, 7.0), (0.62, 5.0), (0.88, 3.5)] {
-        let cx = from[0] + (tail[0] - from[0]) * t;
-        let cy = from[1] + (tail[1] - from[1]) * t;
-        if fill[3] > 0 {
-            paint::disc(image, cx, cy, r, fill);
-        }
-        paint::disc(image, cx, cy, r.max(outline_ring(r)), outline);
-        if fill[3] > 0 {
-            paint::disc(image, cx, cy, (r - 1.2).max(1.0), fill);
-        }
-    }
-}
-
-fn outline_ring(r: f32) -> f32 {
-    r
-}
-
-fn put(image: &mut RgbaImage, x: i32, y: i32, color: [u8; 4]) {
-    if x < 0 || y < 0 || x >= image.width() as i32 || y >= image.height() as i32 || color[3] == 0 {
-        return;
-    }
-    let dest = image.get_pixel_mut(x as u32, y as u32);
-    if dest.0[3] == 0 || color[3] == 255 {
-        *dest = image::Rgba(color);
-        return;
-    }
-    let a = color[3] as f32 / 255.0;
-    let inv = 1.0 - a;
-    for i in 0..3 {
-        dest.0[i] = (color[i] as f32 * a + dest.0[i] as f32 * inv).round() as u8;
-    }
-    dest.0[3] = (color[3] as f32 + dest.0[3] as f32 * inv).round().min(255.0) as u8;
 }

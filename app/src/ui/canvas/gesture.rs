@@ -7,12 +7,12 @@ fn stroke_tool(tool: Tool) -> bool {
             | Tool::Callout
             | Tool::Blur
             | Tool::Pixelate
-            | Tool::Highlight
             | Tool::Spotlight
             | Tool::Magnify
             | Tool::Crop
             | Tool::CutOut
             | Tool::Stamp
+            | Tool::Fill
     )
 }
 
@@ -192,17 +192,14 @@ fn resized_rect(origin: [f32; 4], handle: u8, p: [f32; 2]) -> [f32; 4] {
 
 fn draft(app: &mut App, a: [f32; 2], b: [f32; 2]) -> Mark {
     let (a, b) = constrained(a, b, app.shift_key, app.alt_key);
-    let mut style = app.style.clone();
-    if app.tool == Tool::Shape {
-        style.width = crate::paint::RECT_STROKE;
-        style.fill[3] = 0;
-    }
-    if app.tool == Tool::Callout {
-        style = style.as_callout();
-        style.fill[3] = 0;
-        style.align = 1;
+    // state::doc::tool_style
+    let mut style = app.tool_style(app.tool);
+    if app.tool == Tool::Fill {
+        style.width = 1.0;
+        style.fill = style.rgba;
     }
     let kind = match app.tool {
+        Tool::Fill => MarkKind::Shape { kind: ShapeKind::Rect, a, b, points: Vec::new() },
         Tool::Arrow | Tool::Favorites => MarkKind::Arrow { a, b, bend: None },
         Tool::Callout => {
             let rect = norm_rect(a, b);
@@ -226,11 +223,9 @@ fn draft(app: &mut App, a: [f32; 2], b: [f32; 2]) -> Mark {
             rect: norm_rect(a, b),
             pixelate: true,
         },
-        Tool::Highlight => MarkKind::Highlight { rect: norm_rect(a, b) },
         Tool::Spotlight => MarkKind::Spotlight { rect: norm_rect(a, b) },
         Tool::Magnify => MarkKind::Magnify {
             rect: norm_rect(a, b),
-            factor: 2.0,
         },
         Tool::Crop | Tool::CutOut => MarkKind::Highlight { rect: norm_rect(a, b) },
         Tool::Stamp => MarkKind::Stamp {

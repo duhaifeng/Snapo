@@ -7,7 +7,7 @@ use egui::Vec2;
 use image::RgbaImage;
 
 use super::App;
-use crate::model::{Mark, MarkKind};
+use crate::model::Mark;
 
 #[derive(Clone)]
 pub struct DocBuf {
@@ -236,26 +236,29 @@ impl App {
         self.set_ink([(value >> 16) as u8, (value >> 8) as u8, value as u8, 255]);
     }
 
-    /// Paint with `rgba`. A selected callout keeps its font and fill, and picks up the new colour on the letters.
+    /// Paint with `rgba`. Selected marks change colour only; a callout's letters follow.
     pub fn set_ink(&mut self, rgba: [u8; 4]) {
-        if self.selected.len() == 1 {
-            if let Some(mark) = self.marks.iter().find(|m| m.id == self.selected[0] && matches!(m.kind, MarkKind::Callout { .. })) {
-                let stroke = self.style.width;
-                let mut kept = mark.style.clone();
-                kept.rgba = rgba;
-                kept.width = stroke;
-                self.style = kept;
-            } else {
-                self.style.rgba = rgba;
-            }
-        } else {
-            self.style.rgba = rgba;
+        if self.style.fill == self.style.rgba {
+            self.style.fill = rgba;
         }
+        self.style.rgba = rgba;
         self.remember_color(rgba);
-        if !self.selected.is_empty() {
-            self.restyle_selected();
-            self.bump();
+        if self.selected.is_empty() {
+            return;
         }
+        for mark in &mut self.marks {
+            if self.selected.contains(&mark.id) {
+                // A solid shape is one colour, so its interior follows the outline.
+                if matches!(mark.kind, crate::model::MarkKind::Shape { .. }) && mark.style.fill == mark.style.rgba {
+                    mark.style.fill = rgba;
+                }
+                mark.style.rgba = rgba;
+                if matches!(mark.kind, crate::model::MarkKind::Callout { .. }) {
+                    mark.style.text_rgba = rgba;
+                }
+            }
+        }
+        self.bump();
     }
 
     pub fn remember_color(&mut self, color: [u8; 4]) {

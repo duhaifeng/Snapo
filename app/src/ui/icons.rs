@@ -250,7 +250,7 @@ mod tests {
         let tools = [
             Tool::Favorites, Tool::Arrow, Tool::Text, Tool::Callout, Tool::Shape, Tool::Stamp,
             Tool::Fill, Tool::Move, Tool::Selection, Tool::Blur, Tool::Step, Tool::Magnify,
-            Tool::Spotlight, Tool::Highlight, Tool::Pen, Tool::Eraser, Tool::Crop, Tool::CutOut,
+            Tool::Spotlight, Tool::Pen, Tool::Eraser, Tool::Crop, Tool::CutOut,
             Tool::Pixelate,
         ];
         let mut seen = std::collections::HashSet::new();

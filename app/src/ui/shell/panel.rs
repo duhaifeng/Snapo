@@ -39,16 +39,13 @@ fn draw_panel(app: &mut App, ui: &mut egui::Ui, panel: Rect) {
     p.text(field.left_center() + Vec2::new(30.0, 0.0), Align2::LEFT_CENTER, format!("#{r:02X}{g:02X}{b:02X}"), FontId::monospace(12.0), ui::text());
     icons::chevron(p, Rect::from_center_size(field.right_center() - Vec2::new(14.0, 0.0), Vec2::splat(14.0)), ui::label());
     if hit.on_hover_text("Color, font and advanced properties").clicked() {
-        if app.selected.len() == 1 {
-            if let Some(mark) = app.marks.iter().find(|m| {
-                m.id == app.selected[0] && matches!(m.kind, MarkKind::Text { .. } | MarkKind::Callout { .. })
-            }) {
-                let stroke = app.style.width;
-                app.style = mark.style.clone();
-                if matches!(mark.kind, MarkKind::Callout { .. }) {
-                    app.style.width = stroke;
-                }
-            }
+        // The dialog edits the tool style, so start it from the selected mark.
+        if let [id] = app.selected[..] {
+            // state::doc::adopt
+            app.adopt(id);
+        } else {
+            let next = app.tool_style(app.tool);
+            (app.style.fill, app.style.align) = (next.fill, next.align);
         }
         let [r, g, b, _] = app.style.rgba;
         app.hex_draft = format!("{r:02X}{g:02X}{b:02X}");
@@ -69,27 +66,32 @@ fn draw_panel(app: &mut App, ui: &mut egui::Ui, panel: Rect) {
             app.set_ink(ink);
         }
     }
-    // Width does not change a letter. While text or a callout is selected, that row sets the font size.
-    // A step has both a ring and a digit, so it keeps Width and adds Font.
-    let font = matches!(app.tool, Tool::Text | Tool::Callout)
-        || app.selected.iter().any(|id| {
-            app.marks
-                .iter()
-                .any(|m| m.id == *id && matches!(m.kind, MarkKind::Text { .. } | MarkKind::Callout { .. }))
-        });
-    let step = matches!(app.tool, Tool::Step)
-        || app.selected.iter().any(|id| {
-            app.marks
-                .iter()
-                .any(|m| m.id == *id && matches!(m.kind, MarkKind::Step { .. }))
-        });
-    if step {
-        property_slider(app, ui, row(155.0 + shift, 28.0), Prop::Width);
-        property_slider(app, ui, row(197.0 + shift, 28.0), Prop::Font);
-        property_slider(app, ui, row(239.0 + shift, 28.0), Prop::Opacity);
-    } else {
-        property_slider(app, ui, row(155.0 + shift, 28.0), if font { Prop::Font } else { Prop::Width });
-        property_slider(app, ui, row(197.0 + shift, 28.0), Prop::Opacity);
+    // Only what the mark really uses. A blur has no stroke; a letter has no width.
+    let round = app
+        .selected
+        .first()
+        .and_then(|id| app.marks.iter().find(|m| m.id == *id))
+        .and_then(|m| match &m.kind {
+            MarkKind::Shape { kind, .. } => Some(*kind),
+            _ => None,
+        })
+        .unwrap_or(app.shape_kind)
+        == ShapeKind::RoundRect;
+    let props: &[Prop] = match panel_family(app) {
+        Tool::Arrow | Tool::Favorites => &[Prop::Width, Prop::Head, Prop::Opacity],
+        Tool::Shape if round => &[Prop::Width, Prop::Opacity, Prop::Corner],
+        Tool::Text => &[Prop::Font, Prop::Opacity],
+        Tool::Callout => &[Prop::Font, Prop::Width, Prop::Opacity],
+        Tool::Step => &[Prop::Font, Prop::Opacity],
+        Tool::Blur => &[Prop::Blur],
+        Tool::Pixelate => &[Prop::Block],
+        Tool::Magnify => &[Prop::Zoom],
+        Tool::Stamp | Tool::Spotlight | Tool::Highlight | Tool::Fill => &[Prop::Opacity],
+        Tool::Eraser | Tool::Crop | Tool::CutOut => &[],
+        Tool::Shape | Tool::Pen | Tool::Move | Tool::Selection => &[Prop::Width, Prop::Opacity],
+    };
+    for (i, prop) in props.iter().enumerate() {
+        property_slider(app, ui, row(155.0 + shift + i as f32 * 42.0, 28.0), *prop);
     }
 
     let button = Rect::from_center_size(inset.center_bottom() - Vec2::new(0.0, 34.0), Vec2::new(inset.width(), 32.0));
@@ -101,6 +103,18 @@ fn draw_panel(app: &mut App, ui: &mut egui::Ui, panel: Rect) {
     if resp.clicked() {
         app.select_all_family();
     }
+}
+
+/// Whose properties the panel shows: the drawing tool, or the selected mark while a pointer tool is active.
+fn panel_family(app: &App) -> Tool {
+    if !matches!(app.tool, Tool::Move | Tool::Selection) {
+        return app.tool;
+    }
+    app.selected
+        .first()
+        .and_then(|id| app.marks.iter().find(|m| m.id == *id))
+        .map(|m| m.tool_family())
+        .unwrap_or(app.tool)
 }
 
 fn shape_choices(app: &mut App, ui: &egui::Ui, area: Rect) {
@@ -171,18 +185,45 @@ fn update_selection(app: &mut App) {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
 enum Prop {
     Width,
     Opacity,
     Font,
+    Head,
+    Corner,
+    Blur,
+    Block,
+    Zoom,
+}
+
+fn prop_slot(style: &mut Style, kind: Prop) -> &mut f32 {
+    match kind {
+        Prop::Width => &mut style.width,
+        Prop::Opacity => &mut style.opacity,
+        Prop::Font => &mut style.font_size,
+        Prop::Head => &mut style.end_size,
+        Prop::Corner => &mut style.corner,
+        Prop::Blur => &mut style.blur,
+        Prop::Block => &mut style.block,
+        Prop::Zoom => &mut style.zoom,
+    }
 }
 
 fn property_slider(app: &mut App, ui: &egui::Ui, row: Rect, kind: Prop) {
     let p = ui.painter();
-    let (label, min, max, unit) = match kind {
-        Prop::Opacity => ("Opacity", 5.0, 100.0, "%"),
-        Prop::Width => ("Width", 1.0, 32.0, " px"),
-        Prop::Font => ("Font", 10.0, 64.0, " px"),
+    let family = panel_family(app);
+    let callout = family == Tool::Callout;
+    let (label, min, max, step) = match kind {
+        Prop::Opacity => ("Opacity", 5.0, 100.0, 1.0),
+        // A balloon has a thin outline.
+        Prop::Width => ("Width", 1.0, if callout { 8.0 } else { 32.0 }, 1.0),
+        Prop::Font => ("Font", 10.0, 64.0, 1.0),
+        Prop::Head => ("Head", 1.0, 10.0, 0.5),
+        Prop::Corner => ("Corner", 0.0, 1.0, 0.01),
+        Prop::Blur => ("Strength", 1.0, 24.0, 1.0),
+        Prop::Block => ("Block", 2.0, 40.0, 1.0),
+        Prop::Zoom => ("Zoom", 1.2, 4.0, 0.1),
     };
     let track = Rect::from_min_max(row.left_top() + Vec2::new(64.0, 0.0), row.right_bottom() - Vec2::new(60.0, 0.0));
     let hit = ui.interact(track.expand2(Vec2::new(5.0, 0.0)), Id::unique(("property", label)), Sense::click_and_drag());
@@ -190,38 +231,42 @@ fn property_slider(app: &mut App, ui: &egui::Ui, row: Rect, kind: Prop) {
         app.push_undo();
     }
     if let Some(point) = hit.interact_pointer_pos().filter(|_| hit.clicked() || hit.dragged() || hit.drag_stopped()) {
-        let new = egui::remap_clamp(point.x, track.x_range(), min..=max).round();
+        let new = ((egui::remap_clamp(point.x, track.x_range(), min..=max) / step).round() * step).clamp(min, max);
         // 只改正在拖的那一项。直接套用工具样式会把别处的填充盖到空心图形上。
-        if app.selected.len() == 1 {
-            if let Some(mark) = app.marks.iter().find(|m| m.id == app.selected[0]) {
-                let stroke = app.style.width;
-                app.style = mark.style.clone();
-                if matches!(mark.kind, MarkKind::Callout { .. }) {
-                    app.style.width = stroke;
+        for mark in &mut app.marks {
+            if app.selected.contains(&mark.id) {
+                *prop_slot(&mut mark.style, kind) = new;
+                if kind == Prop::Font {
+                    // text_draw::grow_box
+                    crate::text_draw::grow_box(mark);
                 }
             }
         }
-        match kind {
-            Prop::Opacity => app.style.opacity = new,
-            Prop::Width => app.style.width = new,
-            Prop::Font => app.style.font_size = new,
+        // The next mark uses it too. A shape's or balloon's width is its own, not the arrow's.
+        if kind == Prop::Width && matches!(family, Tool::Shape | Tool::Callout) {
+            let mut next = app.tool_style(family);
+            next.width = new;
+            app.outline.insert(family, next);
+        } else {
+            *prop_slot(&mut app.style, kind) = new;
         }
-        update_selection(app);
+        if !app.selected.is_empty() {
+            app.bump();
+        }
     }
-    let value = match kind {
-        Prop::Opacity => app.style.opacity,
-        Prop::Width => app
-            .selected
-            .first()
-            .and_then(|id| app.marks.iter().find(|m| m.id == *id))
-            .map(|m| m.style.width)
-            .unwrap_or(app.style.width),
-        Prop::Font => app
-            .selected
-            .first()
-            .and_then(|id| app.marks.iter().find(|m| m.id == *id))
-            .map(|m| m.style.font_size)
-            .unwrap_or(app.style.font_size),
+    let mut shown = app
+        .selected
+        .first()
+        .and_then(|id| app.marks.iter().find(|m| m.id == *id))
+        .map(|m| m.style.clone())
+        .unwrap_or_else(|| app.tool_style(family));
+    let value = *prop_slot(&mut shown, kind);
+    let shown = match kind {
+        Prop::Opacity => format!("{value:.0}%"),
+        Prop::Corner => format!("{:.0}%", value * 100.0),
+        Prop::Head => format!("{value:.1}"),
+        Prop::Zoom => format!("{value:.1}×"),
+        _ => format!("{value:.0} px"),
     };
     hit.widget_info(|| egui::WidgetInfo::slider(true, value as f64, label));
     let at = Pos2::new(egui::remap_clamp(value, min..=max, track.x_range()), row.center().y);
@@ -232,7 +277,7 @@ fn property_slider(app: &mut App, ui: &egui::Ui, row: Rect, kind: Prop) {
     p.circle_stroke(at, 6.0, Stroke::new(1.5, ui::accent()));
     let box_r = Rect::from_center_size(row.right_center() - Vec2::new(22.0, 0.0), Vec2::new(44.0, 25.0));
     p.rect_filled(box_r, 6.0, ui::button());
-    p.text(box_r.center(), Align2::CENTER_CENTER, format!("{value:.0}{unit}"), FontId::proportional(12.0), ui::text());
+    p.text(box_r.center(), Align2::CENTER_CENTER, shown, FontId::proportional(12.0), ui::text());
 }
 
 fn draw_status(app: &mut App, ui: &mut egui::Ui, bar: Rect) {

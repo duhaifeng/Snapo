@@ -29,7 +29,7 @@ fn draw_popups(app: &mut App, ui: &mut egui::Ui) {
     };
     let mut rect = Rect::from_min_size(anchor.left_bottom() + Vec2::new(0.0, 6.0), Vec2::new(width, 40.0));
     if popup == Popup::Color {
-        let height = if app.tool == Tool::Callout { 374.0 } else { 344.0 };
+        let height = if panel_family(app) == Tool::Callout { 324.0 } else { 294.0 };
         let top = (anchor.center().y - height * 0.5)
             .max(ui::TITLE_H + ui::TOOLBAR_H + 8.0)
             .min(ui.max_rect().bottom() - height - 8.0);
@@ -43,7 +43,6 @@ fn draw_popups(app: &mut App, ui: &mut egui::Ui) {
             ("Step", Tool::Step),
             ("Magnify", Tool::Magnify),
             ("Spotlight", Tool::Spotlight),
-            ("Marker", Tool::Highlight),
             ("Pen", Tool::Pen),
             ("Eraser", Tool::Eraser),
             ("Crop", Tool::Crop),
@@ -234,8 +233,6 @@ fn color_popup(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
                 }
             });
             ui.separator();
-            changed |= ui.add(egui::Slider::new(&mut app.style.start_size, 0.0..=8.0).text("Start")).changed();
-            changed |= ui.add(egui::Slider::new(&mut app.style.end_size, 0.5..=8.0).text("End")).changed();
             ui.horizontal(|ui| {
                 changed |= ui.checkbox(&mut app.style.curved, "Curved arrow").changed();
                 let mut filled = app.style.fill[3] > 0;
@@ -263,7 +260,7 @@ fn color_popup(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
                     changed |= ui.selectable_value(&mut app.style.align, n, label).changed();
                 }
             });
-            if app.tool == crate::model::Tool::Callout {
+            if panel_family(app) == Tool::Callout {
                 ui.horizontal(|ui| {
                     for (n, label) in [(0u8, "Balloon"), (1, "Box"), (2, "Oval"), (3, "Cloud")] {
                         changed |= ui.selectable_value(&mut app.style.balloon, n, label).changed();
@@ -272,6 +269,13 @@ fn color_popup(app: &mut App, ui: &mut egui::Ui, rect: Rect) {
             }
             if changed {
                 update_selection(app);
+                if let [id] = app.selected[..] {
+                    app.adopt(id);
+                } else if matches!(app.tool, Tool::Shape | Tool::Callout) {
+                    let mut next = app.style.clone();
+                    next.width = app.tool_style(app.tool).width;
+                    app.outline.insert(app.tool, next);
+                }
             }
         });
 }

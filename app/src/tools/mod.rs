@@ -3,31 +3,41 @@
 
 use image::{Rgba, RgbaImage};
 
-pub fn flood_fill(image: &mut RgbaImage, x: i32, y: i32, color: [u8; 4], tolerance: u8) {
+pub fn flood_fill(image: &mut RgbaImage, x: i32, y: i32, color: [u8; 4], tolerance: u8, opacity: f32) {
     if x < 0 || y < 0 || x as u32 >= image.width() || y as u32 >= image.height() {
         return;
     }
+    let paint = crate::paint::with_alpha(color, opacity);
+    if paint[3] == 0 {
+        return;
+    }
     let target = image.get_pixel(x as u32, y as u32).0;
-    if target == color {
+    if paint[3] >= 255 && target == color {
         return;
     }
     let w = image.width() as i32;
     let h = image.height() as i32;
+    // 半透明叠上去之后颜色仍可能接近原色，必须记下走过的像素，否则会反复填充。
+    let mut seen = vec![false; (w * h) as usize];
     let mut stack = vec![(x, y)];
-    let mut guard = 0;
     while let Some((cx, cy)) = stack.pop() {
-        guard += 1;
-        if guard > w as usize * h as usize * 2 {
-            break;
-        }
         if cx < 0 || cy < 0 || cx >= w || cy >= h {
             continue;
         }
+        let at = (cy * w + cx) as usize;
+        if seen[at] {
+            continue;
+        }
+        seen[at] = true;
         let px = image.get_pixel(cx as u32, cy as u32).0;
         if !close(px, target, tolerance) {
             continue;
         }
-        image.put_pixel(cx as u32, cy as u32, Rgba(color));
+        if paint[3] >= 255 {
+            image.put_pixel(cx as u32, cy as u32, Rgba(color));
+        } else {
+            crate::paint::blend(image, cx, cy, paint);
+        }
         stack.push((cx + 1, cy));
         stack.push((cx - 1, cy));
         stack.push((cx, cy + 1));
@@ -39,40 +49,49 @@ fn close(a: [u8; 4], b: [u8; 4], tolerance: u8) -> bool {
     a.iter().zip(b.iter()).all(|(p, q)| p.abs_diff(*q) <= tolerance)
 }
 
+/// Mean of the square around each pixel. Running sums keep the cost the same for
+/// every radius, so the strength slider can redraw while it is dragged.
 pub fn box_blur(image: &mut RgbaImage, rect: [f32; 4], radius: i32) {
     let (x0, y0, x1, y1) = clamp_rect(image, rect);
     if x1 <= x0 || y1 <= y0 || radius <= 0 {
         return;
     }
     let src = image.clone();
-    let r = radius as i32;
+    let r = radius;
+    let (x0, y0, x1, y1) = (x0 as i32, y0 as i32, x1 as i32, y1 as i32);
+    let (last_x, last_y) = (src.width() as i32 - 1, src.height() as i32 - 1);
+    let left = (x0 - r).max(0);
+    // One sum per column, over the rows within reach of the current row.
+    let mut cols = vec![[0u32; 4]; ((x1 - 1 + r).min(last_x) - left + 1) as usize];
+    let mut next = (y0 - r).max(0);
     for y in y0..y1 {
+        while next <= (y + r).min(last_y) {
+            for (i, col) in cols.iter_mut().enumerate() {
+                let p = src.get_pixel(left as u32 + i as u32, next as u32).0;
+                (0..4).for_each(|c| col[c] += p[c] as u32);
+            }
+            next += 1;
+        }
+        if y > y0 && y - r > 0 {
+            for (i, col) in cols.iter_mut().enumerate() {
+                let p = src.get_pixel(left as u32 + i as u32, (y - r - 1) as u32).0;
+                (0..4).for_each(|c| col[c] -= p[c] as u32);
+            }
+        }
+        let rows = (y + r).min(last_y) - (y - r).max(0) + 1;
+        let mut acc = [0u32; 4];
+        for col in &cols[..((x0 + r).min(last_x) - left + 1) as usize] {
+            (0..4).for_each(|c| acc[c] += col[c]);
+        }
         for x in x0..x1 {
-            let mut acc = [0u32; 4];
-            let mut n = 0u32;
-            for dy in -r..=r {
-                for dx in -r..=r {
-                    let xx = x as i32 + dx;
-                    let yy = y as i32 + dy;
-                    if xx < 0 || yy < 0 || xx >= src.width() as i32 || yy >= src.height() as i32 {
-                        continue;
-                    }
-                    let p = src.get_pixel(xx as u32, yy as u32).0;
-                    for c in 0..4 {
-                        acc[c] += p[c] as u32;
-                    }
-                    n += 1;
-                }
+            if x > x0 && x + r <= last_x {
+                (0..4).for_each(|c| acc[c] += cols[(x + r - left) as usize][c]);
             }
-            if n > 0 {
-                let out = [
-                    (acc[0] / n) as u8,
-                    (acc[1] / n) as u8,
-                    (acc[2] / n) as u8,
-                    (acc[3] / n) as u8,
-                ];
-                image.put_pixel(x, y, Rgba(out));
+            if x > x0 && x - r > 0 {
+                (0..4).for_each(|c| acc[c] -= cols[(x - r - 1 - left) as usize][c]);
             }
+            let n = (rows * ((x + r).min(last_x) - (x - r).max(0) + 1)) as u32;
+            image.put_pixel(x as u32, y as u32, Rgba(acc.map(|v| (v / n) as u8)));
         }
     }
 }
@@ -245,9 +264,55 @@ mod tests {
     fn flood_fill_stops_at_a_different_color() {
         let mut image = RgbaImage::from_pixel(4, 4, Rgba([0, 0, 0, 255]));
         image.put_pixel(3, 0, Rgba([255, 0, 0, 255]));
-        flood_fill(&mut image, 0, 0, [0, 255, 0, 255], 18);
+        flood_fill(&mut image, 0, 0, [0, 255, 0, 255], 18, 100.0);
         assert_eq!(image.get_pixel(0, 0).0, [0, 255, 0, 255]);
         assert_eq!(image.get_pixel(3, 0).0, [255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn pixelate_fills_each_block_with_one_color() {
+        let mut image = RgbaImage::new(24, 16);
+        for (x, y, p) in image.enumerate_pixels_mut() {
+            *p = Rgba([(x * 9) as u8, (y * 13) as u8, ((x + y) * 5) as u8, 255]);
+        }
+        let before = image.clone();
+        pixelate(&mut image, [0.0, 0.0, 24.0, 16.0], 8);
+        for by in (0..16).step_by(8) {
+            for bx in (0..24).step_by(8) {
+                let color = image.get_pixel(bx, by).0;
+                for y in by..by + 8 {
+                    for x in bx..bx + 8 {
+                        assert_eq!(image.get_pixel(x, y).0, color, "block {bx},{by} is not flat");
+                    }
+                }
+            }
+        }
+        assert_ne!(image.get_pixel(0, 0).0, image.get_pixel(8, 0).0, "neighbouring blocks stay distinct");
+        assert_ne!(image.as_raw(), before.as_raw());
+    }
+
+    #[test]
+    fn blur_is_the_mean_of_the_square_around_each_pixel() {
+        let mut image = RgbaImage::new(23, 17);
+        for (x, y, p) in image.enumerate_pixels_mut() {
+            *p = Rgba([(x * 37 + y * 91) as u8, (x * y * 7) as u8, (x * 11) as u8, 255]);
+        }
+        for (rect, r) in [([0.0, 0.0, 23.0, 17.0], 3), ([5.0, 4.0, 9.0, 8.0], 2), ([12.0, 9.0, 40.0, 40.0], 30)] {
+            let mut out = image.clone();
+            box_blur(&mut out, rect, r);
+            let (x0, y0, x1, y1) = clamp_rect(&image, rect);
+            for (x, y, p) in out.enumerate_pixels() {
+                if x < x0 || x >= x1 || y < y0 || y >= y1 {
+                    assert_eq!(p, image.get_pixel(x, y));
+                    continue;
+                }
+                let near: Vec<_> = image.enumerate_pixels().filter(|(a, b, _)| a.abs_diff(x) <= r as u32 && b.abs_diff(y) <= r as u32).collect();
+                for c in 0..4 {
+                    let sum: u32 = near.iter().map(|(_, _, q)| q.0[c] as u32).sum();
+                    assert_eq!(p.0[c] as u32, sum / near.len() as u32, "radius {r} at {x},{y}");
+                }
+            }
+        }
     }
 
     #[test]
