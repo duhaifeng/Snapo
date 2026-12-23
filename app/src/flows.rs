@@ -804,7 +804,7 @@ fn the_settings_button_opens_the_panel() {
     assert!(app.shortcut_edit.is_none());
     let shot = app.keys.get("shot");
     assert!(shot.command && !shot.shift && shot.key == "J");
-    assert_eq!(crate::brand::VERSION, "0.1.3");
+    assert_eq!(crate::brand::VERSION, "0.1.4");
 }
 
 #[test]
