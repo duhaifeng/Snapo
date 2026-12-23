@@ -1,9 +1,10 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use egui::{Context, TextureHandle, Vec2};
 use image::RgbaImage;
 
-use super::{local_name, pick_save_path, App};
+use super::{local_name, pick_folder, pick_save_path, App, PickFor};
 use crate::library::{self, Item};
 use crate::model::*;
 use crate::paint;
@@ -393,6 +394,10 @@ impl App {
         }
         let stale = self.thumbs.iter().find(|(k, _)| k.starts_with("live-")).map(|(_, t)| t.clone());
         if stale.is_some() && (self.drag.is_some() || self.frames % 8 != 0) {
+            // An idle window sleeps, so ask for the frame that rebuilds it.
+            if self.drag.is_none() {
+                ctx.request_repaint();
+            }
             return stale;
         }
         let flat = self.flat();
@@ -537,14 +542,53 @@ impl App {
 
     pub fn export_dialog(&mut self, jpeg: bool) {
         let name = format!("{}.{}", self.doc_name, if jpeg { "jpg" } else { "png" });
-        let Some(path) = pick_save_path(&name) else {
+        if self.picker.is_none() {
+            // state::pick_save_path — the system save dialog.
+            self.open_picker(PickFor::Export(self.flat(), jpeg), move || pick_save_path(&name));
+        }
+    }
+
+    pub fn ask_save_dir(&mut self) {
+        // state::pick_folder — the system folder dialog.
+        self.open_picker(PickFor::SaveDir, pick_folder);
+    }
+
+    /// Run a system file dialog on a worker thread. Waiting for it on the UI thread froze the
+    /// window until the dialog was answered, even when the dialog was behind another app.
+    pub(crate) fn open_picker(&mut self, what: PickFor, ask: impl FnOnce() -> Option<PathBuf> + Send + 'static) {
+        if self.picker.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(ask());
+        });
+        self.picker = Some((what, rx));
+    }
+
+    pub fn poll_picker(&mut self, ctx: &Context) {
+        let Some((what, rx)) = self.picker.take() else {
             return;
         };
-        let flat = self.flat();
+        match rx.try_recv() {
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                self.picker = Some((what, rx));
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
+            Ok(Some(path)) => match what {
+                // state::use_save_dir
+                PickFor::SaveDir => self.use_save_dir(path),
+                PickFor::Export(flat, jpeg) => self.write_export(&flat, jpeg, &path),
+            },
+            _ => {}
+        }
+    }
+
+    fn write_export(&mut self, flat: &RgbaImage, jpeg: bool, path: &std::path::Path) {
         let result = if jpeg {
-            paint::save_jpeg(&flat, &path.to_string_lossy(), self.jpeg_quality)
+            paint::save_jpeg(flat, &path.to_string_lossy(), self.jpeg_quality)
         } else {
-            paint::save_png(&flat, &path.to_string_lossy(), 0.9)
+            paint::save_png(flat, &path.to_string_lossy(), 0.9)
         };
         match result {
             Ok(()) => {

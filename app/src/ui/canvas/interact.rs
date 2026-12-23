@@ -93,12 +93,16 @@ fn interact(app: &mut App, ui: &mut egui::Ui, canvas: Rect, view: &View) {
         // Decide from where the button went down. The drag is only recognised
         // after the pointer has already moved, and that point can sit on a handle.
         let aim = ui.input(|i| i.pointer.press_origin()).unwrap_or(pointer);
-        if let Some((id, handle, origin)) = mark_handle_hit(app, view, aim) {
+        // 橡皮擦按笔迹删控件。先于手柄判断，否则选中控件的手柄会把点击吃掉。
+        if app.tool == Tool::Eraser {
+            let from = view.to_image(aim);
+            erase_along(app, &[from, image_pt]);
+            app.drag = Some(Drag::Eraser { last: image_pt });
+        } else if let Some((id, handle, origin)) = mark_handle_hit(app, view, aim) {
             app.push_undo();
             app.drag = Some(Drag::ResizeMark { id, handle, origin });
             return;
-        }
-        if let Some(handle) = image_handle(view, aim) {
+        } else if let Some(handle) = image_handle(view, aim) {
             app.push_undo();
             app.drag = Some(Drag::ResizeImage {
                 handle,
@@ -106,41 +110,41 @@ fn interact(app: &mut App, ui: &mut egui::Ui, canvas: Rect, view: &View) {
                 h: app.image.height(),
             });
             return;
-        }
-        // 拖拽要过一小段才被识别，此时指针已偏离按下点；落点判断和移动起点都用按下点，否则会“打滑”。
-        let press_pt = view.to_image(aim);
-        match app.tool {
-            Tool::Move => begin_move(app, press_pt),
-            Tool::Selection => {
-                if hit_selected(app, press_pt) {
-                    begin_move(app, press_pt);
-                } else {
-                    app.drag = Some(Drag::Marquee { origin: press_pt });
+        } else {
+            // 拖拽要过一小段才被识别，此时指针已偏离按下点；落点判断和移动起点都用按下点，否则会“打滑”。
+            let press_pt = view.to_image(aim);
+            match app.tool {
+                Tool::Move => begin_move(app, press_pt),
+                Tool::Selection => {
+                    if hit_selected(app, press_pt) {
+                        begin_move(app, press_pt);
+                    } else {
+                        app.drag = Some(Drag::Marquee { origin: press_pt });
+                    }
                 }
-            }
-            Tool::Eraser => erase_at(app, press_pt),
-            Tool::Pen => {
-                app.push_undo();
-                let id = app.alloc_id();
-                let origin = press_image(ui, view, image_pt);
-                app.marks.push(Mark::make(id, MarkKind::Pen { pts: vec![origin] }, app.style.clone()));
-                app.selected = vec![id];
-                app.drag = Some(Drag::Pen);
-                app.bump();
-            }
-            Tool::Fill => {
-                app.push_undo();
-                let img = std::sync::Arc::make_mut(&mut app.image);
-                crate::tools::flood_fill(img, image_pt[0] as i32, image_pt[1] as i32, app.style.rgba, app.fill_tolerance);
-                app.note_image();
-                app.bump();
-            }
-            Tool::Text | Tool::Step | Tool::Stamp => {}
-            Tool::Favorites => app.apply_quick(app.quick_index),
-            _ => {
-                let origin = press_image(ui, view, image_pt);
-                app.drag = Some(Drag::Create { origin });
-                app.preview = Some(draft(app, origin, origin));
+                Tool::Pen => {
+                    app.push_undo();
+                    let id = app.alloc_id();
+                    let origin = press_image(ui, view, image_pt);
+                    app.marks.push(Mark::make(id, MarkKind::Pen { pts: vec![origin] }, app.style.clone()));
+                    app.selected = vec![id];
+                    app.drag = Some(Drag::Pen);
+                    app.bump();
+                }
+                Tool::Fill => {
+                    app.push_undo();
+                    let img = std::sync::Arc::make_mut(&mut app.image);
+                    crate::tools::flood_fill(img, image_pt[0] as i32, image_pt[1] as i32, app.style.rgba, app.fill_tolerance);
+                    app.note_image();
+                    app.bump();
+                }
+                Tool::Text | Tool::Step | Tool::Stamp => {}
+                Tool::Favorites => app.apply_quick(app.quick_index),
+                _ => {
+                    let origin = press_image(ui, view, image_pt);
+                    app.drag = Some(Drag::Create { origin });
+                    app.preview = Some(draft(app, origin, origin));
+                }
             }
         }
     }
@@ -198,6 +202,26 @@ fn interact(app: &mut App, ui: &mut egui::Ui, canvas: Rect, view: &View) {
                     }
                 }
             }
+            Some(Drag::Eraser { last }) => {
+                let mut samples: Vec<[f32; 2]> = ui.input(|i| {
+                    i.events
+                        .iter()
+                        .filter_map(|event| match event {
+                            egui::Event::PointerMoved(pos) => Some(view.to_image(*pos)),
+                            _ => None,
+                        })
+                        .collect()
+                });
+                if samples.last().map(|p| dist(*p, image_pt) > 0.5).unwrap_or(true) {
+                    samples.push(image_pt);
+                }
+                let mut path = Vec::with_capacity(samples.len() + 1);
+                path.push(last);
+                path.extend(samples);
+                erase_along(app, &path);
+                let end = *path.last().unwrap_or(&image_pt);
+                app.drag = Some(Drag::Eraser { last: end });
+            }
             Some(Drag::Pan { .. }) | None => {}
         }
     }
@@ -237,13 +261,10 @@ fn interact(app: &mut App, ui: &mut egui::Ui, canvas: Rect, view: &View) {
             }
             _ => app.preview = None,
         }
-        if app.tool == Tool::Eraser {
-            // drag path already erased on start; continue below
-        }
     }
 
-    if app.tool == Tool::Eraser && response.dragged() {
-        erase_at(app, image_pt);
+    if response.clicked() && app.tool == Tool::Eraser {
+        erase_along(app, &[image_pt]);
     }
 
     if response.clicked() && app.tool == Tool::Fill {
@@ -457,14 +478,27 @@ fn resize_canvas(app: &mut App, view: &View, handle: usize, w: u32, h: u32, imag
     let _ = view;
 }
 
-fn erase_at(app: &mut App, p: [f32; 2]) {
-    let before = app.marks.len();
-    app.marks.retain(|m| {
-        if let MarkKind::Pen { pts } = &m.kind {
-            return pts.iter().all(|q| dist(*q, p) > 10.0) || !rect_contains(pad(m.bounds(), 4.0), p);
+/// 沿笔迹删除碰到的控件。容差按屏幕像素折算，和选中用的是同一套命中。
+fn erase_along(app: &mut App, pts: &[[f32; 2]]) {
+    if pts.is_empty() {
+        return;
+    }
+    let tol = 8.0 / app.zoom.max(0.1);
+    let step = (tol * 0.5).max(0.5);
+    let mut samples = vec![pts[0]];
+    for pair in pts.windows(2) {
+        let span = dist(pair[0], pair[1]);
+        let n = (span / step).ceil().max(1.0) as i32;
+        for i in 1..=n {
+            let t = i as f32 / n as f32;
+            samples.push([
+                pair[0][0] + (pair[1][0] - pair[0][0]) * t,
+                pair[0][1] + (pair[1][1] - pair[0][1]) * t,
+            ]);
         }
-        !rect_contains(m.bounds(), p)
-    });
+    }
+    let before = app.marks.len();
+    app.marks.retain(|m| !samples.iter().any(|p| mark_hit(m, *p, tol)));
     if app.marks.len() != before {
         app.selected.clear();
         app.bump();

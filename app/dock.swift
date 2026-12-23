@@ -31,45 +31,36 @@ func tilePath() -> CGPath {
     return path
 }
 
-// A camera: body and hump wind clockwise, the lens ring counter-clockwise,
-// so the lens is a hole and the inner dot is filled again.
+// A camera as one outline, so the hump cannot cut into the lens. Filled
+// even-odd: the lens ring is a hole and the inner dot is filled again.
 func camera(_ path: CGMutablePath) {
-    let (l, r, t, b, rad): (CGFloat, CGFloat, CGFloat, CGFloat, CGFloat) = (-170, 170, 72, -108, 40)
-    path.move(to: CGPoint(x: l + rad, y: t))
-    path.addArc(tangent1End: CGPoint(x: r, y: t), tangent2End: CGPoint(x: r, y: b), radius: rad)
-    path.addArc(tangent1End: CGPoint(x: r, y: b), tangent2End: CGPoint(x: l, y: b), radius: rad)
-    path.addArc(tangent1End: CGPoint(x: l, y: b), tangent2End: CGPoint(x: l, y: t), radius: rad)
-    path.addArc(tangent1End: CGPoint(x: l, y: t), tangent2End: CGPoint(x: r, y: t), radius: rad)
+    let outline: [(x: CGFloat, y: CGFloat, radius: CGFloat)] = [
+        (-160, 82, 50), (-100, 82, 18), (-68, 128, 26), (68, 128, 26), (100, 82, 18),
+        (160, 82, 50), (160, -122, 50), (-160, -122, 50),
+    ]
+    path.move(to: CGPoint(x: -160, y: -20))
+    for (i, p) in outline.enumerated() {
+        let next = outline[(i + 1) % outline.count]
+        path.addArc(tangent1End: CGPoint(x: p.x, y: p.y), tangent2End: CGPoint(x: next.x, y: next.y), radius: p.radius)
+    }
     path.closeSubpath()
-    path.move(to: CGPoint(x: -62, y: 116))
-    path.addArc(tangent1End: CGPoint(x: 86, y: 116), tangent2End: CGPoint(x: 86, y: 42), radius: 24)
-    path.addLine(to: CGPoint(x: 86, y: 42))
-    path.addLine(to: CGPoint(x: -86, y: 42))
-    path.addArc(tangent1End: CGPoint(x: -86, y: 116), tangent2End: CGPoint(x: -62, y: 116), radius: 24)
-    path.closeSubpath()
-    path.move(to: CGPoint(x: 62, y: -18))
-    path.addArc(center: CGPoint(x: 0, y: -18), radius: 62, startAngle: 0, endAngle: .pi * 2, clockwise: false)
-    path.closeSubpath()
-    path.move(to: CGPoint(x: 34, y: -18))
-    path.addArc(center: CGPoint(x: 0, y: -18), radius: 34, startAngle: .pi * 2, endAngle: 0, clockwise: true)
-    path.closeSubpath()
+    for r: CGFloat in [68, 38] {
+        path.addEllipse(in: CGRect(x: -r, y: -20 - r, width: r * 2, height: r * 2))
+    }
 }
 
+// The same geometry as `draw_mark` in src/brand.rs and assets/snapo.svg.
 func viewfinder(compact: Bool) -> CGPath {
     let corners = CGMutablePath()
     for i in 0..<4 {
         let t = CGAffineTransform(rotationAngle: .pi / 2 * CGFloat(i))
-        corners.move(to: CGPoint(x: 93, y: 247), transform: t)
-        corners.addLine(to: CGPoint(x: 164, y: 247), transform: t)
-        corners.addCurve(to: CGPoint(x: 247, y: 164), control1: CGPoint(x: 222, y: 247),
-                         control2: CGPoint(x: 247, y: 222), transform: t)
-        corners.addLine(to: CGPoint(x: 247, y: 93), transform: t)
+        corners.move(to: CGPoint(x: 112, y: 252), transform: t)
+        corners.addArc(tangent1End: CGPoint(x: 252, y: 252), tangent2End: CGPoint(x: 252, y: 112), radius: 112, transform: t)
+        corners.addLine(to: CGPoint(x: 252, y: 112), transform: t)
     }
     let mark = CGMutablePath()
-    mark.addPath(corners.copy(strokingWithWidth: compact ? 82 : 68, lineCap: .round, lineJoin: .round, miterLimit: 1))
-    let lens = CGMutablePath()
-    camera(lens)
-    mark.addPath(lens)
+    mark.addPath(corners.copy(strokingWithWidth: compact ? 66 : 46, lineCap: .round, lineJoin: .round, miterLimit: 1))
+    camera(mark)
     return mark
 }
 
@@ -93,45 +84,22 @@ func render(_ pixels: Int) -> CGImage {
     }
     let tile = tilePath()
     ctx.saveGState()
-    shadow(-17, 29, color(0x060d34, 0.32))
+    shadow(-12, 26, color(0x0a1030, 0.28))
     ctx.addPath(tile)
-    ctx.setFillColor(color(0x3c38b9))
+    ctx.setFillColor(color(0x4a5cf0))
     ctx.fillPath()
     ctx.restoreGState()
+    wash(tile, [color(0x7c5cff), color(0x4b7bfa), color(0x22c3ee)],
+         from: CGPoint(x: -300, y: 410), to: CGPoint(x: 300, y: -410))
+    wash(tile, [color(0xffffff, 0.14), color(0xffffff, 0)],
+         from: CGPoint(x: 0, y: 410), to: CGPoint(x: 0, y: 40))
 
-    wash(tile, [color(0xab72ff), color(0x6643f2), color(0x354deb), color(0x168efa), color(0x40e4fc)],
-         from: CGPoint(x: -260, y: 432), to: CGPoint(x: 285, y: -434))
     ctx.saveGState()
-    ctx.addPath(tile)
-    ctx.clip()
-    let glow = CGPoint(x: 305, y: 390)
-    ctx.drawRadialGradient(gradient([color(0xfa7bff, 0.65), color(0xb065ff, 0)]),
-                           startCenter: glow, startRadius: 0, endCenter: glow, endRadius: 610, options: [])
-    // A translucent sweep of reflected light across the lower-right corner.
-    let reflection = CGMutablePath()
-    reflection.move(to: CGPoint(x: -450, y: -280))
-    reflection.addCurve(to: CGPoint(x: 450, y: 230), control1: CGPoint(x: 15, y: -223),
-                        control2: CGPoint(x: 117, y: 104))
-    reflection.addLine(to: CGPoint(x: 450, y: -450))
-    reflection.addLine(to: CGPoint(x: -450, y: -450))
-    reflection.closeSubpath()
-    wash(reflection, [color(0xc7ffff, 0.26), color(0x35caff, 0)],
-         from: CGPoint(x: 150, y: 110), to: CGPoint(x: 280, y: -280))
-    let edge = tile.copy(strokingWithWidth: 14, lineCap: .round, lineJoin: .round, miterLimit: 1)
-    wash(edge, [color(0xffffff, 0.55), color(0xd6eeff, 0.14), color(0x1b309d, 0.32)],
-         from: CGPoint(x: -70, y: 410), to: CGPoint(x: 70, y: -410))
+    shadow(-6, 18, color(0x1b2a8a, 0.28))
+    ctx.addPath(viewfinder(compact: pixels <= 32))
+    ctx.setFillColor(color(0xffffff))
+    ctx.fillPath(using: .evenOdd)
     ctx.restoreGState()
-
-    let mark = viewfinder(compact: pixels <= 32)
-    ctx.saveGState()
-    shadow(-10, 16, color(0x191378, 0.48))
-    ctx.translateBy(x: 0, y: -5)
-    ctx.addPath(mark)
-    ctx.setFillColor(color(0xbfd6ff))
-    ctx.fillPath()
-    ctx.restoreGState()
-    wash(mark, [color(0xffffff), color(0xffffff), color(0xe6f6ff)],
-         from: CGPoint(x: 0, y: 280), to: CGPoint(x: 0, y: -280))
     return ctx.makeImage()!
 }
 

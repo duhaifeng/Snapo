@@ -35,16 +35,23 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, area: Rect) {
         let want = app.player.timeline.source_time(app.player.time);
         let stale = FRAME.lock().ok().and_then(|g| g.as_ref().map(|f| (f.0 - want).abs() > 0.08)).unwrap_or(true);
         if stale && !BUSY.swap(true, Ordering::Relaxed) {
+            let wake = ui.ctx().clone();
             std::thread::spawn(move || {
+                let mut ready = false;
                 let png = std::env::temp_dir().join("snapo-play.png");
                 if crate::capture::media::frame(&path, want, &png).is_ok() {
                     if let Ok(image) = image::open(&png) {
                         if let Ok(mut slot) = FRAME.lock() {
                             *slot = Some((want, Arc::new(image.to_rgba8())));
+                            ready = true;
                         }
                     }
                 }
                 BUSY.store(false, Ordering::Relaxed);
+                // An idle window sleeps until something new can be shown.
+                if ready {
+                    wake.request_repaint();
+                }
             });
         }
     }
@@ -86,11 +93,11 @@ fn transport_bar(app: &mut App, ui: &mut egui::Ui, bar: Rect) {
         app.player.playing = !app.player.playing;
     }
     x += ui::CTRL_H + ui::S8;
-    if tool(ui, Pos2::new(x, y), Icon::Arrow, "Previous frame") {
+    if tool(ui, Pos2::new(x, y), Icon::PreviousFrame, "Previous frame") {
         step(app, -1.0);
     }
     x += ui::CTRL_H + ui::S8;
-    if tool(ui, Pos2::new(x, y), Icon::Chevron, "Next frame") {
+    if tool(ui, Pos2::new(x, y), Icon::NextFrame, "Next frame") {
         step(app, 1.0);
     }
     x += ui::CTRL_H + ui::S12;
@@ -109,7 +116,7 @@ fn transport_bar(app: &mut App, ui: &mut egui::Ui, bar: Rect) {
         }
         x += 36.0 + ui::S8;
     }
-    if tool(ui, Pos2::new(x, y), Icon::Speaker, if app.player.muted { "Unmute" } else { "Mute" }) {
+    if tool(ui, Pos2::new(x, y), if app.player.muted { Icon::SpeakerOff } else { Icon::Speaker }, if app.player.muted { "Unmute" } else { "Mute" }) {
         app.player.muted = !app.player.muted;
     }
     x += ui::CTRL_H + ui::S8;
@@ -124,9 +131,9 @@ fn transport_bar(app: &mut App, ui: &mut egui::Ui, bar: Rect) {
     if text_button(ui, Pos2::new(x, y), "Export GIF") {
         export_gif(app);
     }
-    let state = EXPORT.load(Ordering::Relaxed);
-    if state != 0 {
-        ui.ctx().request_repaint();
+    // 1 is a running export. A finished one (2) has nothing left to animate.
+    if EXPORT.load(Ordering::Relaxed) == 1 {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
     }
     let note = EXPORT_NOTE.lock().map(|g| g.clone()).unwrap_or_default();
     if !note.is_empty() {

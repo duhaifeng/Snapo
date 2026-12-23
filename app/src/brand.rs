@@ -1,6 +1,6 @@
 //! The Snapo mark: a viewfinder with a camera inside, on a violet-to-cyan
 //! tile. The compact UI mark matches `assets/snapo.svg` on Linux.
-//! macOS uses the shaded, inset artwork from `dock.swift`.
+//! macOS uses the inset artwork from `dock.swift`, with the same geometry.
 
 use tiny_skia::{
     Color, FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Paint, PathBuilder, Pixmap, Point, SpreadMode,
@@ -11,6 +11,7 @@ pub const NAME: &str = "Snapo";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const BRAND_A: [u8; 3] = [124, 92, 255];
 pub const BRAND_B: [u8; 3] = [34, 195, 238];
+const BRAND_MID: [u8; 3] = [75, 123, 250];
 
 const UNIT: f32 = 1024.0;
 
@@ -27,10 +28,11 @@ pub fn render(px: u32) -> Pixmap {
     let mut paint = Paint::default();
     paint.anti_alias = true;
     paint.shader = LinearGradient::new(
-        Point::from_xy(0.0, 0.0),
-        Point::from_xy(UNIT, UNIT),
+        Point::from_xy(137.0, 0.0),
+        Point::from_xy(887.0, UNIT),
         vec![
             GradientStop::new(0.0, rgb(BRAND_A)),
+            GradientStop::new(0.5, rgb(BRAND_MID)),
             GradientStop::new(1.0, rgb(BRAND_B)),
         ],
         SpreadMode::Pad,
@@ -42,7 +44,8 @@ pub fn render(px: u32) -> Pixmap {
     let mut white = Paint::default();
     white.anti_alias = true;
     white.set_color_rgba8(255, 255, 255, 255);
-    draw_mark(&mut pixmap, &white, 64.0, 0.0, t);
+    // The Dock tile is 820 wide. This one fills the canvas, so the mark grows with it.
+    draw_mark(&mut pixmap, &white, 46.0, about_centre(t, UNIT / 820.0));
     pixmap
 }
 
@@ -58,47 +61,63 @@ fn menu_glyph(px: u32, ink: [u8; 3]) -> Pixmap {
     let mut pixmap = Pixmap::new(px, px).expect("a non-empty icon");
     // The viewfinder sits inside the 1024 mark. Scale it up so an 18-point
     // status icon has the same weight as the other menu-bar symbols.
-    let span = 648.0;
-    let fit = 0.88 * UNIT / span;
-    let c = UNIT * 0.5;
+    let stroke = 66.0;
+    let fit = 0.88 * UNIT / (504.0 + stroke);
     let s = px as f32 / UNIT;
-    let t = Transform::identity()
-        .pre_scale(s, s)
-        .pre_translate(c, c)
-        .pre_scale(fit, fit)
-        .pre_translate(-c, -c);
+    let t = about_centre(Transform::from_scale(s, s), fit);
     let mut paint = Paint::default();
     paint.anti_alias = true;
     paint.set_color_rgba8(ink[0], ink[1], ink[2], 255);
-    // A real arc, not a round line-join. The join is only half a stroke wide,
-    // so at 18 points the corner still reads as a right angle.
-    draw_mark(&mut pixmap, &paint, 80.0, 154.0, t);
+    draw_mark(&mut pixmap, &paint, stroke, t);
     pixmap
 }
 
-fn draw_mark(pixmap: &mut Pixmap, paint: &Paint, stroke_width: f32, corner_radius: f32, t: Transform) {
+/// Scale by `k` around the middle of the 1024 square, then apply `t`.
+fn about_centre(t: Transform, k: f32) -> Transform {
+    let c = UNIT * 0.5;
+    t.pre_translate(c, c).pre_scale(k, k).pre_translate(-c, -c)
+}
+
+fn draw_mark(pixmap: &mut Pixmap, paint: &Paint, stroke_width: f32, t: Transform) {
     let mut corners = PathBuilder::new();
     for (a, b, c) in [
-        ((232.0, 400.0), (232.0, 232.0), (400.0, 232.0)),
-        ((624.0, 232.0), (792.0, 232.0), (792.0, 400.0)),
-        ((792.0, 624.0), (792.0, 792.0), (624.0, 792.0)),
-        ((400.0, 792.0), (232.0, 792.0), (232.0, 624.0)),
+        ((260.0, 400.0), (260.0, 260.0), (400.0, 260.0)),
+        ((624.0, 260.0), (764.0, 260.0), (764.0, 400.0)),
+        ((764.0, 624.0), (764.0, 764.0), (624.0, 764.0)),
+        ((400.0, 764.0), (260.0, 764.0), (260.0, 624.0)),
     ] {
-        rounded_corner(&mut corners, a, b, c, corner_radius);
+        corners.move_to(a.0, a.1);
+        round_vertex(&mut corners, a, b, c, 112.0);
+        corners.line_to(c.0, c.1);
     }
     let corners = corners.finish().expect("corner path");
     let stroke = Stroke { width: stroke_width, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Stroke::default() };
     pixmap.stroke_path(&corners, paint, &stroke, t, None);
 
-    // Body and hump wind clockwise, the lens ring counter-clockwise, so the
-    // lens is a hole and the inner dot is filled again.
+    // Body and hump are one outline, so the hump cannot cut into the lens.
+    // Even-odd leaves the lens ring open and fills the inner dot again.
+    let outline = [
+        (352.0, 430.0, 50.0),
+        (412.0, 430.0, 18.0),
+        (444.0, 384.0, 26.0),
+        (580.0, 384.0, 26.0),
+        (612.0, 430.0, 18.0),
+        (672.0, 430.0, 50.0),
+        (672.0, 634.0, 50.0),
+        (352.0, 634.0, 50.0),
+    ];
     let mut camera = PathBuilder::new();
-    rounded_rect(&mut camera, 342.0, 440.0, 682.0, 620.0, 40.0);
-    rounded_rect(&mut camera, 426.0, 396.0, 598.0, 470.0, 24.0);
-    circle(&mut camera, 512.0, 530.0, 62.0, false);
-    circle(&mut camera, 512.0, 530.0, 34.0, true);
+    camera.move_to(352.0, 532.0);
+    for (i, &(x, y, r)) in outline.iter().enumerate() {
+        let from = outline[(i + outline.len() - 1) % outline.len()];
+        let to = outline[(i + 1) % outline.len()];
+        round_vertex(&mut camera, (from.0, from.1), (x, y), (to.0, to.1), r);
+    }
+    camera.close();
+    camera.push_circle(512.0, 532.0, 68.0);
+    camera.push_circle(512.0, 532.0, 38.0);
     let camera = camera.finish().expect("camera path");
-    pixmap.fill_path(&camera, paint, FillRule::Winding, t, None);
+    pixmap.fill_path(&camera, paint, FillRule::EvenOdd, t, None);
 }
 
 pub fn app_icon() -> egui::IconData {
@@ -208,47 +227,18 @@ fn rounded_rect(pb: &mut PathBuilder, l: f32, t: f32, rt: f32, b: f32, r: f32) {
     pb.close();
 }
 
-/// One viewfinder bracket. `b` is the outer corner, `a` and `c` the arm ends.
-/// `radius` 0 keeps the right angle used by the dock mark.
-fn rounded_corner(pb: &mut PathBuilder, a: (f32, f32), b: (f32, f32), c: (f32, f32), radius: f32) {
+/// Continue the path from `a` towards `c`, turning at `b` on an arc of `radius`.
+fn round_vertex(pb: &mut PathBuilder, a: (f32, f32), b: (f32, f32), c: (f32, f32), radius: f32) {
     let (abx, aby) = (a.0 - b.0, a.1 - b.1);
     let (cbx, cby) = (c.0 - b.0, c.1 - b.1);
-    let ab_len = (abx * abx + aby * aby).sqrt();
-    let cb_len = (cbx * cbx + cby * cby).sqrt();
-    let radius = radius.min(ab_len * 0.92).min(cb_len * 0.92);
-    if radius < 1.0 {
-        pb.move_to(a.0, a.1);
-        pb.line_to(b.0, b.1);
-        pb.line_to(c.0, c.1);
-        return;
-    }
-    let (ux, uy) = (abx / ab_len, aby / ab_len);
-    let (vx, vy) = (cbx / cb_len, cby / cb_len);
-    let p1 = (b.0 + ux * radius, b.1 + uy * radius);
-    let p2 = (b.0 + vx * radius, b.1 + vy * radius);
-    let k = 0.552_284_8 * radius;
-    pb.move_to(a.0, a.1);
-    pb.line_to(p1.0, p1.1);
-    pb.cubic_to(p1.0 - ux * k, p1.1 - uy * k, p2.0 - vx * k, p2.1 - vy * k, p2.0, p2.1);
-    pb.line_to(c.0, c.1);
-}
-
-/// A circle as four cubics. `clockwise` is as seen on screen (y down).
-fn circle(pb: &mut PathBuilder, cx: f32, cy: f32, r: f32, clockwise: bool) {
-    let k = 0.552_284_8 * r;
-    pb.move_to(cx + r, cy);
-    if clockwise {
-        pb.cubic_to(cx + r, cy + k, cx + k, cy + r, cx, cy + r);
-        pb.cubic_to(cx - k, cy + r, cx - r, cy + k, cx - r, cy);
-        pb.cubic_to(cx - r, cy - k, cx - k, cy - r, cx, cy - r);
-        pb.cubic_to(cx + k, cy - r, cx + r, cy - k, cx + r, cy);
-    } else {
-        pb.cubic_to(cx + r, cy - k, cx + k, cy - r, cx, cy - r);
-        pb.cubic_to(cx - k, cy - r, cx - r, cy - k, cx - r, cy);
-        pb.cubic_to(cx - r, cy + k, cx - k, cy + r, cx, cy + r);
-        pb.cubic_to(cx + k, cy + r, cx + r, cy + k, cx + r, cy);
-    }
-    pb.close();
+    let (ab, cb) = (abx.hypot(aby), cbx.hypot(cby));
+    let (ux, uy) = (abx / ab, aby / ab);
+    let (vx, vy) = (cbx / cb, cby / cb);
+    let turn = std::f32::consts::PI - (ux * vx + uy * vy).clamp(-1.0, 1.0).acos();
+    let d = radius * (turn / 2.0).tan();
+    let k = d - radius * 4.0 / 3.0 * (turn / 4.0).tan();
+    pb.line_to(b.0 + ux * d, b.1 + uy * d);
+    pb.cubic_to(b.0 + ux * k, b.1 + uy * k, b.0 + vx * k, b.1 + vy * k, b.0 + vx * d, b.1 + vy * d);
 }
 
 #[cfg(test)]
@@ -286,7 +276,7 @@ mod tests {
         }
         let alpha = |x: u32, y: u32| rgba[((y * side + x) * 4 + 3) as usize];
         assert_eq!(alpha(3, 3), 0, "the right-angle vertex is cut off by the arc");
-        assert!(alpha(6, 6) > 200, "the corner arc is filled");
+        assert!(alpha(5, 5) > 200, "the corner arc is filled");
     }
 
     #[test]

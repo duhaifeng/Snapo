@@ -141,10 +141,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, canvas: Rect) {
             continue;
         }
         // The text field draws the glyphs while editing. The raster would sit
-        // under it as a second, different copy. Move hides that field so the
-        // balloon can be dragged, and the letters have to stay on the balloon.
-        let typing = app.editing == Some(mark.id)
-            && !(app.tool == Tool::Move && matches!(mark.kind, MarkKind::Callout { .. }));
+        // under it as a second, different copy.
+        let typing = app.editing == Some(mark.id);
         if typing {
             match &mark.kind {
                 MarkKind::Text { .. } => continue,
@@ -330,24 +328,21 @@ fn paint_raster(painter: &egui::Painter, view: &View, ctx: &egui::Context, key: 
     );
 }
 
+/// The transparency squares, as one repeated 2×2 texture. One rectangle per square was
+/// hundreds of thousands of shapes a frame on a tall capture.
 fn checker(painter: &egui::Painter, rect: Rect, zoom: f32) {
     let cell = (10.0 * zoom).max(2.0);
-    let mut y = rect.min.y;
-    let mut row = 0;
-    while y < rect.max.y {
-        let mut x = rect.min.x;
-        let mut col = 0;
-        let y2 = (y + cell).min(rect.max.y);
-        while x < rect.max.x {
-            let x2 = (x + cell).min(rect.max.x);
-            let color = if (row + col) % 2 == 0 { ui::check_b() } else { ui::check_a() };
-            painter.rect_filled(Rect::from_min_max(Pos2::new(x, y), Pos2::new(x2, y2)), 0.0, color);
-            x += cell;
-            col += 1;
-        }
-        y += cell;
-        row += 1;
-    }
+    let ctx = painter.ctx();
+    let key = Id::unique(("snapo-checker", ui::lit()));
+    let tex = ctx.data(|d| d.get_temp::<egui::TextureHandle>(key)).unwrap_or_else(|| {
+        let (a, b) = (ui::check_a(), ui::check_b());
+        let tile = egui::ColorImage::new([2, 2], vec![b, a, a, b]);
+        let tex = ctx.load_texture("snapo-checker", tile, egui::TextureOptions::NEAREST_REPEAT);
+        ctx.data_mut(|d| d.insert_temp(key, tex.clone()));
+        tex
+    });
+    let uv = Rect::from_min_size(Pos2::ZERO, rect.size() / (cell * 2.0));
+    painter.image(tex.id(), rect, uv, Color32::WHITE);
 }
 
 include!("canvas/interact.rs");
@@ -561,12 +556,6 @@ fn inline_text(app: &mut App, ui: &mut egui::Ui, view: &View, canvas: Rect) {
     let Some(id) = app.editing else {
         return;
     };
-    // The field covers the balloon and would eat the drag. Move repositions it.
-    if app.tool == Tool::Move
-        && app.marks.iter().any(|m| m.id == id && matches!(m.kind, MarkKind::Callout { .. }))
-    {
-        return;
-    }
     let Some((rect, ink, mark_size, family, callout)) = app.marks.iter().find(|m| m.id == id).and_then(|m| {
         let ink_of = |rgba: [u8; 4]| crate::paint::with_alpha(rgba, m.style.opacity);
         match &m.kind {

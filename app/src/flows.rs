@@ -283,6 +283,52 @@ fn fill_undo_puts_the_old_pixels_back() {
 }
 
 #[test]
+fn double_click_edits_text_and_callout() {
+    let (ctx, mut app, mut clock) = fresh();
+    app.tool = Tool::Move;
+    let text_id = app.alloc_id();
+    app.marks.push(crate::model::Mark::make(
+        text_id,
+        MarkKind::Text {
+            rect: [200.0, 200.0, 240.0, 80.0],
+            text: "Hello".into(),
+        },
+        crate::model::Style::default(),
+    ));
+    click(&ctx, &mut app, &mut clock, at(220.0, 220.0));
+    assert!(app.editing.is_none(), "one click only selects a label");
+    click(&ctx, &mut app, &mut clock, at(220.0, 220.0));
+    assert_eq!(app.editing, Some(text_id), "a second click edits the label");
+    assert_eq!(app.edit_text, "Hello");
+    assert!(ctx.memory(|m| m.focused().is_some()), "the text field is on screen");
+
+    app.finish_editing();
+    // Let the double-click window close before the next one.
+    for _ in 0..8 {
+        frame_once(&ctx, &mut app, &mut clock);
+    }
+    app.tool = Tool::Move;
+    let callout_id = app.alloc_id();
+    app.marks.push(crate::model::Mark::make(
+        callout_id,
+        MarkKind::Callout {
+            rect: [180.0, 320.0, 200.0, 80.0],
+            tail: [180.0, 460.0],
+            text: "Hi".into(),
+        },
+        crate::model::Style::default(),
+    ));
+    let before = app.marks.len();
+    click(&ctx, &mut app, &mut clock, at(220.0, 350.0));
+    assert!(app.editing.is_none(), "one click does not open a balloon");
+    click(&ctx, &mut app, &mut clock, at(220.0, 350.0));
+    assert_eq!(app.marks.len(), before, "the second click does not add a mark");
+    assert_eq!(app.editing, Some(callout_id), "a second click edits the balloon");
+    assert_eq!(app.edit_text, "Hi");
+    assert!(ctx.memory(|m| m.focused().is_some()), "the balloon text field is on screen");
+}
+
+#[test]
 fn clicking_existing_text_edits_it_again() {
     let (ctx, mut app, mut clock) = fresh();
     app.tool = Tool::Text;
@@ -1172,4 +1218,140 @@ fn move_tool_drags_a_callout_body() {
     };
     assert!(sized[2] > rect[2] + 20.0, "the corner handle still changes the width, {rect:?} -> {sized:?}");
     assert!(sized[3] > rect[3] + 10.0, "the corner handle still changes the height, {rect:?} -> {sized:?}");
+}
+
+#[test]
+fn eraser_click_removes_the_control_under_the_pointer() {
+    let (ctx, mut app, mut clock) = fresh();
+    app.tool = Tool::Eraser;
+    let shape = |id, a: [f32; 2], b: [f32; 2]| {
+        crate::model::Mark::make(
+            id,
+            MarkKind::Shape {
+                kind: ShapeKind::Rect,
+                a,
+                b,
+                points: Vec::new(),
+            },
+            crate::model::Style::default(),
+        )
+    };
+    app.marks.push(shape(1, [80.0, 60.0], [220.0, 180.0]));
+    app.marks.push(shape(2, [400.0, 60.0], [520.0, 180.0]));
+    app.selected = vec![1];
+    click(&ctx, &mut app, &mut clock, at(150.0, 120.0));
+    assert!(app.marks.iter().all(|m| m.id != 1), "a click erases the control under the pointer");
+    assert!(app.marks.iter().any(|m| m.id == 2), "a click leaves the other control");
+    drag(&ctx, &mut app, &mut clock, at(360.0, 120.0), at(560.0, 120.0));
+    assert!(app.marks.is_empty(), "a swipe across a control erases it");
+}
+
+/// One pass of the real window (`logic` then `ui`), with what the system reports about it.
+fn window_pass(ctx: &Context, app: &mut App, clock: &mut f64, corner: Option<Pos2>) -> egui::FullOutput {
+    *clock += 0.05;
+    let mut input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1165.0, 699.0))),
+        time: Some(*clock),
+        ..Default::default()
+    };
+    let info = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+    info.title = Some(format!("{} — {}", app.doc_name, crate::brand::NAME));
+    info.outer_rect = corner.map(|p| egui::Rect::from_min_size(p, Vec2::new(1165.0, 699.0)));
+    let mut frame = eframe::Frame::_new_kittest();
+    let mut output = ctx.run_ui(input, |ui| {
+        eframe::App::logic(app, ui.ctx(), &mut frame);
+        eframe::App::ui(app, ui, &mut frame);
+    });
+    output.textures_delta.clear();
+    output
+}
+
+fn root_commands(output: &egui::FullOutput) -> &[egui::ViewportCommand] {
+    &output.viewport_output[&egui::ViewportId::ROOT].commands
+}
+
+#[test]
+fn an_idle_editor_stops_repainting() {
+    let (ctx, mut app, mut clock) = fresh();
+    app.frames = 100;
+    app.image_gen = 2;
+    let mut delay = std::time::Duration::ZERO;
+    for _ in 0..20 {
+        let output = window_pass(&ctx, &mut app, &mut clock, Some(Pos2::new(200.0, 100.0)));
+        delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+    }
+    assert!(delay >= std::time::Duration::from_millis(100), "an idle window must sleep, next frame in {delay:?}");
+}
+
+#[test]
+fn a_tall_picture_does_not_flood_the_painter() {
+    let (ctx, mut app, mut clock) = fresh();
+    app.frames = 100;
+    app.image = std::sync::Arc::new(image::RgbaImage::new(1618, 26993));
+    app.note_image();
+    app.fit_pending = true;
+    let output = window_pass(&ctx, &mut app, &mut clock, None);
+    let begun = std::time::Instant::now();
+    let shapes = output.shapes.len();
+    let _ = ctx.tessellate(output.shapes, 2.0);
+    println!("shapes={shapes} tessellate={:?}", begun.elapsed());
+    assert!(shapes < 5_000, "{shapes} shapes in one frame");
+}
+
+#[test]
+fn a_second_capture_still_brings_the_editor_home() {
+    let (ctx, mut app, mut clock) = fresh();
+    app.frames = 100;
+    app.persist = true;
+    app.library.dir = std::env::temp_dir().join(format!("snapo-home-{}", std::process::id()));
+    let home = Pos2::new(200.0, 100.0);
+    let parked = Pos2::new(-12000.0, -12000.0);
+    app.begin_capture();
+    window_pass(&ctx, &mut app, &mut clock, Some(home));
+    // The shortcut is pressed again while the editor waits off the screen.
+    app.begin_capture();
+    app.shoot_wait = 1_000;
+    window_pass(&ctx, &mut app, &mut clock, Some(parked));
+    app.arm_capture = false;
+    let output = window_pass(&ctx, &mut app, &mut clock, Some(parked));
+    let back = root_commands(&output).iter().any(|c| *c == egui::ViewportCommand::OuterPosition(home));
+    assert!(back, "the editor stays off the screen: {:?}", root_commands(&output));
+}
+
+#[test]
+fn a_capture_from_the_dock_brings_the_editor_home() {
+    let (ctx, mut app, mut clock) = fresh();
+    app.frames = 100;
+    app.persist = true;
+    app.library.dir = std::env::temp_dir().join(format!("snapo-dock-{}", std::process::id()));
+    app.begin_capture();
+    // A minimized window reports no position.
+    let output = window_pass(&ctx, &mut app, &mut clock, None);
+    assert!(root_commands(&output).contains(&egui::ViewportCommand::Minimized(false)), "the window leaves the Dock");
+    app.arm_capture = false;
+    let output = window_pass(&ctx, &mut app, &mut clock, Some(Pos2::new(-12000.0, -12000.0)));
+    let back = root_commands(&output).iter().any(|c| matches!(c, egui::ViewportCommand::OuterPosition(p) if p.x >= 0.0 && p.y >= 0.0));
+    assert!(back, "the editor stays off the screen: {:?}", root_commands(&output));
+}
+
+#[test]
+fn a_file_dialog_does_not_block_the_window() {
+    let (ctx, mut app, mut clock) = fresh();
+    app.frames = 100;
+    let path = std::env::temp_dir().join(format!("snapo-export-{}.png", std::process::id()));
+    let (answer, wait) = std::sync::mpsc::channel();
+    let flat = app.flat();
+    app.open_picker(crate::state::PickFor::Export(flat, false), move || wait.recv().ok());
+    window_pass(&ctx, &mut app, &mut clock, None);
+    assert!(app.picker.is_some(), "the window keeps drawing while the dialog is open");
+    answer.send(path.clone()).unwrap();
+    for _ in 0..200 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        window_pass(&ctx, &mut app, &mut clock, None);
+        if app.picker.is_none() {
+            break;
+        }
+    }
+    assert!(path.is_file(), "the answer still exports the picture");
+    let _ = std::fs::remove_file(&path);
 }

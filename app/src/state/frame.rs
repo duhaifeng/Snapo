@@ -46,6 +46,14 @@ impl eframe::App for App {
         // Runs even when the window is hidden or another app is in front.
         crate::menu_bar::poll(self, ctx);
         self.poll_window_pick(ctx);
+        // state::doc::poll_picker — the answer of an open file dialog.
+        self.poll_picker(ctx);
+        // `ui` is skipped while the window is covered, minimized or parked off the screen, but a
+        // capture is started and the editor is brought back there (tick_armed_capture). Asking
+        // from here, which always runs, means one missed frame cannot strand the window.
+        if self.arm_capture || self.overlay.open || self.editor_hidden {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -55,7 +63,11 @@ impl eframe::App for App {
             ctx.request_repaint();
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
         }
-        ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{} — {}", self.doc_name, crate::brand::NAME)));
+        // Every viewport command asks for another frame, so an unchanged title is not sent again.
+        let title = format!("{} — {}", self.doc_name, crate::brand::NAME);
+        if ctx.input(|i| i.viewport().title.as_deref() != Some(title.as_str())) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+        }
         if self.frames == 2 {
             ctx.enable_accesskit();
             wake_control_names();
@@ -87,11 +99,6 @@ impl eframe::App for App {
             || self.editor_hidden
         {
             ctx.request_repaint();
-        }
-        // The editor waits off-screen until a frame brings it back (tick_armed_capture).
-        // A hidden window gets no redraw otherwise, so it would never return after a shot.
-        if self.editor_hidden {
-            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
         }
         self.ensure_scroll_session(&ctx);
         self.tick_jobs(now);

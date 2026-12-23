@@ -357,11 +357,23 @@ impl App {
             return;
         }
         if !self.editor_hidden {
-            self.editor_home = ctx.input(|i| i.viewport().outer_rect).map(|r| r.min);
+            let corner = ctx.input(|i| i.viewport().outer_rect).map(|r| r.min);
+            // A capture can start again while the editor is still parked. The first home stays,
+            // or the parking spot itself would be remembered and the editor would never return.
+            // A minimized window reports no position, so it comes back near the top left.
+            // Wayland never reports one and never moves the window (ui::windows_can_move).
+            let docked = corner.is_none() && crate::ui::windows_can_move();
+            if self.editor_home.is_none() && (corner.is_some() || docked) {
+                self.editor_home = Some(corner.filter(|p| p.x > -10000.0).unwrap_or(egui::pos2(120.0, 80.0)));
+            }
             ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(-12000.0, -12000.0)));
+            // A window in the Dock cannot take focus, and the capture layers would crawl behind it.
+            if docked {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            }
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
-            // Milliseconds the window gets to leave the screen before the picture is taken.
-            self.shoot_wait = 90;
+            // Milliseconds the window gets to leave the screen (or the Dock) before the picture is taken.
+            self.shoot_wait = if docked { 400 } else { 90 };
             self.editor_hidden = true;
             // An off-screen window stops redrawing, so a short burst of wakes
             // finishes the wait and takes the picture. It does not keep running.

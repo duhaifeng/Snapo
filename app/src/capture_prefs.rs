@@ -113,6 +113,10 @@ impl CapturePrefs {
     }
 
     pub fn save(&self) {
+        // Tests must not overwrite the preferences of the person running them.
+        if cfg!(test) {
+            return;
+        }
         let path = library::data_dir().join("capture.json");
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);

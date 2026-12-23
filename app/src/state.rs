@@ -34,6 +34,7 @@ pub enum Drag {
     Marquee { origin: [f32; 2] },
     Pan { origin: Pos2, pan: Vec2 },
     Pen,
+    Eraser { last: [f32; 2] },
 }
 
 pub struct Overlay {
@@ -228,6 +229,14 @@ pub struct App {
     pub settings_tab: u8,
     /// Asked after the save folder changes, while old records are still in place.
     pub save_move: Option<SaveMove>,
+    /// A system file dialog that is open, and what its answer is for.
+    pub picker: Option<(PickFor, std::sync::mpsc::Receiver<Option<PathBuf>>)>,
+}
+
+pub enum PickFor {
+    SaveDir,
+    /// The flattened picture as it was when the dialog opened, and whether it becomes a JPEG.
+    Export(RgbaImage, bool),
 }
 
 enum SaveMoveNote {
@@ -359,6 +368,7 @@ impl App {
             accent: 0,
             settings_tab: 0,
             save_move: None,
+            picker: None,
         };
         if screenshot.is_some() {
             app.current_id = "current".into();
@@ -723,6 +733,7 @@ impl App {
             accent: 0,
             settings_tab: 0,
             save_move: None,
+            picker: None,
         }
     }
 
@@ -755,7 +766,9 @@ impl App {
     /// Timers, the caret and a capture that is waiting to shoot all live here,
     /// because this is the function the real window and the harness both call.
     pub fn tick_live(&mut self, ctx: &egui::Context) {
-        let dt = ctx.input(|i| i.stable_dt) as f32;
+        // Real time since the last frame. `stable_dt` assumes 1/60 s after a sleep, which would
+        // keep a message up many times too long now that an idle window sleeps.
+        let dt = ctx.input(|i| i.unstable_dt).min(0.25);
         if self.toast_left > 0.0 {
             self.toast_left = (self.toast_left - dt).max(0.0);
             if self.toast_left <= 0.0 {

@@ -7,8 +7,17 @@ use crate::capture::screen::DisplayGrab;
 use crate::model::{norm_rect, CaptureMode};
 use crate::state::{App, Overlay, OverlayDone};
 
+/// The capture layers were on screen in the last frame.
+static SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
-    if !app.overlay.open || app.screenshot.is_some() {
+    let open = app.overlay.open && app.screenshot.is_none();
+    let shown = SHOWN.swap(open, std::sync::atomic::Ordering::Relaxed);
+    if !open {
+        // Closing is a command, and every command asks for another frame. Send it once.
+        if !shown {
+            return;
+        }
         for index in 0..4 {
             ui.ctx().send_viewport_cmd_to(
                 ViewportId::from_hash_of(("snapo-overlay", index as u32)),
@@ -33,7 +42,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 FontId::proportional(14.0),
                 Color32::WHITE,
             );
-            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            // The editor waits off the screen behind this note, so a click dismisses it too.
+            if ui.input(|i| i.key_pressed(egui::Key::Escape) || i.pointer.any_click()) {
                 overlay.open = false;
             }
         });

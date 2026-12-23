@@ -1,10 +1,10 @@
-//! Type and Phosphor icons. Glyphs are snapped to physical pixels.
+//! Type and Lucide icons. Glyphs are snapped to physical pixels.
 
 use std::sync::Arc;
 
 use egui::{Align2, Color32, FontFamily, FontId, Pos2, Rect};
 
-use crate::model::Tool;
+use crate::model::{StampKind, Tool};
 use crate::ui::{ICON_LG, ICON_SM};
 
 pub fn install(ctx: &egui::Context) {
@@ -36,15 +36,8 @@ pub fn install(ctx: &egui::Context) {
             }
         }
     }
-    let faces: &[(&str, &[u8])] = &[
-        ("phosphor", include_bytes!("../../assets/fonts/Phosphor.ttf")),
-        ("phosphor-bold", include_bytes!("../../assets/fonts/Phosphor-Bold.ttf")),
-        ("phosphor-fill", include_bytes!("../../assets/fonts/Phosphor-Fill.ttf")),
-    ];
-    for (name, bytes) in faces {
-        fonts.font_data.insert((*name).to_owned(), Arc::new(egui::FontData::from_static(bytes)));
-        fonts.families.insert(FontFamily::Name((*name).into()), vec![(*name).to_owned()]);
-    }
+    fonts.font_data.insert("lucide".into(), Arc::new(egui::FontData::from_static(include_bytes!("../../assets/fonts/Lucide.ttf"))));
+    fonts.families.insert(FontFamily::Name("lucide".into()), vec!["lucide".to_owned()]);
     ctx.set_fonts(fonts);
 }
 
@@ -108,7 +101,19 @@ pub enum Icon {
     Trash,
     Mic,
     Speaker,
+    SpeakerOff,
     Close,
+    Check,
+    CheckCircle,
+    PreviousFrame,
+    NextFrame,
+    Region,
+    Window,
+    Scroll,
+    Heart,
+    Notice,
+    Pin,
+    Flag,
 }
 
 impl Icon {
@@ -136,76 +141,97 @@ impl Icon {
         }
     }
 
-    /// Private-use codepoint in the Phosphor font, and whether the toolbar fill face is used.
-    pub fn glyph(self) -> (char, bool) {
-        let fill = |ch: char| (ch, true);
-        let line = |ch: char| (ch, false);
+    pub fn for_stamp(kind: StampKind) -> Self {
+        match kind {
+            StampKind::Check => Icon::Check,
+            StampKind::Cross => Icon::Close,
+            StampKind::Star => Icon::Favorites,
+            StampKind::Heart => Icon::Heart,
+            StampKind::Bang => Icon::Notice,
+            StampKind::Question => Icon::Help,
+            StampKind::Pin => Icon::Pin,
+            StampKind::Flag => Icon::Flag,
+        }
+    }
+
+    /// Private-use codepoint in the Lucide font.
+    pub fn glyph(self) -> char {
         match self {
-            Icon::Editor => line('\u{e3b4}'),
-            Icon::Library => line('\u{e464}'),
-            Icon::Capture => line('\u{e3ee}'),
-            Icon::Create => line('\u{e3d6}'),
-            Icon::Favorites => line('\u{e46a}'),
-            Icon::Arrow => line('\u{e090}'),
-            Icon::Text => line('\u{e6ee}'),
-            Icon::Callout => line('\u{e178}'),
-            Icon::Shape => line('\u{e45e}'),
-            Icon::Stamp => line('\u{ea48}'),
-            Icon::Fill => line('\u{e392}'),
-            Icon::Move => line('\u{e1dc}'),
-            Icon::Selection => line('\u{e69a}'),
-            Icon::Blur => line('\u{e210}'),
-            Icon::More => line('\u{e1fe}'),
-            Icon::Step => fill('\u{e36a}'),
-            Icon::Magnify => fill('\u{e310}'),
-            Icon::Spotlight => line('\u{e246}'),
-            Icon::Marker => fill('\u{e632}'),
-            Icon::Pen => fill('\u{e3ac}'),
-            Icon::Eraser => fill('\u{e21e}'),
-            Icon::Crop => fill('\u{e1d4}'),
-            Icon::CutOut => fill('\u{eae0}'),
-            Icon::Pixelate => fill('\u{e296}'),
-            Icon::Copy => line('\u{e1ca}'),
-            Icon::Export => line('\u{eaf0}'),
-            Icon::Help => line('\u{e3e8}'),
-            Icon::Gear => line('\u{e270}'),
-            Icon::GearSix => line('\u{e272}'),
-            Icon::Sliders => line('\u{e432}'),
-            Icon::Tag => line('\u{e478}'),
-            Icon::Recent => line('\u{e1a0}'),
-            Icon::Effects => line('\u{e6a2}'),
-            Icon::Zoom => line('\u{e30c}'),
-            Icon::Chevron => line('\u{e136}'),
-            Icon::Reset => line('\u{e038}'),
-            Icon::Camera => line('\u{e10e}'),
-            Icon::Video => line('\u{e4da}'),
-            Icon::Pencil => line('\u{e3b4}'),
-            Icon::ArrowUp => line('\u{e08e}'),
-            Icon::Command => line('\u{e1c4}'),
-            Icon::Pause => line('\u{e39e}'),
-            Icon::Play => line('\u{e3d0}'),
-            Icon::Stop => line('\u{e46c}'),
-            Icon::Trash => line('\u{e4a6}'),
-            Icon::Mic => line('\u{e326}'),
-            Icon::Speaker => line('\u{e44a}'),
-            Icon::Close => line('\u{e4f6}'),
+            Icon::Editor => '\u{e1f9}',
+            Icon::Library => '\u{e0ff}',
+            Icon::Capture => '\u{e0ac}',
+            Icon::Create => '\u{e081}',
+            Icon::Favorites => '\u{e176}',
+            Icon::Arrow => '\u{e04d}',
+            Icon::Text => '\u{e198}',
+            Icon::Callout => '\u{e575}',
+            Icon::Shape => '\u{e167}',
+            Icon::Stamp => '\u{e3bb}',
+            Icon::Fill => '\u{e2e6}',
+            Icon::Move => '\u{e1c3}',
+            Icon::Selection => '\u{e1cb}',
+            Icon::Blur => '\u{e0b4}',
+            Icon::More => '\u{e0b6}',
+            Icon::Step => '\u{e1d1}',
+            Icon::Magnify => '\u{e1b6}',
+            Icon::Spotlight => '\u{e682}',
+            Icon::Marker => '\u{e0f4}',
+            Icon::Pen => '\u{e12f}',
+            Icon::Eraser => '\u{e28f}',
+            Icon::Crop => '\u{e0ab}',
+            Icon::CutOut => '\u{e14e}',
+            Icon::Pixelate => '\u{e0e9}',
+            Icon::Copy => '\u{e09e}',
+            Icon::Export => '\u{e155}',
+            Icon::Help => '\u{e082}',
+            Icon::Gear => '\u{e154}',
+            Icon::GearSix => '\u{e154}',
+            Icon::Sliders => '\u{e29a}',
+            Icon::Tag => '\u{e17f}',
+            Icon::Recent => '\u{e1f5}',
+            Icon::Effects => '\u{e412}',
+            Icon::Zoom => '\u{e151}',
+            Icon::Chevron => '\u{e06d}',
+            Icon::Reset => '\u{e148}',
+            Icon::Camera => '\u{e064}',
+            Icon::Video => '\u{e1a5}',
+            Icon::Pencil => '\u{e1f9}',
+            Icon::ArrowUp => '\u{e04a}',
+            Icon::Command => '\u{e09a}',
+            Icon::Pause => '\u{e12e}',
+            Icon::Play => '\u{e13c}',
+            Icon::Stop => '\u{e167}',
+            Icon::Trash => '\u{e18e}',
+            Icon::Mic => '\u{e118}',
+            Icon::Speaker => '\u{e1ab}',
+            Icon::SpeakerOff => '\u{e1ac}',
+            Icon::Close => '\u{e1b2}',
+            Icon::Check => '\u{e06c}',
+            Icon::CheckCircle => '\u{e226}',
+            Icon::PreviousFrame => '\u{e3e9}',
+            Icon::NextFrame => '\u{e3ea}',
+            Icon::Region => '\u{e257}',
+            Icon::Window => '\u{e426}',
+            Icon::Scroll => '\u{e1c7}',
+            Icon::Heart => '\u{e0f2}',
+            Icon::Notice => '\u{e077}',
+            Icon::Pin => '\u{e111}',
+            Icon::Flag => '\u{e0d1}',
         }
     }
 }
 
 pub fn paint(p: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
-    let (ch, fill) = icon.glyph();
     let ppp = p.ctx().pixels_per_point().max(1.0);
     let wanted = rect.height().clamp(12.0, ICON_LG).min(if rect.height() > ICON_SM { ICON_LG } else { ICON_SM });
     let size = (wanted * ppp).round() / ppp;
     let c = rect.center();
     let at = Pos2::new((c.x * ppp).round() / ppp, (c.y * ppp).round() / ppp);
-    let face = if fill { "phosphor-fill" } else { "phosphor" };
     p.text(
         at,
         Align2::CENTER_CENTER,
-        ch.to_string(),
-        FontId::new(size, FontFamily::Name(face.into())),
+        icon.glyph().to_string(),
+        FontId::new(size, FontFamily::Name("lucide".into())),
         color,
     );
 }
@@ -229,7 +255,7 @@ mod tests {
         ];
         let mut seen = std::collections::HashSet::new();
         for tool in tools {
-            let (ch, _) = Icon::for_tool(tool).glyph();
+            let ch = Icon::for_tool(tool).glyph();
             assert!(ch as u32 >= 0xE000, "glyph lives in the private-use area");
             assert!(seen.insert(ch), "two tools share a glyph");
         }
@@ -238,8 +264,7 @@ mod tests {
     #[test]
     fn every_icon_glyph_exists_in_the_bundled_font() {
         use ab_glyph::{Font, FontVec};
-        let regular = FontVec::try_from_vec(include_bytes!("../../assets/fonts/Phosphor.ttf").to_vec()).unwrap();
-        let fill = FontVec::try_from_vec(include_bytes!("../../assets/fonts/Phosphor-Fill.ttf").to_vec()).unwrap();
+        let font = FontVec::try_from_vec(include_bytes!("../../assets/fonts/Lucide.ttf").to_vec()).unwrap();
         let icons = [
             Icon::Editor, Icon::Library, Icon::Capture, Icon::Create, Icon::Favorites,
             Icon::Arrow, Icon::Text, Icon::Callout, Icon::Shape, Icon::Stamp, Icon::Fill, Icon::Move,
@@ -248,12 +273,12 @@ mod tests {
             Icon::Export, Icon::Help, Icon::Gear, Icon::GearSix, Icon::Sliders, Icon::Tag, Icon::Recent,
             Icon::Effects, Icon::Zoom, Icon::Chevron, Icon::Reset, Icon::Camera, Icon::Video,
             Icon::Pencil, Icon::ArrowUp, Icon::Command, Icon::Pause, Icon::Play, Icon::Stop, Icon::Trash,
-            Icon::Mic, Icon::Speaker, Icon::Close,
+            Icon::Mic, Icon::Speaker, Icon::SpeakerOff, Icon::Close, Icon::Check, Icon::CheckCircle,
+            Icon::PreviousFrame, Icon::NextFrame, Icon::Region, Icon::Window, Icon::Scroll, Icon::Heart,
+            Icon::Notice, Icon::Pin, Icon::Flag,
         ];
         for icon in icons {
-            let (ch, solid) = icon.glyph();
-            let font = if solid { &fill } else { &regular };
-            assert_ne!(font.glyph_id(ch).0, 0, "{icon:?} is missing from the icon font");
+            assert_ne!(font.glyph_id(icon.glyph()).0, 0, "{icon:?} is missing from the icon font");
         }
     }
 }

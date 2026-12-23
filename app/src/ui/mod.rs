@@ -145,7 +145,6 @@ pub fn canvas() -> Color32 { surface_0() }
 pub fn header() -> Color32 { surface_1() }
 pub fn button() -> Color32 { surface_3() }
 pub fn button_hover() -> Color32 { surface_4() }
-pub fn icon_blue() -> Color32 { accent_soft() }
 pub fn label() -> Color32 { text_muted() }
 pub fn text() -> Color32 { text_body() }
 pub fn muted() -> Color32 { text_faint() }

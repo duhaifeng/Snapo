@@ -16,7 +16,7 @@ fn draw_panel(app: &mut App, ui: &mut egui::Ui, panel: Rect) {
     let row = |offset, h| Rect::from_center_size(Pos2::new(panel.center().x, y(offset)), Vec2::new(inset.width(), h));
     let title = row(26.0, 22.0);
     ax_label(&ui.interact(title, Id::unique("Tool Properties"), Sense::hover()), "Tool Properties");
-    icons::paint(p, Rect::from_center_size(title.left_center() + Vec2::new(9.0, 0.0), Vec2::splat(18.0)), Icon::Sliders, ui::label());
+    icons::paint(p, Rect::from_center_size(title.left_center() + Vec2::new(9.0, 0.0), Vec2::splat(16.0)), Icon::Sliders, ui::label());
     p.text(title.left_center() + Vec2::new(26.0, 0.0), Align2::LEFT_CENTER, "Tool Properties", ui::strong(14.0), ui::text_strong());
     p.text(Pos2::new(right, y(26.0)), Align2::RIGHT_CENTER, app.tool.label(), FontId::proportional(12.0), ui::select());
     // The shape picker sits right under the title, so everything below it moves down.
@@ -37,7 +37,7 @@ fn draw_panel(app: &mut App, ui: &mut egui::Ui, panel: Rect) {
     let [r, g, b, _] = app.style.rgba;
     p.rect_filled(Rect::from_center_size(field.left_center() + Vec2::new(15.0, 0.0), Vec2::splat(15.0)), 4.0, Color32::from_rgb(r, g, b));
     p.text(field.left_center() + Vec2::new(30.0, 0.0), Align2::LEFT_CENTER, format!("#{r:02X}{g:02X}{b:02X}"), FontId::monospace(12.0), ui::text());
-    icons::chevron(p, Rect::from_center_size(field.right_center() - Vec2::new(14.0, 0.0), Vec2::splat(13.0)), ui::label());
+    icons::chevron(p, Rect::from_center_size(field.right_center() - Vec2::new(14.0, 0.0), Vec2::splat(14.0)), ui::label());
     if hit.on_hover_text("Color, font and advanced properties").clicked() {
         if app.selected.len() == 1 {
             if let Some(mark) = app.marks.iter().find(|m| {
@@ -255,9 +255,9 @@ fn draw_status(app: &mut App, ui: &mut egui::Ui, bar: Rect) {
     let percent = Rect::from_center_size(mid - Vec2::new(62.0, 0.0), Vec2::new(90.0, 28.0));
     let zoom_r = ui.interact(percent, Id::unique("zoom"), Sense::click());
     p.rect_filled(percent, 7.0, if zoom_r.hovered() { ui::button() } else { ui::chrome() });
-    icons::search(p, Rect::from_center_size(percent.left_center() + Vec2::new(15.0, 0.0), Vec2::splat(15.0)), ui::label());
+    icons::search(p, Rect::from_center_size(percent.left_center() + Vec2::new(15.0, 0.0), Vec2::splat(14.0)), ui::label());
     p.text(percent.center(), Align2::CENTER_CENTER, format!("{:.0}%", app.zoom * 100.0), FontId::proportional(12.0), ui::text());
-    icons::chevron(p, Rect::from_center_size(percent.right_center() - Vec2::new(14.0, 0.0), Vec2::splat(12.0)), ui::label());
+    icons::chevron(p, Rect::from_center_size(percent.right_center() - Vec2::new(14.0, 0.0), Vec2::splat(14.0)), ui::label());
     ax_button(&zoom_r, &format!("{:.0}%", app.zoom * 100.0));
     if zoom_r.clicked() {
         app.open_popup(Popup::Zoom, percent);
@@ -275,7 +275,7 @@ fn draw_tray(app: &mut App, ui: &mut egui::Ui, tray: Rect) {
         ids.retain(|id| id != "current");
     }
     if ids.is_empty() {
-        icons::paint(p, Rect::from_center_size(tray.center() - Vec2::new(0.0, 13.0), Vec2::splat(22.0)), Icon::Camera, ui::muted());
+        icons::paint(p, Rect::from_center_size(tray.center() - Vec2::new(0.0, 13.0), Vec2::splat(24.0)), Icon::Camera, ui::muted());
         p.text(
             tray.center() + Vec2::new(0.0, 13.0),
             Align2::CENTER_CENTER,

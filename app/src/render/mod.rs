@@ -1,10 +1,12 @@
 //! Flatten marks onto a picture at the picture's own pixel size.
 
+pub mod stamp;
+
 use image::{ImageEncoder, RgbaImage};
 #[cfg(test)]
 use image::Rgba;
 
-use crate::model::{Mark, MarkKind, ShapeKind, StampKind};
+use crate::model::{Mark, MarkKind, ShapeKind};
 use crate::paint::{self, with_alpha};
 
 pub fn flatten(base: &RgbaImage, marks: &[Mark]) -> RgbaImage {
@@ -49,7 +51,7 @@ fn draw_mark_body(image: &mut RgbaImage, mark: &Mark) {
                 }
             }
         },
-        MarkKind::Stamp { kind, rect } => draw_stamp(image, *kind, *rect, color),
+        MarkKind::Stamp { kind, rect } => stamp::draw(image, *kind, *rect, color),
         MarkKind::Blur { .. } | MarkKind::Highlight { .. } | MarkKind::Spotlight { .. } | MarkKind::Magnify { .. } => {
             crate::fx::apply(image, &mark.kind, color);
         }
@@ -59,7 +61,7 @@ fn draw_mark_body(image: &mut RgbaImage, mark: &Mark) {
             if hole < *radius {
                 paint::disc(image, center[0], center[1], hole, [255, 255, 255, 255]);
             }
-            stamp_glyph(image, &n.to_string(), center[0], center[1], *radius, color, Some(&mark.style));
+            step_digit(image, &n.to_string(), center[0], center[1], *radius, color, &mark.style);
         }
         MarkKind::Pen { pts } => {
             for pair in pts.windows(2) {
@@ -162,20 +164,16 @@ fn stroke_ellipse(image: &mut RgbaImage, a: [f32; 2], b: [f32; 2], color: [u8; 4
     }
 }
 
-fn stamp_glyph(
+fn step_digit(
     image: &mut RgbaImage,
     glyph: &str,
     cx: f32,
     cy: f32,
     r: f32,
     ink: [u8; 4],
-    font: Option<&crate::model::Style>,
+    font: &crate::model::Style,
 ) {
-    let mut style = font.cloned().unwrap_or_else(|| {
-        let mut fitted = crate::model::Style::default();
-        fitted.font_size = (r * 0.9).max(10.0);
-        fitted
-    });
+    let mut style = font.clone();
     style.align = 1;
     let laid = crate::text_draw::layout(glyph, &style, (r * 2.0).max(style.font_size), ink);
     crate::text_draw::blit(
@@ -204,56 +202,6 @@ fn dash_line(image: &mut RgbaImage, ax: f32, ay: f32, bx: f32, by: f32, color: [
             width,
         );
         dist += dash + gap;
-    }
-}
-
-fn draw_stamp(image: &mut RgbaImage, kind: StampKind, rect: [f32; 4], color: [u8; 4]) {
-    let cx = rect[0] + rect[2] * 0.5;
-    let cy = rect[1] + rect[3] * 0.5;
-    let r = rect[2].min(rect[3]) * 0.42;
-    match kind {
-        StampKind::Check => {
-            paint::disc(image, cx, cy, r, color);
-            paint::line(image, cx - r * 0.45, cy, cx - r * 0.1, cy + r * 0.4, [255, 255, 255, 255], 3.0);
-            paint::line(image, cx - r * 0.1, cy + r * 0.4, cx + r * 0.5, cy - r * 0.4, [255, 255, 255, 255], 3.0);
-        }
-        StampKind::Cross => {
-            paint::disc(image, cx, cy, r, color);
-            paint::line(image, cx - r * 0.4, cy - r * 0.4, cx + r * 0.4, cy + r * 0.4, [255, 255, 255, 255], 3.0);
-            paint::line(image, cx + r * 0.4, cy - r * 0.4, cx - r * 0.4, cy + r * 0.4, [255, 255, 255, 255], 3.0);
-        }
-        StampKind::Star => {
-            paint::disc(image, cx, cy, r, color);
-            paint::triangle(image, (cx, cy - r * 0.55), (cx - r * 0.22, cy + r * 0.15), (cx + r * 0.22, cy + r * 0.15), [255, 255, 255, 255]);
-            paint::triangle(image, (cx, cy + r * 0.55), (cx - r * 0.22, cy - r * 0.1), (cx + r * 0.22, cy - r * 0.1), [255, 255, 255, 255]);
-        }
-        StampKind::Heart => {
-            paint::disc(image, cx - r * 0.28, cy - r * 0.1, r * 0.38, color);
-            paint::disc(image, cx + r * 0.28, cy - r * 0.1, r * 0.38, color);
-            paint::triangle(image, (cx - r * 0.7, cy), (cx + r * 0.7, cy), (cx, cy + r * 0.85), color);
-        }
-        StampKind::Bang => {
-            paint::disc(image, cx, cy, r, color);
-            stamp_glyph(image, "!", cx, cy, r, [255, 255, 255, 255], None);
-        }
-        StampKind::Question => {
-            paint::disc(image, cx, cy, r, color);
-            stamp_glyph(image, "?", cx, cy, r, [255, 255, 255, 255], None);
-        }
-        StampKind::Pin => {
-            paint::disc(image, cx, cy - r * 0.25, r * 0.55, color);
-            paint::triangle(image, (cx - 4.0, cy), (cx + 4.0, cy), (cx, cy + r), [color[0], color[1], color[2], 255]);
-        }
-        StampKind::Flag => {
-            paint::line(image, rect[0] + 8.0, rect[1] + 4.0, rect[0] + 8.0, rect[1] + rect[3] - 4.0, color, 3.0);
-            paint::triangle(
-                image,
-                (rect[0] + 8.0, rect[1] + 6.0),
-                (rect[0] + rect[2] - 8.0, rect[1] + rect[3] * 0.28),
-                (rect[0] + 8.0, rect[1] + rect[3] * 0.48),
-                color,
-            );
-        }
     }
 }
 

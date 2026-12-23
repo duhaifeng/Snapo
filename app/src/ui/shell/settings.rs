@@ -372,9 +372,7 @@ fn appearance_tab(app: &mut App, ui: &mut egui::Ui) {
         p.circle_filled(c, if hit.hovered() { 15.0 } else { 14.0 }, color);
         if on {
             p.circle_stroke(c, 19.0, Stroke::new(2.0, color));
-            let s = Stroke::new(2.2, Color32::WHITE);
-            p.line_segment([c + vec2(-5.0, 0.5), c + vec2(-1.5, 4.0)], s);
-            p.line_segment([c + vec2(-1.5, 4.0), c + vec2(5.5, -3.5)], s);
+            icons::paint(&p, Rect::from_center_size(c, Vec2::splat(18.0)), icons::Icon::Check, Color32::WHITE);
         }
         if hit.clicked() {
             app.pick_accent(i as u8);
@@ -458,9 +456,8 @@ fn appearance_tab(app: &mut App, ui: &mut egui::Ui) {
     p.rect_stroke(change_rect, ui::R8, Stroke::new(1.0, ui::line()), egui::StrokeKind::Inside);
     p.text(change_rect.center(), Align2::CENTER_CENTER, change, FontId::proportional(13.0), ui::text());
     if hit.clicked() && app.save_move.is_none() {
-        if let Some(dir) = crate::state::pick_folder() {
-            app.use_save_dir(dir);
-        }
+        // state::doc::ask_save_dir
+        app.ask_save_dir();
     }
 }
 

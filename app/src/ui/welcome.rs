@@ -44,7 +44,7 @@ pub fn show(app: &mut App, ui: &egui::Ui, p: &Painter, canvas: Rect) {
         }
         let center = r.center() + vec2(0.0, if hit.is_pointer_button_down_on() { 1.0 } else { 0.0 });
         let glyph = center - vec2(if primary { 48.0 } else { 24.0 }, 0.0);
-        icons::paint(p, Rect::from_center_size(glyph, Vec2::splat(19.0)), icon, ink);
+        icons::paint(p, Rect::from_center_size(glyph, Vec2::splat(18.0)), icon, ink);
         p.text(center + vec2(13.0, 0.0), Align2::CENTER_CENTER, label, ui::strong(14.0), ink);
         if hit.clicked() {
             if primary {

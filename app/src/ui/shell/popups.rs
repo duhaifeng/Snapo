@@ -57,7 +57,7 @@ fn draw_popups(app: &mut App, ui: &mut egui::Ui) {
             app.popup_rect = Some(rect);
             for (i, kind) in StampKind::ALL.into_iter().enumerate() {
                 let row = Rect::from_min_size(rect.min + Vec2::new(4.0, 4.0 + i as f32 * 28.0), Vec2::new(rect.width() - 8.0, 26.0));
-                if row_button(ui, row, kind.label(), app.stamp_kind == kind) {
+                if menu_row(ui, row, kind.label(), app.stamp_kind == kind, Some(Icon::for_stamp(kind))) {
                     app.stamp_kind = kind;
                     app.tool = Tool::Stamp;
                     app.popup = Popup::None;
@@ -95,14 +95,7 @@ fn menu(app: &mut App, ui: &mut egui::Ui, mut rect: Rect, items: &[(&str, Tool)]
     app.popup_rect = Some(rect);
     for (i, (label, tool)) in items.iter().enumerate() {
         let row = Rect::from_min_size(rect.min + Vec2::new(4.0, 4.0 + i as f32 * 28.0), Vec2::new(rect.width() - 8.0, 26.0));
-        let choose = menu_row(ui, row, label, app.tool == *tool, 32.0);
-        icons::paint(
-            ui.painter(),
-            Rect::from_center_size(Pos2::new(row.left() + 14.0, row.center().y), Vec2::splat(ui::S16)),
-            icons::Icon::for_tool(*tool),
-            if app.tool == *tool { ui::icon_blue() } else { ui::text() },
-        );
-        if choose {
+        if menu_row(ui, row, label, app.tool == *tool, Some(Icon::for_tool(*tool))) {
             app.tool = *tool;
             app.popup = Popup::None;
         }
@@ -435,17 +428,17 @@ fn window_label(shot: &crate::state::WindowShot) -> String {
 }
 
 fn shot_mode_menu(app: &mut App, ui: &mut egui::Ui, mut rect: Rect) {
-    let mut items = vec![(0u8, crate::i18n::t(crate::i18n::Key::ModeRegion))];
+    let mut items = vec![(0u8, Icon::Region, crate::i18n::t(crate::i18n::Key::ModeRegion))];
     if cfg!(target_os = "macos") {
-        items.push((1u8, crate::i18n::t(crate::i18n::Key::Window)));
-        items.push((3u8, crate::i18n::t(crate::i18n::Key::ModeScroll)));
+        items.push((1u8, Icon::Window, crate::i18n::t(crate::i18n::Key::Window)));
+        items.push((3u8, Icon::Scroll, crate::i18n::t(crate::i18n::Key::ModeScroll)));
     }
     rect.max.y = rect.min.y + items.len() as f32 * 28.0 + 8.0;
     paint_menu_bg(ui, rect);
     app.popup_rect = Some(rect);
-    for (i, (mode, label)) in items.into_iter().enumerate() {
+    for (i, (mode, icon, label)) in items.into_iter().enumerate() {
         let row = Rect::from_min_size(rect.min + Vec2::new(4.0, 4.0 + i as f32 * 28.0), Vec2::new(rect.width() - 8.0, 26.0));
-        if row_button(ui, row, label, app.caps.selection == mode) {
+        if menu_row(ui, row, label, app.caps.selection == mode, Some(icon)) {
             if mode == 1 {
                 app.start_window_shot();
             } else {
@@ -501,12 +494,17 @@ fn paint_menu_bg(ui: &egui::Ui, rect: Rect) {
 }
 
 fn row_button(ui: &egui::Ui, rect: Rect, label: &str, on: bool) -> bool {
-    menu_row(ui, rect, label, on, 8.0)
+    menu_row(ui, rect, label, on, None)
 }
 
-fn menu_row(ui: &egui::Ui, rect: Rect, label: &str, on: bool, indent: f32) -> bool {
+fn menu_row(ui: &egui::Ui, rect: Rect, label: &str, on: bool, icon: Option<Icon>) -> bool {
     let resp = ui.interact(rect, Id::unique(("row", label)), Sense::click());
     ui::control(ui.painter(), rect, &resp, on);
-    ui.painter().text(rect.left_center() + Vec2::new(indent, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(13.0), if on { ui::select() } else { ui::text() });
+    let color = if on { ui::select() } else { ui::text() };
+    if let Some(icon) = icon {
+        icons::paint(ui.painter(), Rect::from_center_size(rect.left_center() + Vec2::new(16.0, 0.0), Vec2::splat(ui::S16)), icon, color);
+    }
+    let indent = if icon.is_some() { 32.0 } else { 8.0 };
+    ui.painter().text(rect.left_center() + Vec2::new(indent, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(13.0), color);
     resp.clicked()
 }

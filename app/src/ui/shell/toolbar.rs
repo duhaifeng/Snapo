@@ -20,7 +20,7 @@ fn draw_toolbar(app: &mut App, ui: &mut egui::Ui, bar: Rect) {
     let caret_hit = ui.interact(caret, Id::unique("shot-mode"), Sense::click());
     ax_button(&caret_hit, crate::i18n::t(crate::i18n::Key::ShotModeTip));
     ui::control(p, caret, &caret_hit, app.popup == Popup::ShotMode);
-    paint_caret(p, caret, if app.popup == Popup::ShotMode { ui::select() } else { ui::label() });
+    icons::chevron(p, Rect::from_center_size(caret.center(), Vec2::splat(12.0)), if app.popup == Popup::ShotMode { ui::select() } else { ui::label() });
     if caret_hit.clicked() {
         if app.popup == Popup::ShotMode {
             app.popup = Popup::None;
@@ -109,7 +109,7 @@ fn draw_toolbar(app: &mut App, ui: &mut egui::Ui, bar: Rect) {
         ui::control(p, copy, &hit, false);
         p.rect_stroke(copy, ui::R8, Stroke::new(1.0, ui::line()), egui::StrokeKind::Inside);
         let icon = copy.left_center() + Vec2::new(18.0, 0.0);
-        icons::copy(p, Rect::from_center_size(icon, Vec2::splat(17.0)), ui::text());
+        icons::copy(p, Rect::from_center_size(icon, Vec2::splat(16.0)), ui::text());
         if copy_width > 36.0 {
             p.text(icon + Vec2::new(14.0, 0.0), Align2::LEFT_CENTER, "Copy All", FontId::proportional(13.0), ui::text());
         }
@@ -120,10 +120,7 @@ fn draw_toolbar(app: &mut App, ui: &mut egui::Ui, bar: Rect) {
 fn paint_copied(p: &egui::Painter, rect: Rect) {
     let color = ui::select();
     let c = rect.left_center() + Vec2::new(16.0, 0.0);
-    p.circle_stroke(c, 8.0, Stroke::new(1.5, color));
-    let stroke = Stroke::new(1.6, color);
-    p.line_segment([c + Vec2::new(-3.4, 0.4), c + Vec2::new(-0.8, 3.0)], stroke);
-    p.line_segment([c + Vec2::new(-0.8, 3.0), c + Vec2::new(3.8, -3.2)], stroke);
+    icons::paint(p, Rect::from_center_size(c, Vec2::splat(16.0)), Icon::CheckCircle, color);
     p.text(c + Vec2::new(14.0, 0.0), Align2::LEFT_CENTER, "Copied!", FontId::proportional(13.0), color);
 }
 
@@ -143,7 +140,7 @@ fn toolbar_item(ui: &egui::Ui, rect: Rect, label: &str, icon: Icon, active: bool
     } else {
         ui::text()
     };
-    icons::paint(p, Rect::from_center_size(rect.center() - Vec2::new(0.0, 8.0), Vec2::splat(21.0)), icon, color);
+    icons::paint(p, Rect::from_center_size(rect.center() - Vec2::new(0.0, 8.0), Vec2::splat(20.0)), icon, color);
     p.text(rect.center() + Vec2::new(0.0, 11.0), Align2::CENTER_CENTER, label,
         FontId::proportional(ui::T11), if active { ui::select() } else { ui::label() });
     hit
@@ -167,17 +164,4 @@ fn cursor_switch(ui: &egui::Ui, rect: Rect, on: bool) -> egui::Response {
         if on { ui::select() } else { ui::label() },
     );
     hit
-}
-
-fn paint_caret(p: &egui::Painter, rect: Rect, color: egui::Color32) {
-    let c = rect.center();
-    p.add(egui::Shape::convex_polygon(
-        vec![
-            Pos2::new(c.x - 4.5, c.y - 2.0),
-            Pos2::new(c.x + 4.5, c.y - 2.0),
-            Pos2::new(c.x, c.y + 3.5),
-        ],
-        color,
-        Stroke::NONE,
-    ));
 }

@@ -1,11 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
   <defs>
-    <linearGradient id="tile" x1="0" y1="0" x2="1024" y2="1024" gradientUnits="userSpaceOnUse">
+    <linearGradient id="tile" x1="137" y1="0" x2="887" y2="1024" gradientUnits="userSpaceOnUse">
       <stop offset="0" stop-color="#7c5cff"/>
+      <stop offset="0.5" stop-color="#4b7bfa"/>
       <stop offset="1" stop-color="#22c3ee"/>
     </linearGradient>
   </defs>
   <rect width="1024" height="1024" rx="232" fill="url(#tile)"/>
-  <path d="M232 400V232H400M624 232H792V400M792 624V792H624M400 792H232V624" fill="none" stroke="#fff" stroke-width="64" stroke-linecap="round" stroke-linejoin="round"/>
-  <path fill="#fff" d="M382 440H642A40 40 0 0 1 682 480V580A40 40 0 0 1 642 620H382A40 40 0 0 1 342 580V480A40 40 0 0 1 382 440ZM450 396H574A24 24 0 0 1 598 420V470H426V420A24 24 0 0 1 450 396ZM574 530A62 62 0 1 0 450 530A62 62 0 1 0 574 530ZM546 530A34 34 0 1 1 478 530A34 34 0 1 1 546 530Z"/>
+  <g transform="translate(512 512) scale(1.2488) translate(-512 -512)">
+    <path d="M260 400V372A112 112 0 0 1 372 260H400M624 260H652A112 112 0 0 1 764 372V400M764 624V652A112 112 0 0 1 652 764H624M400 764H372A112 112 0 0 1 260 652V624" fill="none" stroke="#fff" stroke-width="46" stroke-linecap="round" stroke-linejoin="round"/>
+    <path fill="#fff" fill-rule="evenodd" d="M352 480A50 50 0 0 1 402 430H402.6A18 18 0 0 0 417.4 422.3L436.2 395.2A26 26 0 0 1 457.6 384H566.4A26 26 0 0 1 587.8 395.2L606.6 422.3A18 18 0 0 0 621.4 430H622A50 50 0 0 1 672 480V584A50 50 0 0 1 622 634H402A50 50 0 0 1 352 584ZM580 532A68 68 0 1 0 444 532A68 68 0 1 0 580 532ZM550 532A38 38 0 1 0 474 532A38 38 0 1 0 550 532Z"/>
+  </g>
 </svg>
