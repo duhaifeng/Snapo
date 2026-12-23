@@ -27,6 +27,10 @@ impl Chord {
         Self { command: true, shift: true, alt: false, key: key.into() }
     }
 
+    fn alt(key: &str) -> Self {
+        Self { command: false, shift: false, alt: true, key: key.into() }
+    }
+
     /// One keycap per modifier, then the key itself.
     pub fn parts(&self) -> Vec<String> {
         let mut parts = Vec::new();
@@ -89,7 +93,7 @@ pub struct Shortcuts {
 impl Default for Shortcuts {
     fn default() -> Self {
         let rows = [
-            ("shot", Chord::command_shift("S")),
+            ("shot", Chord::alt("A")),
             ("new", Chord::command("N")),
             ("save", Chord::command("S")),
             ("close", Chord::command("W")),
@@ -284,11 +288,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_default_screenshot_is_command_shift_s() {
+    fn the_default_screenshot_is_alt_a() {
         let keys = Shortcuts::default();
         let shot = keys.get("shot");
-        assert!(shot.command && shot.shift && shot.key == "S");
-        assert!(shot.label().ends_with('S'));
+        assert!(!shot.command && !shot.shift && shot.alt && shot.key == "A");
+        assert!(shot.label().ends_with('A'));
     }
 
     #[test]
