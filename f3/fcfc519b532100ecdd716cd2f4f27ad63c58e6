@@ -1,0 +1,31 @@
+app/src/state.rs
+  s_a469b797b7392a::t_f530949cc87156 32-39
+app/src/flows.rs
+  s_a469b797b7392a::t_3c0c96f37732c9 364-366
+  s_a469b797b7392a::t_27d94c88acaf7e 264-281,301-303
+  s_a469b797b7392a::t_386def78c42aa5 344-345,371-372
+  s_a469b797b7392a::t_16af72481e5d4d 282-300
+  s_a469b797b7392a::t_08a8b382e95bdd 304-343,346-363,367-370
+app/src/ui/canvas/interact.rs
+  s_a469b797b7392a::t_e4d3bbab2a9bf7 553,556-557,559-561,565,570
+  s_a469b797b7392a::t_faa5511413b153 532-535,563
+  s_a469b797b7392a::t_0ab793eee94f7d 198-199
+  s_a469b797b7392a::t_c624e9c1d143ee 118-120
+  s_a469b797b7392a::t_5196c4d282470a 536-542,544-545,549-550,554-555,558,564,567-569
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "f3fcfc519b532100ecdd716cd2f4f27ad63c58e6",
+  "prompts": {},
+  "sessions": {
+    "s_a469b797b7392a": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "72bab64c-783b-4870-84dd-48e2daf77588",
+        "model": "grok-4.7"
+      },
+      "human_author": "duhaifeng <duhaifeng@jd.com>"
+    }
+  }
+}
