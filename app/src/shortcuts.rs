@@ -12,27 +12,50 @@ pub struct Chord {
     pub shift: bool,
     pub alt: bool,
     pub key: String,
+    /// When set, this binding is a double tap of that modifier, not a combination.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub double: Option<String>,
 }
 
 impl Chord {
+    fn combo(command: bool, shift: bool, alt: bool, key: &str) -> Self {
+        Self { command, shift, alt, key: key.into(), double: None }
+    }
+
     fn plain(key: &str) -> Self {
-        Self { command: false, shift: false, alt: false, key: key.into() }
+        Self::combo(false, false, false, key)
     }
 
     fn command(key: &str) -> Self {
-        Self { command: true, shift: false, alt: false, key: key.into() }
+        Self::combo(true, false, false, key)
     }
 
     fn command_shift(key: &str) -> Self {
-        Self { command: true, shift: true, alt: false, key: key.into() }
+        Self::combo(true, true, false, key)
     }
 
     fn alt(key: &str) -> Self {
-        Self { command: false, shift: false, alt: true, key: key.into() }
+        Self::combo(false, false, true, key)
+    }
+
+    pub fn double(modifier: &str) -> Self {
+        Self { command: false, shift: false, alt: false, key: String::new(), double: Some(modifier.into()) }
+    }
+
+    pub fn is_double(&self) -> bool {
+        self.double.is_some()
+    }
+
+    pub fn matches_double(&self, fired: Option<&str>) -> bool {
+        matches!((self.double.as_deref(), fired), (Some(want), Some(got)) if want == got)
     }
 
     /// One keycap per modifier, then the key itself.
     pub fn parts(&self) -> Vec<String> {
+        if let Some(modifier) = &self.double {
+            let name = tap_label(modifier);
+            return vec![name.clone(), name];
+        }
         let mut parts = Vec::new();
         if self.command {
             parts.push(if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" }.to_string());
@@ -52,6 +75,9 @@ impl Chord {
     }
 
     pub fn hit(&self, ctx: &egui::Context) -> bool {
+        if self.double.is_some() {
+            return false;
+        }
         let Some(key) = egui_key(&self.key) else {
             return false;
         };
@@ -63,6 +89,9 @@ impl Chord {
 
     pub fn to_global(&self) -> Result<global_hotkey::hotkey::HotKey, String> {
         use global_hotkey::hotkey::{Code, HotKey, Modifiers};
+        if let Some(modifier) = &self.double {
+            return Err(format!("double tap {modifier}"));
+        }
         let code: Code = code_token(&self.key)?.parse().map_err(|_| format!("unsupported key {}", self.key))?;
         let mut mods = Modifiers::empty();
         if self.command {
@@ -138,12 +167,13 @@ impl Shortcuts {
             .unwrap_or_else(|| Chord::plain(""))
     }
 
-    pub fn hit(&self, ctx: &egui::Context, id: &str) -> bool {
-        self.get(id).hit(ctx)
+    pub fn hit(&self, ctx: &egui::Context, id: &str, fired: Option<&str>) -> bool {
+        let chord = self.get(id);
+        chord.matches_double(fired) || chord.hit(ctx)
     }
 
     pub fn assign(&mut self, id: &str, chord: Chord) -> Result<(), String> {
-        if chord.key.is_empty() {
+        if chord.double.is_none() && chord.key.is_empty() {
             return Err(t(Key::PressKeys).into());
         }
         if let Some(other) = self.bindings.iter().find(|b| b.id != id && b.chord == chord) {
@@ -225,6 +255,115 @@ pub fn canonical(key: egui::Key) -> Option<String> {
         }
     };
     Some(name.to_string())
+}
+
+/// Two presses of the same modifier must land inside this window.
+pub const TAP_WINDOW: f64 = 0.4;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ModsDown {
+    pub shift: bool,
+    pub alt: bool,
+    pub ctrl: bool,
+    pub cmd: bool,
+}
+
+impl ModsDown {
+    pub fn from_egui(modifiers: egui::Modifiers) -> Self {
+        Self {
+            shift: modifiers.shift,
+            alt: modifiers.alt,
+            ctrl: modifiers.ctrl,
+            cmd: cfg!(target_os = "macos") && modifiers.mac_cmd,
+        }
+    }
+
+    fn any(self) -> bool {
+        self.shift || self.alt || self.ctrl || self.cmd
+    }
+
+    fn sole(self) -> Option<&'static str> {
+        match (self.shift, self.alt, self.ctrl, self.cmd) {
+            (true, false, false, false) => Some("Shift"),
+            (false, true, false, false) => Some("Alt"),
+            (false, false, true, false) => Some("Ctrl"),
+            (false, false, false, true) => Some("Cmd"),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct TapWatch {
+    prev: ModsDown,
+    first: Option<(&'static str, f64)>,
+    released: bool,
+    fired: Option<&'static str>,
+}
+
+impl Default for TapWatch {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TapWatch {
+    pub const fn new() -> Self {
+        Self {
+            prev: ModsDown { shift: false, alt: false, ctrl: false, cmd: false },
+            first: None,
+            released: false,
+            fired: None,
+        }
+    }
+
+    pub fn observe(&mut self, time: f64, now: ModsDown, other_key: bool) {
+        self.fired = None;
+        if self.first.is_some_and(|(_, at)| time - at > TAP_WINDOW) {
+            self.first = None;
+            self.released = false;
+        }
+        if other_key || (now.any() && now.sole().is_none()) {
+            self.first = None;
+            self.released = false;
+            self.prev = now;
+            return;
+        }
+        let prev_sole = if self.prev.any() { self.prev.sole() } else { None };
+        if prev_sole.is_none() && !self.prev.any() {
+            if let Some(name) = now.sole() {
+                if self.released && self.first.is_some_and(|(first, at)| first == name && time - at <= TAP_WINDOW) {
+                    self.fired = Some(name);
+                    self.first = None;
+                    self.released = false;
+                    self.prev = now;
+                    return;
+                }
+                self.first = Some((name, time));
+                self.released = false;
+            }
+        }
+        if prev_sole.is_some() && !now.any() && self.first.map(|(name, _)| name) == prev_sole {
+            self.released = true;
+        }
+        self.prev = now;
+    }
+
+    pub fn fired(&self) -> Option<&'static str> {
+        self.fired
+    }
+
+    pub fn waiting(&self) -> bool {
+        self.first.is_some()
+    }
+}
+
+fn tap_label(modifier: &str) -> String {
+    match modifier {
+        "Alt" if cfg!(target_os = "macos") => "Opt".into(),
+        "Cmd" if !cfg!(target_os = "macos") => "Ctrl".into(),
+        other => other.into(),
+    }
 }
 
 fn egui_key(name: &str) -> Option<egui::Key> {
@@ -314,7 +453,7 @@ mod tests {
         let mut output = ctx.run_ui(
             RawInput { events, time: Some(1.0), ..Default::default() },
             |ui| {
-                assert!(keys.hit(ui.ctx(), "new"), "mods {:?}", ui.input(|i| i.modifiers));
+                assert!(keys.hit(ui.ctx(), "new", None), "mods {:?}", ui.input(|i| i.modifiers));
             },
         );
         output.textures_delta.clear();
@@ -326,5 +465,85 @@ mod tests {
         let save = keys.get("save");
         let err = keys.assign("shot", save).unwrap_err();
         assert!(err.contains("Save"), "{err}");
+    }
+
+    #[test]
+    fn a_double_shift_labels_as_two_shift_keys() {
+        let chord = Chord::double("Shift");
+        assert_eq!(chord.parts(), vec!["Shift".to_string(), "Shift".to_string()]);
+        assert_eq!(chord.label(), "Shift Shift");
+    }
+
+    #[test]
+    fn a_double_tap_can_be_assigned() {
+        let mut keys = Shortcuts::default();
+        keys.assign("shot", Chord::double("Shift")).unwrap();
+        let shot = keys.get("shot");
+        assert_eq!(shot.double.as_deref(), Some("Shift"));
+        assert_eq!(shot.label(), "Shift Shift");
+    }
+
+    #[test]
+    fn a_double_tap_cannot_copy_another() {
+        let mut keys = Shortcuts::default();
+        keys.assign("undo", Chord::double("Alt")).unwrap();
+        let err = keys.assign("shot", Chord::double("Alt")).unwrap_err();
+        assert!(err.contains("Undo") || err.contains("撤销"), "{err}");
+    }
+
+    #[test]
+    fn an_old_combination_still_loads_without_double() {
+        let raw = r#"{"command":false,"shift":false,"alt":true,"key":"A"}"#;
+        let chord: Chord = serde_json::from_str(raw).unwrap();
+        assert!(chord.double.is_none());
+        assert!(chord.alt && chord.key == "A");
+    }
+
+    #[test]
+    fn a_double_tap_is_not_a_system_combination() {
+        let err = Chord::double("Shift").to_global().unwrap_err();
+        assert!(err.contains("double") || err.contains("Shift"), "{err}");
+    }
+
+    fn shift_down() -> ModsDown {
+        ModsDown { shift: true, ..ModsDown::default() }
+    }
+
+    #[test]
+    fn two_shift_presses_complete_a_double_tap() {
+        let mut watch = TapWatch::default();
+        watch.observe(0.00, shift_down(), false);
+        watch.observe(0.05, ModsDown::default(), false);
+        watch.observe(0.20, shift_down(), false);
+        assert_eq!(watch.fired(), Some("Shift"));
+    }
+
+    #[test]
+    fn shift_then_a_letter_is_not_a_double_tap() {
+        let mut watch = TapWatch::default();
+        watch.observe(0.00, shift_down(), false);
+        watch.observe(0.05, shift_down(), true);
+        watch.observe(0.10, ModsDown::default(), false);
+        watch.observe(0.20, shift_down(), false);
+        assert_eq!(watch.fired(), None);
+    }
+
+    #[test]
+    fn a_late_second_shift_does_not_fire() {
+        let mut watch = TapWatch::default();
+        watch.observe(0.00, shift_down(), false);
+        watch.observe(0.05, ModsDown::default(), false);
+        watch.observe(0.50, shift_down(), false);
+        assert_eq!(watch.fired(), None);
+    }
+
+    #[test]
+    fn left_then_right_shift_counts_as_one_modifier() {
+        let mut watch = TapWatch::default();
+        watch.observe(0.00, shift_down(), false);
+        watch.observe(0.04, ModsDown::default(), false);
+        watch.observe(0.18, shift_down(), false);
+        assert_eq!(watch.fired(), Some("Shift"));
+        assert!(Chord::double("Shift").matches_double(watch.fired()));
     }
 }

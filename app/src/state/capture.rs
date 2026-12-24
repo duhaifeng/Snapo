@@ -894,6 +894,7 @@ impl App {
             self.read_shortcut(ctx);
             return;
         }
+        self.watch_taps(ctx, false);
         if self.editing.is_some() {
             if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.finish_editing();
@@ -907,19 +908,20 @@ impl App {
                 i.key_pressed(egui::Key::Escape),
             )
         });
-        if self.keys.hit(ctx, "redo") && self.history.can_redo() {
+        let fired = self.taps.fired();
+        if self.keys.hit(ctx, "redo", fired) && self.history.can_redo() {
             self.redo();
-        } else if self.keys.hit(ctx, "undo") && self.history.can_undo() {
+        } else if self.keys.hit(ctx, "undo", fired) && self.history.can_undo() {
             self.undo();
-        } else if self.keys.hit(ctx, "redo-y") {
+        } else if self.keys.hit(ctx, "redo-y", fired) {
             self.redo();
-        } else if self.keys.hit(ctx, "duplicate") {
+        } else if self.keys.hit(ctx, "duplicate", fired) {
             self.duplicate_selected();
-        } else if self.keys.hit(ctx, "copy") {
+        } else if self.keys.hit(ctx, "copy", fired) {
             self.copy_marks();
-        } else if self.keys.hit(ctx, "paste") {
+        } else if self.keys.hit(ctx, "paste", fired) {
             self.paste_marks();
-        } else if self.keys.hit(ctx, "select-all") {
+        } else if self.keys.hit(ctx, "select-all", fired) {
             self.selected = self.marks.iter().map(|m| m.id).collect();
         } else if del {
             self.delete_selected();
@@ -929,13 +931,13 @@ impl App {
             self.drag = None;
             self.preview = None;
             self.tool = Tool::Move;
-        } else if self.keys.hit(ctx, "shot") {
+        } else if self.keys.hit(ctx, "shot", fired) {
             self.start_still();
-        } else if self.keys.hit(ctx, "new") {
+        } else if self.keys.hit(ctx, "new", fired) {
             self.perform("new");
-        } else if self.keys.hit(ctx, "close") {
+        } else if self.keys.hit(ctx, "close", fired) {
             self.perform("close");
-        } else if self.keys.hit(ctx, "save") {
+        } else if self.keys.hit(ctx, "save", fired) {
             if self.persist {
                 self.remember();
                 self.dirty = false;
@@ -943,17 +945,17 @@ impl App {
             } else {
                 self.toast("Saved for this session.");
             }
-        } else if self.keys.hit(ctx, "export") {
+        } else if self.keys.hit(ctx, "export", fired) {
             self.toast("Export is ready from the blue button.");
-        } else if self.keys.hit(ctx, "fit") {
+        } else if self.keys.hit(ctx, "fit", fired) {
             self.pan = Vec2::ZERO;
             self.zoom = crate::ui::fit_zoom(self);
-        } else if self.keys.hit(ctx, "actual") {
+        } else if self.keys.hit(ctx, "actual", fired) {
             self.pan = Vec2::ZERO;
             self.zoom = 1.0;
-        } else if self.keys.hit(ctx, "zoom-in") {
+        } else if self.keys.hit(ctx, "zoom-in", fired) {
             self.zoom = (self.zoom * 1.1).clamp(0.1, 8.0);
-        } else if self.keys.hit(ctx, "zoom-out") {
+        } else if self.keys.hit(ctx, "zoom-out", fired) {
             self.zoom = (self.zoom / 1.1).clamp(0.1, 8.0);
         } else if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
             crate::ui::commit_crop(self);
@@ -991,7 +993,7 @@ impl App {
             ("tool-fill", Tool::Fill),
             ("tool-selection", Tool::Selection),
         ] {
-            if self.keys.hit(ctx, id) {
+            if self.keys.hit(ctx, id, fired) {
                 self.tool = tool;
             }
         }
@@ -1003,6 +1005,44 @@ impl App {
         }
     }
 
+    fn watch_taps(&mut self, ctx: &Context, recording: bool) {
+        let (time, mods, other) = ctx.input(|i| {
+            let other = i.events.iter().any(|event| match event {
+                egui::Event::Text(_) => true,
+                egui::Event::Key { key, pressed: true, repeat: false, .. } => {
+                    !matches!(
+                        key,
+                        egui::Key::ShiftLeft
+                            | egui::Key::ShiftRight
+                            | egui::Key::AltLeft
+                            | egui::Key::AltRight
+                            | egui::Key::ControlLeft
+                            | egui::Key::ControlRight
+                            | egui::Key::SuperLeft
+                            | egui::Key::SuperRight
+                            | egui::Key::Escape
+                    )
+                }
+                _ => false,
+            });
+            (i.time, crate::shortcuts::ModsDown::from_egui(i.modifiers), other)
+        });
+        if recording {
+            if self.record_for != self.shortcut_edit {
+                self.record_taps = crate::shortcuts::TapWatch::default();
+                self.record_for = self.shortcut_edit.clone();
+            }
+            // shortcuts::TapWatch::observe — record a double modifier while settings waits.
+            self.record_taps.observe(time, mods, other);
+        } else {
+            // shortcuts::TapWatch::observe — match a double modifier in the editor.
+            self.taps.observe(time, mods, other);
+        }
+        if self.taps.waiting() || self.record_taps.waiting() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
+    }
+
     fn read_shortcut(&mut self, ctx: &Context) {
         let Some(id) = self.shortcut_edit.clone() else {
             if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -1010,6 +1050,11 @@ impl App {
             }
             return;
         };
+        self.watch_taps(ctx, true);
+        if let Some(modifier) = self.record_taps.fired() {
+            self.finish_shortcut(&id, crate::shortcuts::Chord::double(modifier));
+            return;
+        }
         let found = ctx.input(|i| {
             if i.key_pressed(egui::Key::Escape) {
                 return Some(None);
@@ -1033,26 +1078,31 @@ impl App {
                     shift: modifiers.shift,
                     alt: modifiers.alt,
                     key: name,
+                    double: None,
                 }));
             }
             None
         });
         match found {
             Some(None) => self.shortcut_edit = None,
-            Some(Some(chord)) => {
-                if let Err(msg) = self.keys.assign(&id, chord) {
-                    self.toast(msg);
-                    self.shortcut_edit = None;
-                } else {
-                    if id == "shot" {
-                        self.hotkey_live = crate::menu_bar::sync_shot_hotkey(&self.keys.get("shot"), &mut self.hotkey_note);
-                    }
-                    self.shortcut_edit = None;
-                    self.save_settings();
-                }
-            }
+            Some(Some(chord)) => self.finish_shortcut(&id, chord),
             None => {}
         }
+    }
+
+    fn finish_shortcut(&mut self, id: &str, chord: crate::shortcuts::Chord) {
+        if let Err(msg) = self.keys.assign(id, chord) {
+            self.toast(msg);
+            self.shortcut_edit = None;
+        } else {
+            if id == "shot" {
+                self.hotkey_live = crate::menu_bar::sync_shot_hotkey(&self.keys.get("shot"), &mut self.hotkey_note);
+            }
+            self.shortcut_edit = None;
+            self.save_settings();
+        }
+        self.record_for = None;
+        self.record_taps = crate::shortcuts::TapWatch::default();
     }
 
     pub fn open_popup(&mut self, popup: Popup, anchor: Rect) {

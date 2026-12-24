@@ -1,6 +1,6 @@
 [package]
 name = "snapo"
-version = "0.1.5"
+version = "0.1.6"
 edition = "2021"
 publish = false
 
@@ -26,6 +26,7 @@ objc2-foundation = "0.2.2"
 objc2-app-kit = { version = "0.2.2", features = ["NSApplication", "NSResponder", "NSWindow", "NSScreen"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+x11rb = "0.13"
 zbus = "5.19"
 # The tray icon is an AppIndicator. GTK has to be initialised and pumped,
 # because the indicator delivers menu clicks on the GTK context.

@@ -791,6 +791,87 @@ fn shortcut_capture_prefers_the_physical_key() {
     assert!(shot.command && !shot.shift && shot.key == "J", "physical key wins, got {}", shot.label());
 }
 
+fn tap_mod(ctx: &Context, app: &mut App, clock: &mut f64, key: Key, modifiers: Modifiers) {
+    step(
+        ctx,
+        app,
+        clock,
+        vec![
+            Event::ModifiersChanged(modifiers),
+            Event::Key {
+                key,
+                physical_key: Some(key),
+                pressed: true,
+                repeat: false,
+                modifiers,
+            },
+        ],
+    );
+    step(
+        ctx,
+        app,
+        clock,
+        vec![
+            Event::Key {
+                key,
+                physical_key: Some(key),
+                pressed: false,
+                repeat: false,
+                modifiers: Modifiers::default(),
+            },
+            Event::ModifiersChanged(Modifiers::default()),
+        ],
+    );
+}
+
+#[test]
+fn settings_records_a_double_shift_shortcut() {
+    let (ctx, mut app, mut clock) = fresh();
+    app.settings_open = true;
+    app.shortcut_edit = Some("shot".into());
+    let shift = Modifiers { shift: true, ..Default::default() };
+    tap_mod(&ctx, &mut app, &mut clock, Key::ShiftLeft, shift);
+    tap_mod(&ctx, &mut app, &mut clock, Key::ShiftRight, shift);
+    assert!(app.shortcut_edit.is_none(), "the second Shift finishes recording");
+    let shot = app.keys.get("shot");
+    assert_eq!(shot.double.as_deref(), Some("Shift"), "got {}", shot.label());
+}
+
+#[test]
+fn double_shift_selects_the_bound_tool() {
+    let (ctx, mut app, mut clock) = fresh();
+    app.keys.assign("tool-pen", crate::shortcuts::Chord::double("Shift")).unwrap();
+    let shift = Modifiers { shift: true, ..Default::default() };
+    tap_mod(&ctx, &mut app, &mut clock, Key::ShiftLeft, shift);
+    tap_mod(&ctx, &mut app, &mut clock, Key::ShiftLeft, shift);
+    assert_eq!(app.tool, Tool::Pen);
+}
+
+#[test]
+fn shift_then_a_does_not_fire_a_double_tap_binding() {
+    let (ctx, mut app, mut clock) = fresh();
+    app.keys.assign("tool-pen", crate::shortcuts::Chord::double("Shift")).unwrap();
+    let shift = Modifiers { shift: true, ..Default::default() };
+    step(
+        &ctx,
+        &mut app,
+        &mut clock,
+        vec![
+            Event::ModifiersChanged(shift),
+            Event::Key {
+                key: Key::ShiftLeft,
+                physical_key: Some(Key::ShiftLeft),
+                pressed: true,
+                repeat: false,
+                modifiers: shift,
+            },
+        ],
+    );
+    key_press(&ctx, &mut app, &mut clock, Key::A, false, true);
+    tap_mod(&ctx, &mut app, &mut clock, Key::ShiftLeft, shift);
+    assert_eq!(app.tool, Tool::Arrow, "Shift+A is a combination, not Shift Shift");
+}
+
 #[test]
 fn the_settings_button_opens_the_panel() {
     let (ctx, mut app, mut clock) = fresh();
@@ -804,7 +885,7 @@ fn the_settings_button_opens_the_panel() {
     assert!(app.shortcut_edit.is_none());
     let shot = app.keys.get("shot");
     assert!(shot.command && !shot.shift && shot.key == "J");
-    assert_eq!(crate::brand::VERSION, "0.1.5");
+    assert_eq!(crate::brand::VERSION, "0.1.6");
 }
 
 #[test]

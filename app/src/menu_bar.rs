@@ -85,11 +85,13 @@ pub fn poll(app: &mut App, ctx: &egui::Context) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
     }
+    poll_double_shot(app, ctx);
     // Carbon delivers the hotkey into a channel, but it does not wake this
     // loop. Without a pending timer the process sleeps until Snapo is focused
     // again, so the shortcut appears to work only while the window is active.
     if app.hotkey_live {
-        ctx.request_repaint_after(Duration::from_millis(200));
+        let wait = if LISTEN_DOUBLE.load(Ordering::Acquire) { 40 } else { 200 };
+        ctx.request_repaint_after(Duration::from_millis(wait));
     } else if app.persist {
         // Another app may hold the chord when Snapo starts at login, and the
         // system does not report when it lets go. Keep asking until it is free.
@@ -179,7 +181,38 @@ fn install_menu() {
     std::mem::forget(menu);
 }
 
+fn poll_double_shot(app: &mut App, ctx: &egui::Context) {
+    if !LISTEN_DOUBLE.load(Ordering::Acquire) || app.settings_open || app.shortcut_edit.is_some() {
+        return;
+    }
+    let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
+    if focused {
+        return;
+    }
+    let Ok((mods, other)) = crate::mod_listen::snapshot() else {
+        return;
+    };
+    let time = LISTEN_START.get_or_init(Instant::now).elapsed().as_secs_f64();
+    let mut watch = GLOBAL_TAPS.lock().unwrap_or_else(|err| err.into_inner());
+    // shortcuts::TapWatch::observe — a double modifier while another app is in front.
+    watch.observe(time, mods, other);
+    if app.keys.get("shot").matches_double(watch.fired()) {
+        drop(watch);
+        app.start_still();
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    }
+}
+
 fn register_hotkey(chord: &crate::shortcuts::Chord) -> Result<(), String> {
+    if chord.is_double() {
+        unregister_combo()?;
+        crate::mod_listen::snapshot()?;
+        LISTEN_DOUBLE.store(true, Ordering::Release);
+        *GLOBAL_TAPS.lock().unwrap_or_else(|err| err.into_inner()) = crate::shortcuts::TapWatch::default();
+        return Ok(());
+    }
+    LISTEN_DOUBLE.store(false, Ordering::Release);
     use global_hotkey::GlobalHotKeyManager;
     let hotkey = chord.to_global()?;
     let manager = if let Some(manager) = MANAGER.get() {
@@ -203,8 +236,21 @@ fn register_hotkey(chord: &crate::shortcuts::Chord) -> Result<(), String> {
     Ok(())
 }
 
+fn unregister_combo() -> Result<(), String> {
+    let mut current = CURRENT.lock().map_err(|err| err.to_string())?;
+    if let Some(prev) = current.take() {
+        if let Some(manager) = MANAGER.get() {
+            let _ = manager.unregister(prev);
+        }
+    }
+    Ok(())
+}
+
 static MANAGER: OnceLock<global_hotkey::GlobalHotKeyManager> = OnceLock::new();
 static CURRENT: Mutex<Option<global_hotkey::hotkey::HotKey>> = Mutex::new(None);
+static LISTEN_DOUBLE: AtomicBool = AtomicBool::new(false);
+static LISTEN_START: OnceLock<Instant> = OnceLock::new();
+static GLOBAL_TAPS: Mutex<crate::shortcuts::TapWatch> = Mutex::new(crate::shortcuts::TapWatch::new());
 static HOTKEY_TRIED: Mutex<Option<Instant>> = Mutex::new(None);
 const HOTKEY_RETRY: Duration = Duration::from_secs(3);
 static MENU_QUEUE: Mutex<VecDeque<MenuEvent>> = Mutex::new(VecDeque::new());

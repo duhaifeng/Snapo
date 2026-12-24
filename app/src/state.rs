@@ -235,6 +235,11 @@ pub struct App {
     pub settings_latch: bool,
     pub shortcut_edit: Option<String>,
     pub keys: crate::shortcuts::Shortcuts,
+    /// Double-tap matching while the editor is handling keys.
+    pub taps: crate::shortcuts::TapWatch,
+    /// Double-tap matching while a settings row is waiting for a shortcut.
+    record_taps: crate::shortcuts::TapWatch,
+    record_for: Option<String>,
     pub accent: u8,
     /// 0 shortcuts, 1 appearance, 2 about.
     pub settings_tab: u8,
@@ -379,6 +384,9 @@ impl App {
             settings_latch: false,
             shortcut_edit: None,
             keys: crate::shortcuts::Shortcuts::default(),
+            taps: crate::shortcuts::TapWatch::default(),
+            record_taps: crate::shortcuts::TapWatch::default(),
+            record_for: None,
             accent: 0,
             settings_tab: 0,
             save_move: None,
@@ -747,6 +755,9 @@ impl App {
             settings_latch: false,
             shortcut_edit: None,
             keys: crate::shortcuts::Shortcuts::default(),
+            taps: crate::shortcuts::TapWatch::default(),
+            record_taps: crate::shortcuts::TapWatch::default(),
+            record_for: None,
             accent: 0,
             settings_tab: 0,
             save_move: None,

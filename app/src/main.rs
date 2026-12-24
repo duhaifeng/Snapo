@@ -8,6 +8,7 @@ mod fx;
 mod harness;
 mod i18n;
 mod menu_bar;
+mod mod_listen;
 mod shortcuts;
 mod balloon;
 mod capture_prefs;
