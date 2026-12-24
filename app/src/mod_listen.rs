@@ -1,11 +1,33 @@
 //! Reads whether Shift, Alt, Ctrl or Cmd is down, even while another app is in front.
 //! Combination screenshot shortcuts still use the system hotkey. This path is only
 //! for a double tap, which that hotkey cannot register.
+//!
+//! The editor loop can sleep for about a second while Snapo is in the background,
+//! which is longer than the double-tap window. A worker thread samples the keys.
 
-use crate::shortcuts::ModsDown;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use crate::shortcuts::{ModsDown, TapWatch};
+
+static LISTEN_ON: AtomicBool = AtomicBool::new(false);
+static FIRED: AtomicBool = AtomicBool::new(false);
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+static WANT: Mutex<String> = Mutex::new(String::new());
+static CTX: OnceLock<Mutex<Option<egui::Context>>> = OnceLock::new();
+static START: OnceLock<Instant> = OnceLock::new();
+static THREAD: OnceLock<()> = OnceLock::new();
+static SNAPSHOT: Mutex<()> = Mutex::new(());
+static UI_FRONT: AtomicBool = AtomicBool::new(true);
 
 /// Current modifier keys, and whether any other key is down.
 pub fn snapshot() -> Result<(ModsDown, bool), String> {
+    let _guard = SNAPSHOT.lock().unwrap_or_else(|err| err.into_inner());
+    snapshot_locked()
+}
+
+fn snapshot_locked() -> Result<(ModsDown, bool), String> {
     #[cfg(test)]
     {
         Err("tests do not listen for global keys.".into())
@@ -24,20 +46,140 @@ pub fn snapshot() -> Result<(ModsDown, bool), String> {
     }
 }
 
+/// Keep a background sampler running while the screenshot shortcut is a double tap.
+pub fn sync_background(listen: bool, want: &str, ctx: &egui::Context) {
+    LISTEN_ON.store(listen, Ordering::Release);
+    if let Ok(mut slot) = WANT.lock() {
+        *slot = want.to_string();
+    }
+    let slot = CTX.get_or_init(|| Mutex::new(None));
+    if let Ok(mut current) = slot.lock() {
+        *current = Some(ctx.clone());
+    }
+    if listen {
+        start_thread();
+    } else {
+        FIRED.store(false, Ordering::Release);
+    }
+}
+
+/// Tell the sampler whether shortcut recording should ignore taps.
+pub fn set_background_active(active: bool) {
+    ACTIVE.store(active, Ordering::Release);
+}
+
+/// Remember whether the editor loop currently thinks Snapo is in front.
+pub fn set_ui_front(front: bool) {
+    UI_FRONT.store(front, Ordering::Release);
+}
+
+/// True when this process owns the front window. The editor loop can notice
+/// unfocus about a second late, which is longer than the double-tap window.
+fn this_app_is_front() -> bool {
+    #[cfg(test)]
+    {
+        false
+    }
+    #[cfg(all(not(test), target_os = "linux"))]
+    {
+        linux_app_is_front().unwrap_or_else(|_| UI_FRONT.load(Ordering::Acquire))
+    }
+    #[cfg(all(not(test), target_os = "macos"))]
+    {
+        UI_FRONT.load(Ordering::Acquire)
+    }
+    #[cfg(all(not(test), not(target_os = "linux"), not(target_os = "macos")))]
+    {
+        true
+    }
+}
+
+/// True once after the worker sees the configured double tap.
+pub fn take_fired() -> bool {
+    FIRED.swap(false, Ordering::AcqRel)
+}
+
+fn wake_ui() {
+    #[cfg(all(not(test), target_os = "linux"))]
+    {
+        let _ = linux_wake_ui();
+    }
+}
+
+fn start_thread() {
+    if THREAD.set(()).is_err() {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("snapo-double-tap".into()).spawn(|| {
+        let mut listen = BackgroundListen::default();
+        loop {
+            std::thread::sleep(Duration::from_millis(20));
+            if !LISTEN_ON.load(Ordering::Acquire) {
+                listen = BackgroundListen::default();
+                continue;
+            }
+            let Ok((mods, other)) = snapshot() else {
+                continue;
+            };
+            let time = START.get_or_init(Instant::now).elapsed().as_secs_f64();
+            let want = WANT.lock().map(|want| want.clone()).unwrap_or_default();
+            let recording = !ACTIVE.load(Ordering::Acquire);
+            // mod_listen::this_app_is_front — do not wait for the editor loop to notice unfocus.
+            let watch = !recording && !this_app_is_front();
+            // mod_listen::BackgroundListen::observe — sample keys while Snapo is in the background.
+            if listen.observe(time, mods, other, watch, &want) {
+                FIRED.store(true, Ordering::Release);
+                if let Some(slot) = CTX.get() {
+                    if let Ok(current) = slot.lock() {
+                        if let Some(ctx) = current.as_ref() {
+                            ctx.request_repaint();
+                        }
+                    }
+                }
+                // Unfocused XWayland only redraws about once a second, so raise
+                // the window. Focus then runs the editor loop immediately.
+                wake_ui();
+            }
+        }
+    });
+}
+
+#[derive(Default)]
+struct BackgroundListen {
+    watch: TapWatch,
+}
+
+impl BackgroundListen {
+    fn observe(&mut self, time: f64, mods: ModsDown, other: bool, active: bool, want: &str) -> bool {
+        if !active || want.is_empty() {
+            self.watch = TapWatch::default();
+            return false;
+        }
+        // shortcuts::TapWatch::observe — look for two presses of the same modifier.
+        self.watch.observe(time, mods, other);
+        self.watch.fired() == Some(want)
+    }
+}
+
+#[cfg(all(not(test), target_os = "linux"))]
+static LINUX_CONN: OnceLock<x11rb::rust_connection::RustConnection> = OnceLock::new();
+
+#[cfg(all(not(test), target_os = "linux"))]
+fn linux_conn() -> Result<&'static x11rb::rust_connection::RustConnection, String> {
+    if LINUX_CONN.get().is_none() {
+        let (conn, _) = x11rb::connect(None).map_err(|err| err.to_string())?;
+        let _ = LINUX_CONN.set(conn);
+    }
+    LINUX_CONN.get().ok_or_else(|| "X11 keyboard unavailable.".to_string())
+}
+
 #[cfg(all(not(test), target_os = "linux"))]
 fn linux_snapshot() -> Result<(ModsDown, bool), String> {
-    use std::sync::OnceLock;
     use x11rb::protocol::xproto::ConnectionExt;
-    use x11rb::rust_connection::RustConnection;
 
-    static CONN: OnceLock<RustConnection> = OnceLock::new();
     static KEYS: OnceLock<LinuxKeys> = OnceLock::new();
 
-    if CONN.get().is_none() {
-        let (conn, _) = x11rb::connect(None).map_err(|err| err.to_string())?;
-        let _ = CONN.set(conn);
-    }
-    let conn = CONN.get().ok_or_else(|| "X11 keyboard unavailable.".to_string())?;
+    let conn = linux_conn()?;
     if KEYS.get().is_none() {
         let _ = KEYS.set(LinuxKeys::read(conn)?);
     }
@@ -113,6 +255,85 @@ impl LinuxKeys {
     }
 }
 
+#[cfg(all(not(test), target_os = "linux"))]
+fn linux_app_is_front() -> Result<bool, String> {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
+
+    let _guard = SNAPSHOT.lock().unwrap_or_else(|err| err.into_inner());
+    let conn = linux_conn()?;
+    static ATOMS: OnceLock<(u32, u32)> = OnceLock::new();
+    if ATOMS.get().is_none() {
+        let active = conn.intern_atom(false, b"_NET_ACTIVE_WINDOW").map_err(|err| err.to_string())?.reply().map_err(|err| err.to_string())?.atom;
+        let pid = conn.intern_atom(false, b"_NET_WM_PID").map_err(|err| err.to_string())?.reply().map_err(|err| err.to_string())?.atom;
+        let _ = ATOMS.set((active, pid));
+    }
+    let (active_atom, pid_atom) = *ATOMS.get().ok_or_else(|| "X11 focus unavailable.".to_string())?;
+    let root = conn.setup().roots[0].root;
+    let active = conn
+        .get_property(false, root, active_atom, AtomEnum::WINDOW, 0, 1)
+        .map_err(|err| err.to_string())?
+        .reply()
+        .map_err(|err| err.to_string())?;
+    let Some(window) = active.value32().and_then(|mut values| values.next()) else {
+        return Ok(false);
+    };
+    if window == 0 {
+        return Ok(false);
+    }
+    let pid = conn
+        .get_property(false, window, pid_atom, AtomEnum::CARDINAL, 0, 1)
+        .map_err(|err| err.to_string())?
+        .reply()
+        .map_err(|err| err.to_string())?;
+    Ok(pid.value32().and_then(|mut values| values.next()) == Some(std::process::id()))
+}
+
+#[cfg(all(not(test), target_os = "linux"))]
+fn linux_wake_ui() -> Result<(), String> {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{AtomEnum, ClientMessageEvent, ConnectionExt, EventMask};
+
+    let _guard = SNAPSHOT.lock().unwrap_or_else(|err| err.into_inner());
+    let conn = linux_conn()?;
+    static ATOMS: OnceLock<(u32, u32, u32)> = OnceLock::new();
+    if ATOMS.get().is_none() {
+        let clients = conn.intern_atom(false, b"_NET_CLIENT_LIST").map_err(|err| err.to_string())?.reply().map_err(|err| err.to_string())?.atom;
+        let pid = conn.intern_atom(false, b"_NET_WM_PID").map_err(|err| err.to_string())?.reply().map_err(|err| err.to_string())?.atom;
+        let active = conn.intern_atom(false, b"_NET_ACTIVE_WINDOW").map_err(|err| err.to_string())?.reply().map_err(|err| err.to_string())?.atom;
+        let _ = ATOMS.set((clients, pid, active));
+    }
+    let (clients_atom, pid_atom, active_atom) = *ATOMS.get().ok_or_else(|| "X11 wake unavailable.".to_string())?;
+    let root = conn.setup().roots[0].root;
+    let list = conn
+        .get_property(false, root, clients_atom, AtomEnum::WINDOW, 0, 1024)
+        .map_err(|err| err.to_string())?
+        .reply()
+        .map_err(|err| err.to_string())?;
+    let Some(windows) = list.value32() else {
+        return Ok(());
+    };
+    let me = std::process::id();
+    let mask = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
+    for window in windows {
+        let pid = conn
+            .get_property(false, window, pid_atom, AtomEnum::CARDINAL, 0, 1)
+            .map_err(|err| err.to_string())?
+            .reply()
+            .map_err(|err| err.to_string())?;
+        if pid.value32().and_then(|mut values| values.next()) != Some(me) {
+            continue;
+        }
+        // Pager-style activation. CurrentTime is accepted here because the
+        // user just pressed the shortcut.
+        let event = ClientMessageEvent::new(32, window, active_atom, [1u32, 0, 0, 0, 0]);
+        conn.send_event(false, root, mask, event).map_err(|err| err.to_string())?;
+        break;
+    }
+    conn.flush().map_err(|err| err.to_string())?;
+    Ok(())
+}
+
 #[cfg(all(not(test), target_os = "macos"))]
 fn macos_snapshot() -> Result<(ModsDown, bool), String> {
     let mods = ModsDown {
@@ -135,4 +356,30 @@ fn mac_down(code: u16) -> bool {
     }
     // Combined session state, so a key held in another app is still visible.
     unsafe { CGEventSourceKeyState(0, code) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shortcuts::ModsDown;
+
+    fn shift() -> ModsDown {
+        ModsDown { shift: true, ..ModsDown::default() }
+    }
+
+    #[test]
+    fn background_listen_fires_on_a_fast_double_shift() {
+        let mut listen = BackgroundListen::default();
+        assert!(!listen.observe(0.00, shift(), false, true, "Shift"));
+        assert!(!listen.observe(0.05, ModsDown::default(), false, true, "Shift"));
+        assert!(listen.observe(0.20, shift(), false, true, "Shift"));
+    }
+
+    #[test]
+    fn background_listen_ignores_taps_while_snapo_is_focused() {
+        let mut listen = BackgroundListen::default();
+        assert!(!listen.observe(0.00, shift(), false, false, "Shift"));
+        assert!(!listen.observe(0.05, ModsDown::default(), false, false, "Shift"));
+        assert!(!listen.observe(0.20, shift(), false, false, "Shift"));
+    }
 }

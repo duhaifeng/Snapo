@@ -538,6 +538,15 @@ mod tests {
     }
 
     #[test]
+    fn a_one_second_poll_misses_a_double_shift() {
+        let mut watch = TapWatch::default();
+        // The taps happen between two slow samples, so both keys look up.
+        watch.observe(0.00, ModsDown::default(), false);
+        watch.observe(1.00, ModsDown::default(), false);
+        assert_eq!(watch.fired(), None);
+    }
+
+    #[test]
     fn left_then_right_shift_counts_as_one_modifier() {
         let mut watch = TapWatch::default();
         watch.observe(0.00, shift_down(), false);

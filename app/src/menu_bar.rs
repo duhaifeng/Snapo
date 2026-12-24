@@ -182,22 +182,22 @@ fn install_menu() {
 }
 
 fn poll_double_shot(app: &mut App, ctx: &egui::Context) {
-    if !LISTEN_DOUBLE.load(Ordering::Acquire) || app.settings_open || app.shortcut_edit.is_some() {
+    let listen = LISTEN_DOUBLE.load(Ordering::Acquire);
+    let want = app.keys.get("shot").double.clone().unwrap_or_default();
+    // mod_listen::sync_background — keep the background sampler in step with the screenshot shortcut.
+    crate::mod_listen::sync_background(listen, &want, ctx);
+    let focused = ctx.input(|i| i.viewport().focused.unwrap_or(false));
+    let recording = app.settings_open || app.shortcut_edit.is_some();
+    // The worker checks the front window itself. The editor loop can see unfocus
+    // about a second late, which is longer than the double-tap window.
+    crate::mod_listen::set_ui_front(focused);
+    crate::mod_listen::set_background_active(listen && !recording);
+    if !listen || recording {
+        let _ = crate::mod_listen::take_fired();
         return;
     }
-    let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
-    if focused {
-        return;
-    }
-    let Ok((mods, other)) = crate::mod_listen::snapshot() else {
-        return;
-    };
-    let time = LISTEN_START.get_or_init(Instant::now).elapsed().as_secs_f64();
-    let mut watch = GLOBAL_TAPS.lock().unwrap_or_else(|err| err.into_inner());
-    // shortcuts::TapWatch::observe — a double modifier while another app is in front.
-    watch.observe(time, mods, other);
-    if app.keys.get("shot").matches_double(watch.fired()) {
-        drop(watch);
+    // mod_listen::take_fired — the worker already saw the double tap.
+    if crate::mod_listen::take_fired() {
         app.start_still();
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -209,7 +209,6 @@ fn register_hotkey(chord: &crate::shortcuts::Chord) -> Result<(), String> {
         unregister_combo()?;
         crate::mod_listen::snapshot()?;
         LISTEN_DOUBLE.store(true, Ordering::Release);
-        *GLOBAL_TAPS.lock().unwrap_or_else(|err| err.into_inner()) = crate::shortcuts::TapWatch::default();
         return Ok(());
     }
     LISTEN_DOUBLE.store(false, Ordering::Release);
@@ -249,8 +248,6 @@ fn unregister_combo() -> Result<(), String> {
 static MANAGER: OnceLock<global_hotkey::GlobalHotKeyManager> = OnceLock::new();
 static CURRENT: Mutex<Option<global_hotkey::hotkey::HotKey>> = Mutex::new(None);
 static LISTEN_DOUBLE: AtomicBool = AtomicBool::new(false);
-static LISTEN_START: OnceLock<Instant> = OnceLock::new();
-static GLOBAL_TAPS: Mutex<crate::shortcuts::TapWatch> = Mutex::new(crate::shortcuts::TapWatch::new());
 static HOTKEY_TRIED: Mutex<Option<Instant>> = Mutex::new(None);
 const HOTKEY_RETRY: Duration = Duration::from_secs(3);
 static MENU_QUEUE: Mutex<VecDeque<MenuEvent>> = Mutex::new(VecDeque::new());
