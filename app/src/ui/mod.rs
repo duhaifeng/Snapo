@@ -68,7 +68,12 @@ pub fn frontmost_app_pid() -> Option<i32> {
                 .map(|app| app.processIdentifier())
         }
     }
-    #[cfg(all(not(test), not(target_os = "macos")))]
+    #[cfg(all(not(test), windows))]
+    {
+        // 调用 win.rs front_pid
+        crate::win::front_pid().map(|pid| pid as i32)
+    }
+    #[cfg(all(not(test), not(target_os = "macos"), not(windows)))]
     {
         None
     }
@@ -89,7 +94,10 @@ pub fn activate_app_pid(pid: i32) {
             }
         }
     }
-    #[cfg(any(test, not(target_os = "macos")))]
+    // 调用 win.rs activate_pid
+    #[cfg(all(not(test), windows))]
+    crate::win::activate_pid(pid as u32);
+    #[cfg(any(test, not(any(target_os = "macos", windows))))]
     {
         let _ = pid;
     }

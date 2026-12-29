@@ -397,8 +397,10 @@ pub fn write_image_save_dir(dir: &std::path::Path) -> bool {
     if std::fs::create_dir_all(&home).is_err() || std::fs::create_dir_all(dir).is_err() {
         return false;
     }
-    let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-    let home_key = std::fs::canonicalize(&home).unwrap_or_else(|_| home.clone());
+    // On Windows `canonicalize` gives a `\\?\` path, which would show up in the settings.
+    let full = |p: &std::path::Path| if cfg!(windows) { std::path::absolute(p) } else { std::fs::canonicalize(p) };
+    let dir = full(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let home_key = full(&home).unwrap_or_else(|_| home.clone());
     let file = save_dir_file(&home);
     if dir == home_key {
         let _ = std::fs::remove_file(file);
@@ -408,6 +410,11 @@ pub fn write_image_save_dir(dir: &std::path::Path) -> bool {
 }
 
 pub fn data_dir() -> PathBuf {
+    // Windows sets APPDATA, and usually no HOME.
+    #[cfg(windows)]
+    if let Some(appdata) = std::env::var_os("APPDATA").map(PathBuf::from) {
+        return prefer_renamed(appdata.join("Snapo"), appdata.join("Snapwise"));
+    }
     if let Ok(home) = std::env::var("HOME") {
         let home = PathBuf::from(home);
         if cfg!(target_os = "macos") {
@@ -415,12 +422,6 @@ pub fn data_dir() -> PathBuf {
                 home.join("Library/Application Support/Snapo"),
                 home.join("Library/Application Support/Snapwise"),
             );
-        }
-        if cfg!(target_os = "windows") {
-            if let Ok(appdata) = std::env::var("APPDATA") {
-                let appdata = PathBuf::from(appdata);
-                return prefer_renamed(appdata.join("Snapo"), appdata.join("Snapwise"));
-            }
         }
         return prefer_renamed(
             home.join(".local/share/snapo"),

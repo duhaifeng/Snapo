@@ -1,6 +1,9 @@
 //! Snapo — an original screen capture and marking desk.
 //! Rust + eframe/egui. The name, icons and wording are Snapo's own.
 
+// A release build opens no console window beside the editor. A debug build keeps it for messages.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod autostart;
 mod bench;
 mod brand;
@@ -22,6 +25,9 @@ mod state;
 mod tools;
 mod ui;
 mod video_edit;
+#[cfg(windows)]
+#[cfg_attr(test, allow(dead_code))]
+mod win;
 
 use egui::ViewportBuilder;
 
@@ -60,10 +66,6 @@ fn main() -> eframe::Result<()> {
         .with_resizable(true)
         .with_transparent(true)
         .with_active(screenshot.is_none());
-    #[cfg(target_os = "windows")]
-    {
-        options.viewport = options.viewport.with_window_level(egui::WindowLevel::AlwaysOnBottom);
-    }
     // A tray click gives a native Wayland app no right to raise a window, and Wayland has no
     // always-on-top, so the capture layer opened behind other apps. XWayland allows both.
     #[cfg(target_os = "linux")]

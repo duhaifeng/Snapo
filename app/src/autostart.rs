@@ -1,20 +1,29 @@
 //! Launch Snapo when the user logs in. macOS uses a LaunchAgent; Ubuntu and
 //! other desktops use an XDG autostart entry. The files on disk are the source
 //! of truth, so turning the item off in System Settings shows up here too.
+//! Windows keeps the item in the registry (win.rs).
 
-use std::path::{Path, PathBuf};
+#[cfg(any(test, not(windows)))]
+use std::path::Path;
+#[cfg(not(windows))]
+use std::path::PathBuf;
+
+// 调用 win.rs autostart_on、set_autostart
+#[cfg(windows)]
+pub use crate::win::{autostart_on as enabled, set_autostart as set};
 
 #[cfg(target_os = "macos")]
 const LABEL: &str = "local.snapo.app";
 #[cfg(target_os = "linux")]
 const DESKTOP_NAME: &str = "snapo.desktop";
 
-#[cfg(test)]
+#[cfg(all(test, not(windows)))]
 thread_local! {
     static TEST_HOME: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Whether a login item is currently registered for this user.
+#[cfg(not(windows))]
 pub fn enabled() -> bool {
     let Some(path) = entry_path() else {
         return false;
@@ -26,6 +35,7 @@ pub fn enabled() -> bool {
 }
 
 /// Register or remove the login item. Rewrites the launch path when turning it on.
+#[cfg(not(windows))]
 pub fn set(on: bool) -> Result<(), String> {
     let path = entry_path().ok_or_else(|| "Could not find the home folder.".to_string())?;
     if !on {
@@ -48,6 +58,7 @@ pub fn refresh() {
     }
 }
 
+#[cfg(not(windows))]
 fn home_dir() -> Option<PathBuf> {
     #[cfg(test)]
     {
@@ -58,6 +69,7 @@ fn home_dir() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
 }
 
+#[cfg(not(windows))]
 fn entry_path() -> Option<PathBuf> {
     let home = home_dir()?;
     #[cfg(target_os = "macos")]
@@ -77,13 +89,9 @@ fn entry_path() -> Option<PathBuf> {
         }
         return Some(config.join("autostart").join(DESKTOP_NAME));
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    {
-        let _ = home;
-        None
-    }
 }
 
+#[cfg(not(windows))]
 fn entry_enabled(text: &str) -> bool {
     #[cfg(target_os = "linux")]
     {
@@ -102,6 +110,7 @@ fn entry_enabled(text: &str) -> bool {
     }
 }
 
+#[cfg(not(windows))]
 fn entry_text(exe: &Path) -> String {
     #[cfg(target_os = "macos")]
     {
@@ -113,7 +122,7 @@ fn entry_text(exe: &Path) -> String {
     }
 }
 
-#[cfg(any(test, not(target_os = "macos")))]
+#[cfg(any(test, target_os = "linux"))]
 fn linux_desktop(exe: &Path) -> String {
     format!(
         "[Desktop Entry]\n\
@@ -130,7 +139,7 @@ fn linux_desktop(exe: &Path) -> String {
     )
 }
 
-#[cfg(any(test, not(target_os = "macos")))]
+#[cfg(any(test, target_os = "linux"))]
 fn desktop_exec(exe: &Path) -> String {
     let raw = exe.to_string_lossy();
     if raw.chars().any(|ch| ch.is_whitespace() || matches!(ch, '"' | '\\' | '\'' | '$' | '`')) {
@@ -202,6 +211,7 @@ fn xml_escape(text: &str) -> String {
 mod tests {
     use super::*;
 
+    #[cfg(not(windows))]
     fn with_home(run: impl FnOnce(&Path)) {
         let dir = std::env::temp_dir().join(format!(
             "snapo-autostart-{}-{}",
@@ -216,6 +226,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn turning_login_launch_on_and_off_writes_then_removes_the_entry() {
         with_home(|_| {

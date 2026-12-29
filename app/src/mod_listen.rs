@@ -40,9 +40,10 @@ fn snapshot_locked() -> Result<(ModsDown, bool), String> {
     {
         macos_snapshot()
     }
-    #[cfg(all(not(test), not(target_os = "linux"), not(target_os = "macos")))]
+    #[cfg(all(not(test), windows))]
     {
-        Err("Global double-tap shortcut unavailable.".into())
+        // 调用 win.rs keys_down
+        Ok(crate::win::keys_down())
     }
 }
 
@@ -88,9 +89,10 @@ fn this_app_is_front() -> bool {
     {
         UI_FRONT.load(Ordering::Acquire)
     }
-    #[cfg(all(not(test), not(target_os = "linux"), not(target_os = "macos")))]
+    #[cfg(all(not(test), windows))]
     {
-        true
+        // 调用 win.rs front_pid
+        crate::win::front_pid() == Some(std::process::id())
     }
 }
 

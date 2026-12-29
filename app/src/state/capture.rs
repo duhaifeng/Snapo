@@ -595,8 +595,9 @@ impl App {
                 self.toast("Scroll the selected area yourself, then click Done.");
             }
             OverlayDone::Video(region, full) => {
-                let scale = self.overlay.shot_scale.max(1) as f32;
                 let grab = self.overlay.grabs.get(self.overlay.active).or_else(|| self.overlay.grabs.first());
+                // Not `shot_scale`: that is rounded, and a display can be at 125 % or 150 %.
+                let scale = grab.map(|g| g.image.width() as f32 / g.size_pts[0].max(1.0)).unwrap_or(1.0);
                 let origin = grab.map(|g| g.origin).unwrap_or([0.0, 0.0]);
                 let points = if full {
                     let size = grab.map(|g| g.size_pts).unwrap_or([region[2], region[3]]);
@@ -852,7 +853,8 @@ impl App {
     }
 
     fn capture_still_region(&mut self, points: [f32; 4]) {
-        let scale = self.overlay.shot_scale.max(1) as f32;
+        let ratio = |g: &crate::capture::screen::DisplayGrab| g.image.width() as f32 / g.size_pts[0].max(1.0);
+        let scale = self.overlay.grabs.get(self.overlay.active).map(ratio).unwrap_or(1.0);
         // 调用 capture/screen.rs capture_displays — `points` spans every display, a picture only one.
         match crate::capture::screen::capture_displays(self.caps.cursor, scale) {
             Ok(grabs) => {
@@ -860,6 +862,7 @@ impl App {
                 let Some(grab) = grabs.iter().find(on).or(grabs.first()) else {
                     return;
                 };
+                let scale = ratio(grab);
                 let region = [(points[0] - grab.origin[0]) * scale, (points[1] - grab.origin[1]) * scale, points[2] * scale, points[3] * scale];
                 let image = crate::tools::crop(&grab.image, region);
                 self.doc_name = local_name();

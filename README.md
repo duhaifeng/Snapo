@@ -10,7 +10,7 @@
 - **录屏**：区域录像，可暂停、倒计时、导出到本地
 - **标注**：箭头、文字、Callout、形状、图章、填充、模糊、裁剪等
 - **素材库**：本地保存截图与录像，Recent / Library 快速打开
-- **快捷键**：`Opt + A`（macOS）/ `Alt + A`（Linux）按当前默认模式开始截屏
+- **快捷键**：`Opt + A`（macOS）/ `Alt + A`（Linux / Windows）按当前默认模式开始截屏
 
 ## 运行
 
@@ -27,6 +27,15 @@
 cd app
 cargo run
 ```
+
+Windows 上用 PowerShell 运行（`restart.sh` 只支持 macOS 和 Linux）：
+
+```powershell
+cd app
+cargo run --release
+```
+
+录屏需要 `ffmpeg` 和 `ffprobe` 在 `PATH` 里，截图和标注不需要。窗口截图与滚动截图目前只在 macOS 上提供。
 
 常用参数：
 

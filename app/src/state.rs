@@ -886,15 +886,8 @@ pub fn pick_folder() -> Option<PathBuf> {
         }
         #[cfg(target_os = "windows")]
         {
-            let script = "Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description='Save images'; if($d.ShowDialog() -eq 'OK'){ $d.SelectedPath }";
-            let out = std::process::Command::new("powershell")
-                .args(["-NoProfile", "-Command", script])
-                .output()
-                .ok()?;
-            if !out.status.success() {
-                return None;
-            }
-            String::from_utf8_lossy(&out.stdout).trim().to_string()
+            // 调用 win.rs dialog
+            crate::win::dialog("$d=New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description='Save images'; if($d.ShowDialog($top) -eq 'OK'){ $d.SelectedPath }")?
         }
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
@@ -911,7 +904,8 @@ pub fn pick_folder() -> Option<PathBuf> {
     if raw.is_empty() {
         return None;
     }
-    let path = if raw.len() > 1 { raw.trim_end_matches(['/', '\\']) } else { raw.as_str() };
+    // On Windows only a drive root ends in a slash, and `C:` without it is another folder.
+    let path = if raw.len() > 1 && !cfg!(windows) { raw.trim_end_matches(['/', '\\']) } else { raw.as_str() };
     let dir = PathBuf::from(path);
     dir.is_dir().then_some(dir)
 }
@@ -930,18 +924,10 @@ fn pick_save_path(name: &str) -> Option<PathBuf> {
     }
     #[cfg(target_os = "windows")]
     {
-        let script = format!(
-            "Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.SaveFileDialog; $d.FileName='{safe}'; if($d.ShowDialog() -eq 'OK'){{ $d.FileName }}"
-        );
-        let out = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-Command", &script])
-            .output()
-            .ok()?;
-        if !out.status.success() {
-            return None;
-        }
-        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        return if path.is_empty() { None } else { Some(PathBuf::from(path)) };
+        // 调用 win.rs dialog — a quote inside a PowerShell string is written twice.
+        let name = safe.replace('\'', "''");
+        return crate::win::dialog(&format!("$d=New-Object System.Windows.Forms.SaveFileDialog; $d.FileName='{name}'; if($d.ShowDialog($top) -eq 'OK'){{ $d.FileName }}"))
+            .map(PathBuf::from);
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
@@ -958,6 +944,15 @@ fn pick_save_path(name: &str) -> Option<PathBuf> {
 }
 
 pub fn local_name() -> String {
+    // 调用 win.rs local_stamp
+    #[cfg(windows)]
+    return crate::win::local_stamp();
+    #[cfg(not(windows))]
+    unix_local_name()
+}
+
+#[cfg(not(windows))]
+fn unix_local_name() -> String {
     if let Ok(out) = std::process::Command::new("date").arg("+%Y-%m-%d_%H-%M-%S").output() {
         if out.status.success() {
             let text = String::from_utf8_lossy(&out.stdout).trim().to_string();

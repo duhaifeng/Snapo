@@ -2,10 +2,14 @@
 //! When that fails, the caller is told. Nothing here invents a successful capture.
 
 use image::RgbaImage;
+#[cfg(not(windows))]
 use std::path::PathBuf;
+#[cfg(not(windows))]
 use std::process::Command;
+#[cfg(not(windows))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(not(windows))]
 fn temp_png(tag: &str) -> PathBuf {
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -14,6 +18,7 @@ fn temp_png(tag: &str) -> PathBuf {
     std::env::temp_dir().join(format!("snapo-{tag}-{}-{nonce}.png", std::process::id()))
 }
 
+#[cfg(not(windows))]
 fn load_png(path: &PathBuf) -> Result<RgbaImage, String> {
     let img = image::open(path)
         .map_err(|e| format!("could not read the captured picture: {e}"))?
@@ -22,6 +27,7 @@ fn load_png(path: &PathBuf) -> Result<RgbaImage, String> {
     Ok(img)
 }
 
+#[cfg(not(windows))]
 pub fn capture_screen(cursor: bool) -> Result<RgbaImage, String> {
     let path = temp_png("screen");
     let flag = if cursor { vec!["-C".to_string()] } else { Vec::new() };
@@ -152,13 +158,21 @@ pub fn capture_display(index: u32, cursor: bool) -> Result<RgbaImage, String> {
             }
         };
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        // 调用 win.rs capture_displays
+        let grabs = crate::win::capture_displays(cursor)?;
+        let grab = grabs.into_iter().find(|g| g.index == index).ok_or("the display could not be captured")?;
+        Ok(std::sync::Arc::unwrap_or_clone(grab.image))
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         let _ = index;
         capture_screen(cursor)
     }
 }
 
+#[cfg(not(windows))]
 fn capture_command(path: &PathBuf, extra: &[&str]) -> std::io::Result<std::process::Output> {
     #[cfg(target_os = "macos")]
     {
@@ -171,19 +185,7 @@ fn capture_command(path: &PathBuf, extra: &[&str]) -> std::io::Result<std::proce
         cmd.arg(path);
         return cmd.output();
     }
-    #[cfg(target_os = "windows")]
-    {
-        let _ = extra;
-        return Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-Command",
-                "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp=New-Object System.Drawing.Bitmap($b.Width,$b.Height); $g=[System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); $bmp.Save($args[0],[System.Drawing.Imaging.ImageFormat]::Png); $g.Dispose(); $bmp.Dispose();",
-            ])
-            .arg(path)
-            .output();
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    #[cfg(not(target_os = "macos"))]
     {
         let cursor = extra.iter().any(|flag| *flag == "-C");
         match linux_capture_to(path, cursor) {
@@ -560,10 +562,10 @@ pub fn start_movie(x: f32, y: f32, w: f32, h: f32, path: &std::path::Path, curso
     {
         linux_start_movie(x, y, w, h, path, cursor)
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(windows)]
     {
-        let _ = (x, y, w, h, path, cursor);
-        Err("Video needs ffmpeg, which is not installed. Nothing was recorded.".into())
+        // 调用 win.rs start_movie
+        crate::win::start_movie([x, y, w, h], path, cursor)
     }
 }
 
@@ -618,6 +620,12 @@ const RECORDER_EXIT_PATIENCE: std::time::Duration = std::time::Duration::from_se
 
 /// Ask the recorder to stop. Does not wait.
 pub fn interrupt_movie(child: &std::process::Child) {
+    #[cfg(windows)]
+    if let Some(mut keys) = child.stdin.as_ref() {
+        // Windows has no interrupt for one process. ffmpeg closes the file on `q`.
+        let _ = std::io::Write::write_all(&mut keys, b"q");
+    }
+    #[cfg(not(windows))]
     let _ = Command::new("kill").args(["-INT", &child.id().to_string()]).status();
 }
 
@@ -659,7 +667,42 @@ pub struct DisplayGrab {
     pub image: std::sync::Arc<RgbaImage>,
 }
 
+/// One display in real pixels, as Windows reports it.
+#[cfg(any(test, windows))]
+#[derive(Clone, Copy)]
+pub struct Monitor {
+    pub left: i32,
+    pub top: i32,
+    pub width: i32,
+    pub height: i32,
+    pub scale: f32,
+}
+
+/// The real pixels under `points`, on the display that holds its middle. The
+/// video encoder needs an even width and height.
+#[cfg(any(test, windows))]
+pub fn movie_pixels(points: [f32; 4], displays: &[Monitor]) -> Option<[i32; 4]> {
+    let middle = [points[0] + points[2] * 0.5, points[1] + points[3] * 0.5];
+    let m = displays.iter().find(|m| {
+        let (x, y) = (middle[0] * m.scale - m.left as f32, middle[1] * m.scale - m.top as f32);
+        x >= 0.0 && y >= 0.0 && x < m.width as f32 && y < m.height as f32
+    })?;
+    let px = points.map(|v| (v * m.scale).round() as i32);
+    let (x, y) = (px[0].max(m.left), px[1].max(m.top));
+    let w = px[2].min(m.left + m.width - x) & !1;
+    let h = px[3].min(m.top + m.height - y) & !1;
+    (w > 0 && h > 0).then_some([x, y, w, h])
+}
+
 /// Capture every active display. The editor must already be off the screen.
+#[cfg(windows)]
+pub fn capture_displays(cursor: bool, _pixels_per_point: f32) -> Result<Vec<DisplayGrab>, String> {
+    // 调用 win.rs capture_displays
+    crate::win::capture_displays(cursor)
+}
+
+/// Capture every active display. The editor must already be off the screen.
+#[cfg(not(windows))]
 pub fn capture_displays(cursor: bool, pixels_per_point: f32) -> Result<Vec<DisplayGrab>, String> {
     let list = display_list();
     if list.is_empty() {
@@ -743,7 +786,7 @@ fn display_list() -> Vec<(u32, [f32; 2], [f32; 2], u32, u32)> {
     rows
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn display_list() -> Vec<(u32, [f32; 2], [f32; 2], u32, u32)> {
     Vec::new()
 }
@@ -755,6 +798,23 @@ pub fn permission_hint() -> String {
         "The picture came back blank. Check that this app is allowed to capture the screen.".to_string()
     } else {
         "The picture came back blank. The capture tool may be missing a permission or a running session.".to_string()
+    }
+}
+
+#[cfg(test)]
+mod monitor_tests {
+    use super::{movie_pixels, Monitor};
+
+    #[test]
+    fn a_recording_area_becomes_real_pixels_of_its_own_display() {
+        let displays = [
+            Monitor { left: 0, top: 0, width: 2880, height: 1620, scale: 1.5 },
+            Monitor { left: -1920, top: 100, width: 1920, height: 1080, scale: 1.0 },
+        ];
+        assert_eq!(movie_pixels([40.0, 20.0, 100.0, 50.0], &displays), Some([60, 30, 150, 74]), "an odd height loses one row");
+        assert_eq!(movie_pixels([-1900.0, 120.0, 300.0, 200.0], &displays), Some([-1900, 120, 300, 200]));
+        assert_eq!(movie_pixels([1890.0, 1050.0, 40.0, 40.0], &displays), Some([2835, 1575, 44, 44]), "the area stays on the display");
+        assert_eq!(movie_pixels([9000.0, 0.0, 40.0, 40.0], &displays), None);
     }
 }
 

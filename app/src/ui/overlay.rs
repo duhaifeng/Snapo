@@ -53,14 +53,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let count = overlay.grabs.len();
     for index in 0..count {
         let grab = overlay.grabs[index].clone();
+        // Windows finds each layer by its title (win.rs cover_screens).
+        let title = if cfg!(windows) { format!("Snapo capture {}", grab.index) } else { "Snapo capture".into() };
         let builder = egui::ViewportBuilder::default()
-            .with_title("Snapo capture")
+            .with_title(title)
             .with_position(grab.origin)
             .with_inner_size(grab.size_pts)
             .with_decorations(false)
             .with_always_on_top()
             // GNOME picks its own place for a new window and keeps it below the top bar.
             .with_fullscreen(cfg!(target_os = "linux"))
+            .with_taskbar(false)
+            // On Windows the shadow adds a border, and the layer would miss the screen edge.
+            .with_has_shadow(!cfg!(windows))
             .with_resizable(false)
             .with_active(index == overlay.active);
         let id = ViewportId::from_hash_of(("snapo-overlay", grab.index));
@@ -110,7 +115,10 @@ fn cover_screens() {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+use crate::win::cover_screens;
+
+#[cfg(not(any(target_os = "macos", windows)))]
 fn cover_screens() {}
 
 fn paint_display(ui: &mut egui::Ui, overlay: &mut Overlay, index: usize, grab: &DisplayGrab) {

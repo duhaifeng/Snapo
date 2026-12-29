@@ -2565,6 +2565,24 @@ fn a_recording_follows_the_display_it_was_selected_on() {
 }
 
 #[test]
+fn a_recording_keeps_its_place_on_a_display_scaled_by_half_steps() {
+    let mut app = App::for_test();
+    app.capture_mode = CaptureMode::Video;
+    app.begin_capture();
+    // Windows at 150 %: 300 real pixels are 200 points.
+    app.receive_shot(vec![crate::capture::screen::DisplayGrab {
+        index: 1,
+        origin: [0.0, 0.0],
+        size_pts: [200.0, 100.0],
+        image: std::sync::Arc::new(image::RgbaImage::new(300, 150)),
+    }]);
+    app.overlay.mode = CaptureMode::Video;
+    app.overlay.selection = Some([60.0, 30.0, 150.0, 75.0]);
+    app.accept_overlay_selection();
+    assert_eq!(app.video_job.as_ref().unwrap().points, [40.0, 20.0, 100.0, 50.0]);
+}
+
+#[test]
 fn a_damaged_newest_picture_does_not_hide_the_others() {
     let (mut app, dir) = shot_with_a_box("latest-bad");
     put_shot(&mut app, "newest", 20, [1, 2, 3, 255], (40, 40));

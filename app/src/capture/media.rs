@@ -14,6 +14,18 @@ pub struct Info {
     pub audio: String,
 }
 
+/// A console program. Windows would open a console window for each one.
+pub fn tool(name: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(name);
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::os::windows::process::CommandExt::creation_flags(&mut cmd, CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 fn bin() -> Option<PathBuf> {
     option_env!("SNAPO_MEDIA").map(PathBuf::from).filter(|p| p.is_file())
 }
@@ -45,7 +57,7 @@ fn which(name: &str) -> Option<PathBuf> {
     if path.is_file() {
         return Some(path);
     }
-    Command::new(name)
+    tool(name)
         .arg("-version")
         .output()
         .ok()
@@ -77,7 +89,7 @@ fn ffmpeg_media(args: &[String]) -> Result<String, String> {
                 .find_map(|line| line.strip_prefix("duration ").and_then(|s| s.parse::<f64>().ok()))
                 .unwrap_or(0.0);
             let more = args[3].parse::<f64>().unwrap_or(0.0) - have;
-            let result = Command::new(which("ffmpeg").ok_or_else(|| "ffmpeg is not installed".to_string())?)
+            let result = tool(which("ffmpeg").ok_or_else(|| "ffmpeg is not installed".to_string())?)
                 .args(["-y", "-i", &args[1], "-vf", &format!("tpad=stop_mode=clone:stop_duration={:.3}", more.max(0.0))])
                 .args(["-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", &args[2]])
                 .output()
@@ -95,7 +107,7 @@ fn ffmpeg_media(args: &[String]) -> Result<String, String> {
 
 fn ffprobe_json(path: &Path) -> Result<serde_json::Value, String> {
     let bin = which("ffprobe").ok_or_else(|| "ffprobe is not installed".to_string())?;
-    let out = Command::new(bin)
+    let out = tool(bin)
         .args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams"])
         .arg(path)
         .output()
@@ -141,7 +153,7 @@ fn ffmpeg_frame(path: &Path, seconds: f64, png: &Path, max_w: u32) -> Result<(),
     if let Some(parent) = png.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let mut cmd = Command::new(bin);
+    let mut cmd = tool(bin);
     cmd.args(["-y", "-ss", &format!("{seconds:.3}"), "-i"]).arg(path).args(["-frames:v", "1"]);
     if max_w > 0 {
         cmd.args(["-vf", &format!("scale={max_w}:-2")]);
@@ -208,7 +220,7 @@ fn ffmpeg_join(out: &Path, parts: &[PathBuf]) -> Result<(), String> {
         text.push_str("'\n");
     }
     std::fs::write(&list, text).map_err(|err| format!("could not list the segments: {err}"))?;
-    let copied = Command::new(&bin)
+    let copied = tool(&bin)
         .args(["-y", "-f", "concat", "-safe", "0", "-i"])
         .arg(&list)
         .args(["-c", "copy"])
@@ -218,7 +230,7 @@ fn ffmpeg_join(out: &Path, parts: &[PathBuf]) -> Result<(), String> {
     match copied {
         Ok(result) if result.status.success() && out.is_file() => Ok(()),
         Ok(_) | Err(_) => {
-            let mut cmd = Command::new(bin);
+            let mut cmd = tool(bin);
             cmd.arg("-y");
             for part in parts {
                 cmd.arg("-i").arg(part);
@@ -268,7 +280,7 @@ fn ffmpeg_export(input: &Path, out: &Path, speed: f64, ranges: &str, quality: &s
         filter.push_str(&format!("[v{i}]"));
     }
     filter.push_str(&format!("concat=n={}:v=1:a=0[v]", pieces.len()));
-    let result = Command::new(bin)
+    let result = tool(bin)
         .args(["-y", "-i"])
         .arg(input)
         .args(["-filter_complex", &filter, "-map", "[v]", "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", crf])
@@ -381,7 +393,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let clip = dir.join("clip.mov");
-        let made = Command::new(which("ffmpeg").unwrap())
+        let made = tool(which("ffmpeg").unwrap())
             .args(["-y", "-f", "lavfi", "-i", "color=c=orange:s=320x180:d=1", "-c:v", "libx264", "-pix_fmt", "yuv420p"])
             .arg(&clip)
             .output()

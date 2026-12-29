@@ -21,7 +21,12 @@ pub fn install(ctx: &egui::Context) {
         fonts.families.get_mut(&FontFamily::Proportional).unwrap().insert(0, "Helvetica".into());
         headings.insert(0, "Helvetica Bold".into());
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\segoeuib.ttf") {
+        fonts.font_data.insert("Segoe Bold".into(), Arc::new(egui::FontData::from_owned(bytes)));
+        headings.insert(0, "Segoe Bold".into());
+    }
+    #[cfg(target_os = "linux")]
     if let Ok(bytes) = std::fs::read("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf") {
         fonts.font_data.insert("DejaVu Bold".into(), Arc::new(egui::FontData::from_owned(bytes)));
         headings.insert(0, "DejaVu Bold".into());

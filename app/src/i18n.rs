@@ -215,6 +215,15 @@ fn system_tags() -> Vec<String> {
     if let Some(tags) = apple_languages() {
         return tags;
     }
+    // 调用 win.rs ui_language
+    #[cfg(windows)]
+    return vec![crate::win::ui_language()];
+    #[cfg(not(windows))]
+    env_tags()
+}
+
+#[cfg(not(windows))]
+fn env_tags() -> Vec<String> {
     if let Ok(list) = std::env::var("LANGUAGE") {
         let tags: Vec<String> = list.split(':').map(|s| s.to_string()).filter(|s| !s.is_empty()).collect();
         if !tags.is_empty() {

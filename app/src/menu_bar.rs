@@ -342,7 +342,8 @@ fn install_status_item(ctx: egui::Context) -> Result<(), String> {
     menu.append(&record).map_err(|err| err.to_string())?;
     menu.append(&sep).map_err(|err| err.to_string())?;
     menu.append(&quit).map_err(|err| err.to_string())?;
-    let (rgba, side) = crate::brand::tray_icon_rgba(128);
+    // The Windows taskbar can be light, where the white glyph would vanish. The colour tile reads on both.
+    let (rgba, side) = if cfg!(windows) { crate::brand::icon_rgba_inset(64, 1.0) } else { crate::brand::tray_icon_rgba(128) };
     let icon = tray_icon::Icon::from_rgba(rgba, side, side).map_err(|err| err.to_string())?;
     let tray = tray_icon::TrayIconBuilder::new()
         .with_id("snapo")
