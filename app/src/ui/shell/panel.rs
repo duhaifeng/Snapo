@@ -314,7 +314,6 @@ fn draw_status(app: &mut App, ui: &mut egui::Ui, bar: Rect) {
 fn draw_tray(app: &mut App, ui: &mut egui::Ui, tray: Rect) {
     let p = ui.painter();
     p.rect_filled(tray, ui::window_corners(false, true), ui::chrome());
-    let mut x = tray.left() + 16.0;
     let mut ids = app.recent_ids();
     if canvas::is_start(app) {
         ids.retain(|id| id != "current");
@@ -328,16 +327,38 @@ fn draw_tray(app: &mut App, ui: &mut egui::Ui, tray: Rect) {
             FontId::proportional(13.0),
             ui::muted(),
         );
+        app.tray_scroll = 0.0;
+        return;
     }
+    // Cards are 140 wide with an 8 gap. The row keeps 16 of padding on both ends.
+    let content_w = 16.0 + ids.len() as f32 * 148.0 - 8.0 + 16.0;
+    let max_scroll = (content_w - tray.width()).max(0.0);
+    let tray_hit = ui.interact(tray, Id::unique("tray-scroll"), Sense::hover());
+    if tray_hit.contains_pointer() {
+        // Trackpad swipe is two-axis. A vertical swipe still moves this horizontal list.
+        let scroll = ui.input(|i| i.smooth_scroll_delta);
+        let delta = scroll.x + scroll.y;
+        if delta.abs() > 0.0 {
+            app.tray_scroll -= delta;
+            ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
+        }
+    }
+    app.tray_scroll = app.tray_scroll.clamp(0.0, max_scroll);
+    let p = ui.painter().with_clip_rect(tray);
+    let mut x = tray.left() + 16.0 - app.tray_scroll;
     for id in ids {
         let rect = Rect::from_min_size(Pos2::new(x, tray.top() + 14.0), Vec2::new(140.0, 87.0));
+        x += 148.0;
+        if !rect.intersects(tray) {
+            continue;
+        }
         let selected = id == app.current_id || (app.current_id.is_empty() && id == "current");
-        let hit = ui.interact(rect, Id::unique(("recent", &id)), Sense::click());
+        let hit = ui.interact(rect.intersect(tray), Id::unique(("recent", &id)), Sense::click());
         p.rect_filled(rect, ui::R8, ui::canvas());
         let tex = if selected { app.live_thumb(ui.ctx()) } else { app.thumb(ui.ctx(), &id) };
         if let Some(tex) = tex {
             let bounds = ui::thumbnail_bounds(&tex, rect.shrink(5.0));
-            checker_mini(p, bounds);
+            checker_mini(&p, bounds);
             p.image(tex.id(), bounds, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
         }
         if let Some(it) = app.library.items.iter().find(|it| it.id == id) {
@@ -357,10 +378,10 @@ fn draw_tray(app: &mut App, ui: &mut egui::Ui, tray: Rect) {
         let can_delete = app.persist && app.library.items.iter().any(|it| it.id == id);
         let del = Rect::from_min_size(rect.right_top() + Vec2::new(-24.0, 4.0), Vec2::splat(20.0));
         let mut trashed = false;
-        if can_delete {
-            let del_hit = ui.interact(del, Id::unique(("shot-trash", &id)), Sense::click());
+        if can_delete && del.intersects(tray) {
+            let del_hit = ui.interact(del.intersect(tray), Id::unique(("shot-trash", &id)), Sense::click());
             p.rect_filled(del, 5.0, if del_hit.hovered() { ui::record() } else { Color32::from_black_alpha(170) });
-            icons::paint(p, del.shrink(3.0), Icon::Trash, Color32::WHITE);
+            icons::paint(&p, del.shrink(3.0), Icon::Trash, Color32::WHITE);
             if del_hit
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .on_hover_text(crate::i18n::t(crate::i18n::Key::MoveToTrash))
@@ -368,15 +389,12 @@ fn draw_tray(app: &mut App, ui: &mut egui::Ui, tray: Rect) {
             {
                 app.delete_item(&id);
                 trashed = true;
+                ui.ctx().request_repaint();
             }
         }
         let on_delete = can_delete && hit.interact_pointer_pos().is_some_and(|pos| del.contains(pos));
         if !trashed && !on_delete && hit.clicked() && app.persist && !selected {
             app.load_id(&id);
-        }
-        x += 148.0;
-        if x > tray.right() - 140.0 {
-            break;
         }
     }
 }

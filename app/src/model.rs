@@ -326,6 +326,11 @@ pub enum MarkKind {
     Pen {
         pts: Vec<[f32; 2]>,
     },
+    Image {
+        rect: [f32; 4],
+        #[serde(with = "png_b64")]
+        png: Vec<u8>,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -366,7 +371,8 @@ impl Mark {
             | MarkKind::Blur { rect, .. }
             | MarkKind::Highlight { rect }
             | MarkKind::Spotlight { rect }
-            | MarkKind::Magnify { rect, .. } => *rect,
+            | MarkKind::Magnify { rect, .. }
+            | MarkKind::Image { rect, .. } => *rect,
             MarkKind::Callout { rect, tail, .. } => {
                 let mut r = *rect;
                 r = union_rect(r, [tail[0], tail[1], 1.0, 1.0]);
@@ -406,7 +412,8 @@ impl Mark {
             | MarkKind::Blur { rect, .. }
             | MarkKind::Highlight { rect }
             | MarkKind::Spotlight { rect }
-            | MarkKind::Magnify { rect, .. } => shift_rect(rect),
+            | MarkKind::Magnify { rect, .. }
+            | MarkKind::Image { rect, .. } => shift_rect(rect),
             MarkKind::Callout { rect, tail, .. } => {
                 shift_rect(rect);
                 shift(tail);
@@ -471,7 +478,8 @@ fn box_points(rect: [f32; 4]) -> Vec<[f32; 2]> {
             | MarkKind::Highlight { rect }
             | MarkKind::Spotlight { rect }
             | MarkKind::Magnify { rect, .. }
-            | MarkKind::Callout { rect, .. } => *rect,
+            | MarkKind::Callout { rect, .. }
+            | MarkKind::Image { rect, .. } => *rect,
             MarkKind::Step { center, radius, .. } => {
                 [center[0] - radius, center[1] - radius, radius * 2.0, radius * 2.0]
             }
@@ -492,7 +500,8 @@ fn box_points(rect: [f32; 4]) -> Vec<[f32; 2]> {
             | MarkKind::Blur { rect: slot, .. }
             | MarkKind::Highlight { rect: slot }
             | MarkKind::Spotlight { rect: slot }
-            | MarkKind::Magnify { rect: slot, .. } => *slot = rect,
+            | MarkKind::Magnify { rect: slot, .. }
+            | MarkKind::Image { rect: slot, .. } => *slot = rect,
             MarkKind::Callout { rect: slot, tail, .. } => {
                 // The tail rides on the side it points out of. Left behind, a growing body would cover it.
                 for i in 0..2 {
@@ -533,8 +542,71 @@ fn box_points(rect: [f32; 4]) -> Vec<[f32; 2]> {
             MarkKind::Magnify { .. } => Tool::Magnify,
             MarkKind::Step { .. } => Tool::Step,
             MarkKind::Pen { .. } => Tool::Pen,
+            MarkKind::Image { .. } => Tool::Move,
         }
     }
+}
+
+mod png_b64 {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(bytes: &Vec<u8>, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&super::b64_encode(bytes))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        super::b64_decode(&text).ok_or_else(|| serde::de::Error::custom("png"))
+    }
+}
+
+fn b64_encode(data: &[u8]) -> String {
+    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let n = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
+        out.push(T[((n >> 18) & 63) as usize] as char);
+        out.push(T[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 { T[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { T[(n & 63) as usize] as char } else { '=' });
+    }
+    out
+}
+
+fn b64_decode(text: &str) -> Option<Vec<u8>> {
+    fn val(c: u8) -> Option<u8> {
+        Some(match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        })
+    }
+    let bytes: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if bytes.len() % 4 != 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
+    for chunk in bytes.chunks(4) {
+        let pad = chunk.iter().filter(|&&c| c == b'=').count();
+        let a = val(chunk[0])?;
+        let b = val(chunk[1])?;
+        let c = if chunk[2] == b'=' { 0 } else { val(chunk[2])? };
+        let d = if chunk[3] == b'=' { 0 } else { val(chunk[3])? };
+        let n = (u32::from(a) << 18) | (u32::from(b) << 12) | (u32::from(c) << 6) | u32::from(d);
+        out.push((n >> 16) as u8);
+        if pad < 2 {
+            out.push((n >> 8) as u8);
+        }
+        if pad < 1 {
+            out.push(n as u8);
+        }
+    }
+    Some(out)
 }
 
 pub fn rect_from_points(pts: &[[f32; 2]], pad: f32) -> [f32; 4] {
@@ -571,6 +643,13 @@ pub fn rect_contains(r: [f32; 4], p: [f32; 2]) -> bool {
     p[0] >= r[0] && p[1] >= r[1] && p[0] <= r[0] + r[2] && p[1] <= r[1] + r[3]
 }
 
+pub fn rect_fully_inside(outer: [f32; 4], inner: [f32; 4]) -> bool {
+    inner[0] >= outer[0]
+        && inner[1] >= outer[1]
+        && inner[0] + inner[2] <= outer[0] + outer[2]
+        && inner[1] + inner[3] <= outer[1] + outer[3]
+}
+
 pub fn rects_intersect(a: [f32; 4], b: [f32; 4]) -> bool {
     a[0] < b[0] + b[2] && a[0] + a[2] > b[0] && a[1] < b[1] + b[3] && a[1] + a[3] > b[1]
 }
@@ -588,6 +667,7 @@ pub struct Snap {
     pub image: Arc<RgbaImage>,
     pub marks: Vec<Mark>,
     pub selected: Vec<u64>,
+    pub region_sel: Option<[f32; 4]>,
     pub step_n: u32,
 }
 

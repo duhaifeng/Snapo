@@ -5,6 +5,7 @@ fn interact(app: &mut App, ui: &mut egui::Ui, canvas: Rect, view: &View) {
     // 填充工具只认指针下的位置。留着选中项的话，挑颜色会改到它的描边，拖拽也会先抓到它的手柄。
     if app.tool == Tool::Fill {
         app.selected.clear();
+        app.region_sel = None;
     }
     let space = ui.input(|i| i.key_down(egui::Key::Space));
     if response.hovered() {
@@ -124,7 +125,16 @@ fn interact(app: &mut App, ui: &mut egui::Ui, canvas: Rect, view: &View) {
             // 拖拽要过一小段才被识别，此时指针已偏离按下点；落点判断和移动起点都用按下点，否则会“打滑”。
             let press_pt = view.to_image(aim);
             match app.tool {
-                Tool::Move => begin_move(app, press_pt),
+                Tool::Move => {
+                    if app.region_sel.is_some_and(|rect| rect_contains(rect, press_pt)) && app.lift_region() {
+                        app.drag = Some(Drag::Move {
+                            origin: press_pt,
+                            snapshot: app.marks.clone(),
+                        });
+                    } else {
+                        begin_move(app, press_pt);
+                    }
+                }
                 Tool::Selection => {
                     if hit_selected(app, press_pt) {
                         begin_move(app, press_pt);
@@ -166,6 +176,13 @@ fn interact(app: &mut App, ui: &mut egui::Ui, canvas: Rect, view: &View) {
                         mark.translate(dx, dy);
                     }
                 }
+                if let Some(id) = app.selected.first().copied() {
+                    if let Some(mark) = app.marks.iter().find(|m| m.id == id) {
+                        if app.region_sel.is_some() && matches!(mark.kind, MarkKind::Image { .. }) {
+                            app.region_sel = Some(mark.edit_rect());
+                        }
+                    }
+                }
                 app.bump();
             }
             Some(Drag::Marquee { origin }) => {
@@ -200,8 +217,12 @@ fn interact(app: &mut App, ui: &mut egui::Ui, canvas: Rect, view: &View) {
             }
             Some(Drag::ResizeMark { id, handle, origin }) => {
                 if let Some(mark) = app.marks.iter_mut().find(|m| m.id == id) {
+                    let follows = app.region_sel == Some(mark.edit_rect());
                     if !move_endpoint(mark, handle, image_pt) {
                         mark.set_edit_rect(resized_rect(origin, handle, image_pt));
+                    }
+                    if follows {
+                        app.region_sel = Some(mark.edit_rect());
                     }
                 }
             }
@@ -254,6 +275,9 @@ fn interact(app: &mut App, ui: &mut egui::Ui, canvas: Rect, view: &View) {
                     }
                 }
                 app.marquee = None;
+                if rect[2] >= 3.0 && rect[3] >= 3.0 {
+                    app.region_sel = Some(rect);
+                }
                 if let [id] = app.selected[..] {
                     app.adopt(id);
                 }
@@ -359,7 +383,12 @@ fn interact(app: &mut App, ui: &mut egui::Ui, canvas: Rect, view: &View) {
                 }
             }
         } else if !placing && !shift {
+            let keep_region = app.tool == Tool::Move
+                && app.region_sel.is_some_and(|rect| rect_contains(rect, image_pt));
             app.selected.clear();
+            if !keep_region {
+                app.region_sel = None;
+            }
         }
     }
 
@@ -464,6 +493,7 @@ fn begin_move(app: &mut App, image_pt: [f32; 2]) {
         None => return,
     }
     app.expand_groups();
+    app.region_sel = None;
     if app.marks.iter().any(|m| app.selected.contains(&m.id) && m.locked) && app.selected.iter().all(|id| app.marks.iter().any(|m| m.id == *id && m.locked)) {
         return;
     }

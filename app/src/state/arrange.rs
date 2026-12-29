@@ -301,6 +301,7 @@ impl App {
         self.current_id = slot.id;
         self.dirty = slot.dirty;
         self.selected.clear();
+        self.region_sel = None;
         self.note_image();
         self.effect_cache.clear();
         self.history.clear();
@@ -392,6 +393,7 @@ impl App {
             } else {
                 mirror_y(mark, h);
             }
+            flip_image_pixels(mark, horizontal);
         }
         self.note_image();
         self.bump();
@@ -411,11 +413,13 @@ impl App {
             "undo" => self.undo(),
             "redo" => self.redo(),
             "cut" => {
-                self.copy_marks();
-                self.delete_selected();
+                self.copy_now();
+                if self.region_sel.is_none() {
+                    self.delete_selected();
+                }
             }
-            "copy" => self.copy_marks(),
-            "paste" => self.paste_marks(),
+            "copy" => self.copy_now(),
+            "paste" => self.paste_now(),
             "duplicate" => self.duplicate_selected(),
             "delete" => self.delete_selected(),
             "select-all" => self.selected = self.marks.iter().map(|m| m.id).collect(),
@@ -492,4 +496,19 @@ fn mirror_y(mark: &mut crate::model::Mark, h: f32) {
     let mut r = mark.edit_rect();
     r[1] = h - r[1] - r[3];
     mark.set_edit_rect(r);
+}
+
+fn flip_image_pixels(mark: &mut crate::model::Mark, horizontal: bool) {
+    let crate::model::MarkKind::Image { png, .. } = &mut mark.kind else {
+        return;
+    };
+    let Some(src) = crate::render::decode_png(png) else {
+        return;
+    };
+    let flipped = if horizontal {
+        image::imageops::flip_horizontal(&src)
+    } else {
+        image::imageops::flip_vertical(&src)
+    };
+    *png = crate::render::png_bytes(&flipped);
 }

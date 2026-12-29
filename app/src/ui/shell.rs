@@ -82,6 +82,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         p.galley(bar.min + Vec2::new(16.0, 8.0), message, ui::text());
         if app.message.starts_with("Deleted") && ui.interact(bar, Id::unique("toast-undo"), Sense::click()).clicked() {
             app.undo_delete();
+            ui.ctx().request_repaint();
         }
     }
 

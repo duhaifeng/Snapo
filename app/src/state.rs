@@ -148,7 +148,7 @@ pub struct App {
     pub quick_index: usize,
     pub zoom: f32,
     pub pan: Vec2,
-    /// The next editor frame scales a new capture to the canvas.
+    /// The next editor frame scales a new capture to the canvas, up to 2×.
     pub fit_pending: bool,
     pub show_panel: bool,
     pub panel_w: f32,
@@ -161,6 +161,8 @@ pub struct App {
     pub editing: Option<u64>,
     pub edit_text: String,
     pub marquee: Option<[f32; 4]>,
+    /// Kept after a Selection drag so Cmd+C can copy that patch of the picture.
+    pub region_sel: Option<[f32; 4]>,
     pub message: String,
     pub screenshot: Option<PathBuf>,
     pub frames: u32,
@@ -186,6 +188,8 @@ pub struct App {
     pub player: crate::video_edit::Player,
     pub jpeg_quality: u8,
     pub clip_marks: Vec<Mark>,
+    /// Pixels last copied from a region or the system clipboard, pasted as an image control.
+    pub clip_image: Option<RgbaImage>,
     pub theme_name: &'static str,
     /// 0 follows the system, 1 dark, 2 light.
     pub theme_mode: u8,
@@ -195,6 +199,8 @@ pub struct App {
     pub tex_nearest: bool,
     pub editor_hidden: bool,
     pub screen: Rect,
+    /// Horizontal offset of the screenshot list at the bottom of the editor.
+    pub tray_scroll: f32,
     pub shift_key: bool,
     pub alt_key: bool,
     pub fill_tolerance: u8,
@@ -228,6 +234,12 @@ pub struct App {
     /// Thumbnail grid of the on-screen windows.
     pub gallery: Option<WindowGallery>,
     pub editor_home: Option<Pos2>,
+    /// The editor was the front window when this capture started.
+    pub editor_was_front: bool,
+    /// Front app at the start of this capture, restored if Esc leaves the shot.
+    pub previous_front_pid: Option<i32>,
+    /// Front-app snapshot is already taken for the capture now running.
+    capture_front_remembered: bool,
     pub caps: crate::capture_prefs::CapturePrefs,
     pub cap_menu: u8,
     pub settings_open: bool,
@@ -317,6 +329,7 @@ impl App {
             editing: None,
             edit_text: String::new(),
             marquee: None,
+            region_sel: None,
             message: String::new(),
             screenshot: screenshot.clone(),
             frames: 0,
@@ -345,6 +358,7 @@ impl App {
             player: crate::video_edit::Player::idle(),
             jpeg_quality: 90,
             clip_marks: Vec::new(),
+            clip_image: None,
             theme_name: "System",
             theme_mode: 0,
             maximized: false,
@@ -353,6 +367,7 @@ impl App {
             tex_nearest: false,
             editor_hidden: false,
             screen: Rect::from_min_size(Pos2::ZERO, Vec2::new(1165.0, 699.0)),
+            tray_scroll: 0.0,
             shift_key: false,
             alt_key: false,
             fill_tolerance: 18,
@@ -378,6 +393,9 @@ impl App {
             shoot_rx: None,
             gallery: None,
             editor_home: None,
+            editor_was_front: true,
+            previous_front_pid: None,
+            capture_front_remembered: false,
             caps: crate::capture_prefs::CapturePrefs::default(),
             cap_menu: 0,
             settings_open: false,
@@ -692,6 +710,7 @@ impl App {
             editing: None,
             edit_text: String::new(),
             marquee: None,
+            region_sel: None,
             message: String::new(),
             screenshot: None,
             frames: 0,
@@ -716,6 +735,7 @@ impl App {
             player: crate::video_edit::Player::idle(),
             jpeg_quality: 90,
             clip_marks: Vec::new(),
+            clip_image: None,
             theme_name: "System",
             theme_mode: 0,
             maximized: false,
@@ -724,6 +744,7 @@ impl App {
             tex_nearest: false,
             editor_hidden: false,
             screen: Rect::from_min_size(Pos2::ZERO, Vec2::new(1165.0, 699.0)),
+            tray_scroll: 0.0,
             shift_key: false,
             alt_key: false,
             fill_tolerance: 18,
@@ -749,6 +770,9 @@ impl App {
             shoot_rx: None,
             gallery: None,
             editor_home: None,
+            editor_was_front: true,
+            previous_front_pid: None,
+            capture_front_remembered: false,
             caps: crate::capture_prefs::CapturePrefs::default(),
             cap_menu: 0,
             settings_open: false,
@@ -837,6 +861,7 @@ impl App {
             image: Arc::clone(&self.image),
             marks: self.marks.clone(),
             selected: self.selected.clone(),
+            region_sel: self.region_sel,
             step_n: self.step_n,
         }
     }
@@ -846,6 +871,7 @@ impl App {
         self.image = snap.image;
         self.marks = snap.marks;
         self.selected = snap.selected;
+        self.region_sel = snap.region_sel;
         self.step_n = snap.step_n;
         if image_changed {
             self.note_image();

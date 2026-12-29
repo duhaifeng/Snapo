@@ -20,6 +20,7 @@ fn undo_restores_the_previous_marks() {
         image: Arc::clone(&image),
         marks: vec![mark_at(1, 0.0)],
         selected: vec![],
+        region_sel: None,
         step_n: 1,
     };
     history.push(first.clone());
@@ -27,6 +28,7 @@ fn undo_restores_the_previous_marks() {
         image,
         marks: vec![mark_at(1, 0.0), mark_at(2, 30.0)],
         selected: vec![2],
+        region_sel: None,
         step_n: 1,
     };
     let restored = history.undo(current).expect("undo");

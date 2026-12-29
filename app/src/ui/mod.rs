@@ -52,6 +52,49 @@ fn lit() -> bool {
     LIGHT.load(Ordering::Relaxed)
 }
 
+/// Process id of the app that owns the front window, if the system reports one.
+pub fn frontmost_app_pid() -> Option<i32> {
+    #[cfg(test)]
+    {
+        None
+    }
+    #[cfg(all(not(test), target_os = "macos"))]
+    {
+        use objc2_app_kit::NSWorkspace;
+        // SAFETY: AppKit front-app query on the main thread that runs the editor.
+        unsafe {
+            NSWorkspace::sharedWorkspace()
+                .frontmostApplication()
+                .map(|app| app.processIdentifier())
+        }
+    }
+    #[cfg(all(not(test), not(target_os = "macos")))]
+    {
+        None
+    }
+}
+
+/// Put `pid` back in front after a cancelled capture. Snapo itself is left alone.
+pub fn activate_app_pid(pid: i32) {
+    if pid == std::process::id() as i32 {
+        return;
+    }
+    #[cfg(all(not(test), target_os = "macos"))]
+    {
+        use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
+        // SAFETY: activating another running app by pid, from the main thread.
+        unsafe {
+            if let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) {
+                app.activateWithOptions(NSApplicationActivationOptions(0));
+            }
+        }
+    }
+    #[cfg(any(test, not(target_os = "macos")))]
+    {
+        let _ = pid;
+    }
+}
+
 /// Whether a window can be placed or moved off the screen by the app.
 pub fn windows_can_move() -> bool {
     #[cfg(target_os = "linux")]

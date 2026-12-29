@@ -163,7 +163,7 @@ fn help_popup(app: &mut App, ui: &mut egui::Ui, mut rect: Rect) {
     let lines = [
         "Drag on the picture to mark it.",
         "Cmd/Ctrl Z undo, Shift redo.",
-        "Cmd/Ctrl C V copy and paste marks.",
+        "Cmd/Ctrl C V copy and paste marks or a selected region.",
         "Arrow keys nudge. Delete removes.",
         "Shortcuts live in Settings.",
         "Screenshot options are in Preferences.",

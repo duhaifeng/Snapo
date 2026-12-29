@@ -260,6 +260,8 @@ fn dispatch(app: &mut App, ctx: &egui::Context, id: &str) {
         STATUS_REGION | STATUS_SCROLL | STATUS_RECORD => {
             // The capture prompt on Ubuntu only appears for the focused app,
             // and the shot itself waits until this window has left the screen.
+            // state::capture::remember_capture_front — snapshot the front app before this Focus.
+            app.remember_capture_front();
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             if app.start_status_capture(id) {

@@ -111,6 +111,7 @@ fn align_distribute_stack_lock_group_and_paste() {
     assert!(group != 0 && app.marks.iter().all(|m| m.group == group));
     app.perform("ungroup");
     assert!(app.marks.iter().all(|m| m.group == 0));
+    app.region_sel = None;
     app.selected = vec![app.marks[0].id];
     let before = app.marks.len();
     app.perform("copy");
@@ -972,8 +973,10 @@ fn capture_crops_the_picture_taken_before_the_overlay() {
     assert!(!app.fit_pending);
     let canvas_w = 1165.0 - 269.0;
     let canvas_h = 699.0 - 34.0 - 57.0 - 1.0 - 44.0 - 115.0;
-    let expect = f32::min((canvas_w as f32 - 24.0) / 120.0, (canvas_h as f32 - 24.0) / 60.0);
-    assert!((app.zoom - expect).abs() < 0.01, "a new capture fills the editor, zoom {} vs {}", app.zoom, expect);
+    let fill = f32::min((canvas_w as f32 - 24.0) / 120.0, (canvas_h as f32 - 24.0) / 60.0);
+    let expect = fill.min(2.0);
+    assert!(fill > 2.0, "this capture is small enough that filling the editor would exceed 2×, fill {fill}");
+    assert!((app.zoom - expect).abs() < 0.01, "a small capture stops at 2×, zoom {} vs {}", app.zoom, expect);
 }
 
 fn scroll_selection(app: &mut App) {
@@ -1280,6 +1283,138 @@ fn deleting_a_library_item_can_be_undone() {
     let trashed = app.library.trashed.clone().unwrap();
     app.library.purge_trash(&trashed.id);
     assert!(!dir.join("trash").join(format!("{id}.png")).exists(), "expiry removes the file for good");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn put_shot(app: &mut App, id: &str, created: i64, pixel: [u8; 4], size: (u32, u32)) {
+    let image = image::RgbaImage::from_pixel(size.0, size.1, Rgba(pixel));
+    app.library.upsert(
+        crate::library::Item {
+            id: id.into(),
+            name: id.into(),
+            created,
+            tags: Vec::new(),
+            width: size.0,
+            height: size.1,
+            scale: 1,
+            duration: 0.0,
+            video: String::new(),
+        },
+        &crate::render::png_bytes(&image),
+        &[],
+        &crate::model::Style::default(),
+    );
+}
+
+#[test]
+fn deleting_the_open_picture_replaces_the_editor_image() {
+    let dir = std::env::temp_dir().join(format!("snapo-del-open-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut app = App::for_test();
+    app.persist = true;
+    app.library = crate::library::Library::in_dir(dir.clone());
+    put_shot(&mut app, "older-shot", 10, [1, 2, 3, 255], (4, 4));
+    put_shot(&mut app, "newer-shot", 20, [9, 8, 7, 255], (6, 5));
+    assert!(app.load_id("newer-shot"));
+    assert_eq!(app.image.get_pixel(0, 0).0, [9, 8, 7, 255]);
+    app.delete_item("newer-shot");
+    assert_ne!(app.current_id, "newer-shot", "the deleted picture cannot stay open");
+    assert_eq!(app.image.get_pixel(0, 0).0, [1, 2, 3, 255], "the editor must show the remaining picture");
+    assert!(!app.recent_ids().iter().any(|id| id == "newer-shot" || id == "current"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn deleting_the_last_picture_clears_the_editor() {
+    let dir = std::env::temp_dir().join(format!("snapo-del-last-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut app = App::for_test();
+    app.persist = true;
+    app.library = crate::library::Library::in_dir(dir.clone());
+    put_shot(&mut app, "only-shot", 10, [4, 5, 6, 255], (8, 7));
+    assert!(app.load_id("only-shot"));
+    app.delete_item("only-shot");
+    assert!(app.current_id.is_empty() || app.current_id == "current");
+    assert_ne!(app.image.get_pixel(0, 0).0, [4, 5, 6, 255], "the deleted picture must leave the canvas");
+    assert!(app.library.items.is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn clicking_tray_delete_hides_the_picture_on_the_next_frame() {
+    let dir = std::env::temp_dir().join(format!("snapo-del-tray-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (ctx, mut app, mut clock) = fresh();
+    crate::ui::icons::install(&ctx);
+    app.persist = true;
+    app.library = crate::library::Library::in_dir(dir.clone());
+    put_shot(&mut app, "older-shot", 10, [1, 2, 3, 255], (4, 4));
+    put_shot(&mut app, "newer-shot", 20, [9, 8, 7, 255], (6, 5));
+    assert!(app.load_id("newer-shot"));
+    frame_once(&ctx, &mut app, &mut clock);
+    // First tray card is the newest picture; its trash button sits at the card's top-right.
+    click(&ctx, &mut app, &mut clock, Pos2::new(142.0, 612.0));
+    assert_eq!(app.message, "Deleted - Undo");
+    assert_ne!(app.image.get_pixel(0, 0).0, [9, 8, 7, 255], "the canvas must drop the deleted picture without another click");
+    assert_eq!(app.current_id, "older-shot");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn trackpad_scroll_reveals_older_tray_pictures() {
+    let dir = std::env::temp_dir().join(format!("snapo-tray-scroll-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (ctx, mut app, mut clock) = fresh();
+    crate::ui::icons::install(&ctx);
+    app.persist = true;
+    app.library = crate::library::Library::in_dir(dir.clone());
+    for i in 0..12 {
+        put_shot(&mut app, &format!("shot-{i:02}"), 12 - i, [i as u8, 20, 30, 255], (4, 4));
+    }
+    assert!(app.load_id("shot-00"));
+    frame_once(&ctx, &mut app, &mut clock);
+    // The oldest cards sit past the right edge of the 1165-wide test window.
+    let tray_y = 641.0;
+    click(&ctx, &mut app, &mut clock, Pos2::new(1079.0, tray_y));
+    assert_ne!(app.current_id, "shot-11", "the oldest picture is off the right edge before scrolling");
+    assert!(app.load_id("shot-00"));
+    frame_once(&ctx, &mut app, &mut clock);
+
+    let hover = Pos2::new(400.0, tray_y);
+    step(&ctx, &mut app, &mut clock, vec![Event::PointerMoved(hover)]);
+    step(
+        &ctx,
+        &mut app,
+        &mut clock,
+        vec![
+            Event::PointerMoved(hover),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: Vec2::ZERO,
+                phase: egui::TouchPhase::Start,
+                source: egui::MouseWheelSource::Trackpad,
+                modifiers: Modifiers::default(),
+            },
+        ],
+    );
+    // Negative X moves the row left, so earlier pictures on the right come into view.
+    step(
+        &ctx,
+        &mut app,
+        &mut clock,
+        vec![
+            Event::PointerMoved(hover),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: Vec2::new(-800.0, 0.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Trackpad,
+                modifiers: Modifiers::default(),
+            },
+        ],
+    );
+    click(&ctx, &mut app, &mut clock, Pos2::new(1079.0, tray_y));
+    assert_eq!(app.current_id, "shot-11", "a trackpad slide should bring the oldest picture into view");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1862,6 +1997,33 @@ fn a_capture_from_the_dock_brings_the_editor_home() {
 }
 
 #[test]
+fn escape_cancel_does_not_raise_a_background_editor() {
+    let (ctx, mut app, mut clock) = fresh();
+    app.frames = 100;
+    app.persist = true;
+    app.library.dir = std::env::temp_dir().join(format!("snapo-esc-{}", std::process::id()));
+    let home = Pos2::new(200.0, 100.0);
+    let parked = Pos2::new(-12000.0, -12000.0);
+    app.begin_capture();
+    window_pass(&ctx, &mut app, &mut clock, Some(home));
+    app.shoot_wait = 1_000;
+    window_pass(&ctx, &mut app, &mut clock, Some(parked));
+    // The shot started while another app was in front.
+    app.editor_was_front = false;
+    app.overlay.open = true;
+    key_press(&ctx, &mut app, &mut clock, Key::Escape, false, false);
+    assert!(!app.overlay.open, "esc leaves the screenshot");
+    let output = window_pass(&ctx, &mut app, &mut clock, Some(parked));
+    let commands = root_commands(&output);
+    let back = commands.iter().any(|c| *c == egui::ViewportCommand::OuterPosition(home));
+    assert!(back, "the editor returns to its place: {commands:?}");
+    assert!(
+        !commands.contains(&egui::ViewportCommand::Focus),
+        "esc must not bring a background editor to the front: {commands:?}"
+    );
+}
+
+#[test]
 fn a_file_dialog_does_not_block_the_window() {
     let (ctx, mut app, mut clock) = fresh();
     app.frames = 100;
@@ -1973,6 +2135,110 @@ fn clicking_keep_records_closes_the_save_move_prompt() {
     let _ = std::fs::remove_dir_all(&dir);
     assert!(app.save_move.is_none(), "Don't move closes the prompt");
     assert!(app.settings_open, "the click stays on the settings panel");
+}
+
+#[test]
+fn a_selected_region_copies_and_pastes_as_an_image_control() {
+    let (ctx, mut app, mut clock) = fresh();
+    {
+        let img = std::sync::Arc::make_mut(&mut app.image);
+        for y in 40..90 {
+            for x in 50..130 {
+                img.put_pixel(x, y, Rgba([220, 30, 40, 255]));
+            }
+        }
+    }
+    app.note_image();
+    click(&ctx, &mut app, &mut clock, Pos2::new(429.0, 54.0));
+    drag(&ctx, &mut app, &mut clock, at(50.0, 40.0), at(130.0, 90.0));
+    let region = app.region_sel.expect("the drag keeps the selected region");
+    assert!((region[2] - 80.0).abs() < 3.0 && (region[3] - 50.0).abs() < 3.0, "region {region:?}");
+    key_press(&ctx, &mut app, &mut clock, Key::C, true, false);
+    let copied = app.clip_image.as_ref().expect("the region is copied");
+    assert_eq!(copied.get_pixel(2, 2).0, [220, 30, 40, 255]);
+    assert!((copied.width() as f32 - region[2]).abs() < 2.0 && (copied.height() as f32 - region[3]).abs() < 2.0);
+    key_press(&ctx, &mut app, &mut clock, Key::V, true, false);
+    assert_eq!(app.marks.len(), 1);
+    let MarkKind::Image { rect, .. } = app.marks[0].kind.clone() else {
+        panic!("paste places an image control");
+    };
+    assert!((rect[0] - (region[0] + 20.0)).abs() < 1.0);
+    let before = app.marks[0].edit_rect();
+    let mid = [before[0] + before[2] * 0.5, before[1] + before[3] * 0.5];
+    drag(&ctx, &mut app, &mut clock, at(mid[0], mid[1]), at(mid[0] + 40.0, mid[1] + 25.0));
+    let moved = app.marks[0].edit_rect();
+    assert!((moved[0] - before[0] - 40.0).abs() < 3.0, "drag moves the image, {before:?} -> {moved:?}");
+    let handle = [moved[0] + moved[2], moved[1] + moved[3]];
+    drag(&ctx, &mut app, &mut clock, at(handle[0], handle[1]), at(handle[0] + 30.0, handle[1] + 20.0));
+    let sized = app.marks[0].edit_rect();
+    assert!(sized[2] > moved[2] + 20.0 && sized[3] > moved[3] + 10.0, "handle resizes the image, {moved:?} -> {sized:?}");
+    let flat = app.flat();
+    let sample = flat.get_pixel((sized[0] + 4.0) as u32, (sized[1] + 4.0) as u32).0;
+    assert_eq!(sample, [220, 30, 40, 255], "the pasted pixels stay in the export");
+}
+
+#[test]
+fn move_tool_drags_the_selected_region() {
+    let (ctx, mut app, mut clock) = fresh();
+    {
+        let img = std::sync::Arc::make_mut(&mut app.image);
+        for y in 40..90 {
+            for x in 50..130 {
+                img.put_pixel(x, y, Rgba([220, 30, 40, 255]));
+            }
+        }
+    }
+    app.note_image();
+    click(&ctx, &mut app, &mut clock, Pos2::new(429.0, 54.0));
+    drag(&ctx, &mut app, &mut clock, at(50.0, 40.0), at(130.0, 90.0));
+    let region = app.region_sel.expect("the drag keeps the selected region");
+    app.tool = Tool::Move;
+    drag(&ctx, &mut app, &mut clock, at(region[0] + 20.0, region[1] + 16.0), at(region[0] + 90.0, region[1] + 70.0));
+    let moved = app.region_sel.expect("the region follows the drag");
+    assert!((moved[0] - region[0] - 70.0).abs() < 3.0 && (moved[1] - region[1] - 54.0).abs() < 3.0, "region {region:?} -> {moved:?}");
+    assert!(matches!(app.marks[0].kind, MarkKind::Image { .. }), "the lifted region becomes an image control");
+    let flat = app.flat();
+    let hole = flat.get_pixel((region[0] + 4.0) as u32, (region[1] + 4.0) as u32).0;
+    assert_eq!(hole[3], 0, "the old place is cut out, got {hole:?}");
+    let landed = flat.get_pixel((moved[0] + 4.0) as u32, (moved[1] + 4.0) as u32).0;
+    assert_eq!(landed, [220, 30, 40, 255], "the region pixels land at the new place");
+
+    drag(&ctx, &mut app, &mut clock, at(moved[0] + 20.0, moved[1] + 16.0), at(moved[0] + 60.0, moved[1] + 16.0));
+    let again = app.region_sel.expect("the region stays selected");
+    assert!((again[0] - moved[0] - 40.0).abs() < 3.0, "a second drag moves it on, {moved:?} -> {again:?}");
+    assert_eq!(app.marks.len(), 1, "a second drag reuses the lifted region");
+    key_press(&ctx, &mut app, &mut clock, Key::Z, true, false);
+    assert_eq!(app.region_sel, Some(moved), "undo puts the region back where it was");
+    key_press(&ctx, &mut app, &mut clock, Key::Z, true, false);
+    assert_eq!(app.region_sel, Some(region), "undo returns the region to where it was drawn");
+    assert!(app.marks.is_empty());
+    key_press(&ctx, &mut app, &mut clock, Key::Z, true, true);
+    assert_eq!(app.region_sel, Some(moved), "redo moves the region forward again");
+}
+
+#[test]
+fn the_selected_region_is_outlined_with_moving_dashes() {
+    let (ctx, mut app, mut clock) = fresh();
+    app.note_image();
+    app.region_sel = Some([100.0, 100.0, 200.0, 120.0]);
+    let top = at(100.0, 100.0).y;
+    let dashes = |shapes: Vec<egui::epaint::ClippedShape>| -> Vec<f32> {
+        shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::LineSegment { points, stroke }
+                    if stroke.color == egui::Color32::from_rgb(20, 20, 20) && (points[0].y - top).abs() < 0.5 && (points[1].y - top).abs() < 0.5 =>
+                {
+                    Some(points[0].x)
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let first = dashes(painted_shapes(&ctx, &mut app, &mut clock));
+    let second = dashes(painted_shapes(&ctx, &mut app, &mut clock));
+    assert!(first.len() > 5, "the outline is dashed, got {first:?}");
+    assert_ne!(first, second, "the dashes move over time");
 }
 
 #[test]

@@ -260,6 +260,19 @@ impl App {
         self.shoot_wait = 0;
         self.shoot_rx = None;
         self.editor_hidden = false;
+        // ui::frontmost_app_pid — remember who was in front before the overlay takes over.
+        self.remember_capture_front();
+    }
+
+    /// Record the front app once per capture. A later Focus must not overwrite it.
+    pub(crate) fn remember_capture_front(&mut self) {
+        if self.capture_front_remembered {
+            return;
+        }
+        let pid = crate::ui::frontmost_app_pid();
+        self.previous_front_pid = pid;
+        self.editor_was_front = pid.map(|front| front == std::process::id() as i32).unwrap_or(true);
+        self.capture_front_remembered = true;
     }
 
     /// The menu-bar icon starts one of the four captures. The id is ignored
@@ -343,15 +356,38 @@ impl App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
                 self.editor_hidden = true;
             } else if !self.overlay.open {
+                // Esc leaves no picture. If another app was in front, put the
+                // editor back without raising it over that app.
+                let returning = self.editor_home.is_some() || self.editor_hidden;
+                let stay_behind = returning
+                    && self.overlay.result.is_none()
+                    && self.video_job.is_none()
+                    && self.scroll_job.is_none()
+                    && !self.editor_was_front;
                 if let Some(home) = self.editor_home.take() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(home));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    if !stay_behind {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    }
                 }
                 // Show the editor again only after a capture hid it. Sending
                 // this on every idle frame would keep the window awake.
                 if self.editor_hidden && !crate::ui::windows_can_move() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    if !stay_behind {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    }
+                }
+                if stay_behind {
+                    if let Some(pid) = self.previous_front_pid {
+                        // ui::activate_app_pid — give the previous app the front again.
+                        crate::ui::activate_app_pid(pid);
+                    }
+                }
+                if returning {
+                    self.editor_was_front = true;
+                    self.previous_front_pid = None;
+                    self.capture_front_remembered = false;
                 }
                 self.editor_hidden = false;
             }
@@ -918,15 +954,16 @@ impl App {
         } else if self.keys.hit(ctx, "duplicate", fired) {
             self.duplicate_selected();
         } else if self.keys.hit(ctx, "copy", fired) {
-            self.copy_marks();
+            self.copy_now();
         } else if self.keys.hit(ctx, "paste", fired) {
-            self.paste_marks();
+            self.paste_now();
         } else if self.keys.hit(ctx, "select-all", fired) {
             self.selected = self.marks.iter().map(|m| m.id).collect();
         } else if del {
             self.delete_selected();
         } else if esc {
             self.selected.clear();
+            self.region_sel = None;
             self.popup = Popup::None;
             self.drag = None;
             self.preview = None;

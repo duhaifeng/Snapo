@@ -73,6 +73,29 @@ fn draw_mark_body(image: &mut RgbaImage, mark: &Mark) {
                 }
             }
         }
+        MarkKind::Image { rect, png } => draw_image(image, *rect, png, mark.style.opacity),
+    }
+}
+
+pub fn decode_png(bytes: &[u8]) -> Option<RgbaImage> {
+    image::load_from_memory(bytes).ok().map(|img| img.to_rgba8())
+}
+
+fn draw_image(image: &mut RgbaImage, rect: [f32; 4], png: &[u8], opacity: f32) {
+    let Some(src) = decode_png(png) else {
+        return;
+    };
+    let w = rect[2].round().max(1.0) as u32;
+    let h = rect[3].round().max(1.0) as u32;
+    let scaled = if src.width() == w && src.height() == h {
+        src
+    } else {
+        image::imageops::resize(&src, w, h, image::imageops::FilterType::Triangle)
+    };
+    let ox = rect[0].round() as i32;
+    let oy = rect[1].round() as i32;
+    for (x, y, p) in scaled.enumerate_pixels() {
+        paint::blend(image, ox + x as i32, oy + y as i32, with_alpha(p.0, opacity));
     }
 }
 

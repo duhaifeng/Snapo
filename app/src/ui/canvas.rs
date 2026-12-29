@@ -90,7 +90,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, canvas: Rect) {
             let scaled_h = h * app.zoom;
             app.pan = Vec2::new(0.0, ((scaled_h - canvas.height()) * 0.5 + margin).max(0.0));
         } else {
-            app.zoom = fit_w.min(fit_h).clamp(0.1, 8.0);
+            // Fit to the canvas, but never enlarge a small capture past 2×.
+            app.zoom = fit_w.min(fit_h).clamp(0.1, 2.0);
             app.pan = Vec2::ZERO;
         }
         app.fit_pending = false;
@@ -181,7 +182,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, canvas: Rect) {
                 let r = view.rect_screen(mark.edit_rect());
                 if matches!(mark.kind, MarkKind::Text { .. }) {
                     dashed_rect(&painter, r, ui::select());
-                } else if !matches!(mark.kind, MarkKind::Callout { .. }) {
+                } else if !matches!(mark.kind, MarkKind::Callout { .. }) && app.region_sel != Some(mark.edit_rect()) {
                     // A balloon shows its own outline. A box here would cross the opening of the tail.
                     painter.rect_stroke(r, 2.0, Stroke::new(1.0, ui::select()), egui::StrokeKind::Outside);
                 }
@@ -193,13 +194,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, canvas: Rect) {
             }
         }
     }
-    if let Some(rect) = app.marquee {
-        painter.rect_stroke(
-            view.rect_screen(rect),
-            0.0,
-            Stroke::new(1.0, ui::select()),
-            egui::StrokeKind::Outside,
-        );
+    if let Some(rect) = app.marquee.or(app.region_sel) {
+        marching_rect(&painter, view.rect_screen(rect));
     }
     doc_handles(&painter, view.image);
 
@@ -422,7 +418,52 @@ fn paint_mark(painter: &egui::Painter, view: &View, ctx: &egui::Context, mark: &
                 painter.line_segment([view.to_screen(pair[0]), view.to_screen(pair[1])], stroke);
             }
         }
+        MarkKind::Image { rect, png } => {
+            paint_image_mark(painter, view, ctx, mark.id, *rect, png, mark.style.opacity);
+        }
     }
+}
+
+fn paint_image_mark(
+    painter: &egui::Painter,
+    view: &View,
+    ctx: &egui::Context,
+    id: u64,
+    rect: [f32; 4],
+    png: &[u8],
+    opacity: f32,
+) {
+    let sig = png_sig(png);
+    let key = Id::unique(("pic-mark", id, sig));
+    let tex = ctx.data(|d| d.get_temp::<egui::TextureHandle>(key)).unwrap_or_else(|| {
+        let Some(image) = crate::render::decode_png(png) else {
+            return ctx.load_texture(format!("pic-empty-{id}"), egui::ColorImage::filled([1, 1], Color32::TRANSPARENT), egui::TextureOptions::LINEAR);
+        };
+        let raw_max = ctx.input(|i| i.max_texture_side) as u32;
+        let max_side = if raw_max == 0 { 2048 } else { raw_max };
+        let color = crate::state::downsample_color(&image, max_side);
+        let handle = ctx.load_texture(format!("pic-{id}-{sig}"), color, egui::TextureOptions::LINEAR);
+        ctx.data_mut(|d| d.insert_temp(key, handle.clone()));
+        handle
+    });
+    let alpha = ((opacity.clamp(0.0, 100.0) / 100.0) * 255.0).round() as u8;
+    painter.image(
+        tex.id(),
+        view.rect_screen(rect),
+        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+        Color32::from_rgba_unmultiplied(255, 255, 255, alpha),
+    );
+}
+
+fn png_sig(png: &[u8]) -> u64 {
+    let mut h = png.len() as u64;
+    if let Some(&b) = png.first() {
+        h = h.wrapping_mul(16777619) ^ u64::from(b);
+    }
+    if let Some(&b) = png.last() {
+        h = h.wrapping_mul(16777619) ^ u64::from(b);
+    }
+    h
 }
 
 /// A hollow dashed rectangle. The same outline is used while typing and after,
@@ -470,6 +511,54 @@ fn paint_shape(
             painter.rect_stroke(r, radius, stroke, egui::StrokeKind::Middle);
         }
     }
+}
+
+/// 选区的流动虚线框。白底配深色虚线，深浅背景上都看得见；只画可见的那一段。
+fn marching_rect(painter: &egui::Painter, rect: Rect) {
+    let ctx = painter.ctx();
+    let clip = painter.clip_rect().expand(2.0);
+    if !rect.expand(2.0).intersects(clip) {
+        return;
+    }
+    painter.rect_stroke(rect, 0.0, Stroke::new(1.5, Color32::WHITE), egui::StrokeKind::Middle);
+    let dash = 5.0;
+    let period = dash * 2.0;
+    let phase = ((ctx.input(|i| i.time) * 20.0) % period as f64) as f32;
+    let ink = Stroke::new(1.5, Color32::from_rgb(20, 20, 20));
+    let corners = [rect.left_top(), rect.right_top(), rect.right_bottom(), rect.left_bottom()];
+    let mut walked = 0.0;
+    for i in 0..4 {
+        let a = corners[i];
+        let delta = corners[(i + 1) % 4] - a;
+        let len = delta.length();
+        if len <= 0.0 {
+            continue;
+        }
+        let dir = delta / len;
+        // 每条边都是水平或竖直的，按裁剪范围截出要画的区间。
+        let (start, lo, hi, across, across_lo, across_hi) = if dir.x.abs() > 0.5 {
+            (a.x, clip.left(), clip.right(), a.y, clip.top(), clip.bottom())
+        } else {
+            (a.y, clip.top(), clip.bottom(), a.x, clip.left(), clip.right())
+        };
+        if across >= across_lo && across <= across_hi {
+            let sign = dir.x + dir.y;
+            let (p, q) = ((lo - start) * sign, (hi - start) * sign);
+            let from = p.min(q).max(0.0);
+            let to = p.max(q).min(len);
+            let mut at = from - (walked + from - phase).rem_euclid(period);
+            while at < to {
+                let s = at.max(from);
+                let e = (at + dash).min(to);
+                if e > s {
+                    painter.line_segment([a + dir * s, a + dir * e], ink);
+                }
+                at += period;
+            }
+        }
+        walked += len;
+    }
+    ctx.request_repaint_after(std::time::Duration::from_millis(33));
 }
 
 fn dashed_rect(painter: &egui::Painter, rect: Rect, color: Color32) {

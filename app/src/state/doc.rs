@@ -172,6 +172,7 @@ impl App {
         self.scale = scale;
         self.marks.clear();
         self.selected.clear();
+        self.region_sel = None;
         self.pan = Vec2::ZERO;
         self.zoom = 0.72;
         if let Some(name) = name {
@@ -348,6 +349,27 @@ impl App {
         self.thumbs.remove(id);
         if self.current_id == id {
             self.current_id.clear();
+            if let Some(next) = self.library.items.first().map(|it| it.id.clone()) {
+                // 调用 state/doc.rs load_id — 当前图删掉后立刻打开列表里剩下的图
+                if self.load_id(&next) {
+                    self.dirty = false;
+                }
+            } else {
+                self.image = Arc::new(RgbaImage::new(750, 600));
+                self.doc_name = "2026-11-25_18-36-35".into();
+                self.scale = 2;
+                self.marks.clear();
+                self.selected.clear();
+                self.zoom = 0.72;
+                self.pan = Vec2::ZERO;
+                self.tool = Tool::Arrow;
+                self.movie = None;
+                self.player = crate::video_edit::Player::idle();
+                self.history.clear();
+                self.dirty = false;
+                self.marks_unsaved = false;
+                self.image_gen = 1;
+            }
         }
         self.toast("Deleted - Undo");
         self.toast_left = 5.0;
@@ -359,6 +381,12 @@ impl App {
         };
         self.library.restore_trash(&item);
         self.thumbs.remove(&item.id);
+        if self.current_id.is_empty() || self.current_id == "current" {
+            // 调用 state/doc.rs load_id — 撤销删除后把刚恢复的图重新打开
+            if self.load_id(&item.id) {
+                self.dirty = false;
+            }
+        }
         self.toast("Restored the picture.");
         true
     }
@@ -504,7 +532,11 @@ impl App {
         self.push_undo();
         for mark in &mut self.marks {
             if self.selected.contains(&mark.id) && !mark.locked {
+                let follows = matches!(mark.kind, MarkKind::Image { .. }) && self.region_sel == Some(mark.edit_rect());
                 mark.translate(dx, dy);
+                if follows {
+                    self.region_sel = Some(mark.edit_rect());
+                }
             }
         }
         self.bump();
@@ -528,18 +560,114 @@ impl App {
         self.bump();
     }
 
+    pub fn copy_now(&mut self) {
+        if let Some(rect) = self.region_sel {
+            self.copy_region(rect);
+            return;
+        }
+        self.copy_marks();
+    }
+
     pub fn copy_marks(&mut self) {
+        self.clip_image = None;
         self.clip_marks = self
             .marks
             .iter()
             .filter(|m| self.selected.contains(&m.id))
             .cloned()
             .collect();
+        if let [mark] = self.clip_marks.as_slice() {
+            if let MarkKind::Image { png, .. } = &mark.kind {
+                if let Some(image) = crate::render::decode_png(png) {
+                    self.caps.copy_image(&image);
+                }
+            }
+        }
         self.toast(if self.clip_marks.is_empty() {
             "Nothing selected to copy."
         } else {
             "Copied the selection."
         });
+    }
+
+    /// Cut the selected region out of the picture and leave it as a movable image control.
+    pub fn lift_region(&mut self) -> bool {
+        let Some(rect) = self.region_sel else {
+            return false;
+        };
+        // 已经揭起的区域再拖时直接移动它，否则会在新位置再挖一个洞。
+        if let [id] = self.selected[..] {
+            if let Some(mark) = self.marks.iter().find(|m| m.id == id) {
+                if matches!(mark.kind, MarkKind::Image { .. }) && mark.edit_rect() == rect {
+                    if mark.locked {
+                        return false;
+                    }
+                    self.push_undo();
+                    return true;
+                }
+            }
+        }
+        let flat = self.flat();
+        let (x0, y0, x1, y1) = crate::tools::clamp_rect(&flat, rect);
+        if x1 <= x0 || y1 <= y0 {
+            return false;
+        }
+        let crop = crate::tools::crop(&flat, rect);
+        let png = crate::render::png_bytes(&crop);
+        if png.is_empty() {
+            return false;
+        }
+        self.push_undo();
+        {
+            let img = std::sync::Arc::make_mut(&mut self.image);
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    img.put_pixel(x, y, image::Rgba([0, 0, 0, 0]));
+                }
+            }
+        }
+        self.note_image();
+        let hole = [x0 as f32, y0 as f32, (x1 - x0) as f32, (y1 - y0) as f32];
+        self.marks.retain(|mark| !rect_fully_inside(hole, mark.bounds()));
+        let id = self.alloc_id();
+        let mut style = Style::default();
+        style.opacity = 100.0;
+        self.marks.push(Mark::make(
+            id,
+            MarkKind::Image {
+                rect: hole,
+                png,
+            },
+            style,
+        ));
+        self.selected = vec![id];
+        self.region_sel = Some(hole);
+        self.bump();
+        true
+    }
+
+    fn copy_region(&mut self, rect: [f32; 4]) {
+        let flat = self.flat();
+        let image = crate::tools::crop(&flat, rect);
+        self.clip_marks.clear();
+        self.clip_image = Some(image.clone());
+        self.caps.copy_image(&image);
+        self.toast("Copied the selection.");
+    }
+
+    pub fn paste_now(&mut self) {
+        if !self.clip_marks.is_empty() {
+            self.paste_marks();
+            return;
+        }
+        if let Some(image) = self.clip_image.clone() {
+            self.place_image(image);
+            return;
+        }
+        if self.try_paste_clipboard_image() {
+            return;
+        }
+        self.paste_marks();
     }
 
     pub fn paste_marks(&mut self) {
@@ -548,6 +676,7 @@ impl App {
         }
         self.push_undo();
         self.selected.clear();
+        self.region_sel = None;
         for mut mark in self.clip_marks.clone() {
             mark.id = self.alloc_id();
             mark.translate(20.0, 20.0);
@@ -555,6 +684,49 @@ impl App {
             self.marks.push(mark);
         }
         self.bump();
+    }
+
+    fn try_paste_clipboard_image(&mut self) -> bool {
+        let Ok(mut clipboard) = arboard::Clipboard::new() else {
+            return false;
+        };
+        let Ok(image) = clipboard.get_image() else {
+            return false;
+        };
+        let Some(rgba) = RgbaImage::from_raw(image.width as u32, image.height as u32, image.bytes.into_owned()) else {
+            return false;
+        };
+        self.place_image(rgba);
+        true
+    }
+
+    fn place_image(&mut self, image: RgbaImage) {
+        let png = crate::render::png_bytes(&image);
+        if png.is_empty() {
+            self.toast("The clipboard picture could not be read.");
+            return;
+        }
+        let (x, y) = if let Some(rect) = self.region_sel {
+            (rect[0] + 20.0, rect[1] + 20.0)
+        } else {
+            (20.0, 20.0)
+        };
+        self.push_undo();
+        let id = self.alloc_id();
+        let mut style = Style::default();
+        style.opacity = 100.0;
+        self.marks.push(Mark::make(
+            id,
+            MarkKind::Image {
+                rect: [x, y, image.width() as f32, image.height() as f32],
+                png,
+            },
+            style,
+        ));
+        self.selected = vec![id];
+        self.region_sel = None;
+        self.bump();
+        self.toast("Pasted a picture.");
     }
 
     pub fn apply_quick(&mut self, index: usize) {
