@@ -160,47 +160,6 @@ pub fn crop(image: &RgbaImage, rect: [f32; 4]) -> RgbaImage {
     out
 }
 
-pub fn effect_border(image: &RgbaImage, color: [u8; 4], thickness: u32) -> RgbaImage {
-    let t = thickness.max(1);
-    let w = image.width() + t * 2;
-    let h = image.height() + t * 2;
-    let mut out = RgbaImage::from_pixel(w, h, Rgba(color));
-    for (x, y, p) in image.enumerate_pixels() {
-        out.put_pixel(x + t, y + t, *p);
-    }
-    out
-}
-
-pub fn effect_torn(image: &RgbaImage) -> RgbaImage {
-    let mut out = image.clone();
-    let h = out.height();
-    let w = out.width();
-    for x in 0..w {
-        let wave = ((x as f32 * 0.35).sin() * 6.0 + 8.0).round() as i32;
-        for y in 0..wave.max(0) as u32 {
-            if y < h {
-                out.put_pixel(x, y, Rgba([0, 0, 0, 0]));
-            }
-        }
-    }
-    out
-}
-
-pub fn effect_grayscale(image: &mut RgbaImage) {
-    for p in image.pixels_mut() {
-        let y = (0.3 * p[0] as f32 + 0.59 * p[1] as f32 + 0.11 * p[2] as f32).round() as u8;
-        *p = Rgba([y, y, y, p[3]]);
-    }
-}
-
-pub fn effect_brighten(image: &mut RgbaImage, delta: i16) {
-    for p in image.pixels_mut() {
-        for c in 0..3 {
-            p[c] = (p[c] as i16 + delta).clamp(0, 255) as u8;
-        }
-    }
-}
-
 pub fn looks_blank(image: &RgbaImage) -> bool {
     if image.width() == 0 || image.height() == 0 {
         return true;

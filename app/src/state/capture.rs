@@ -1,9 +1,8 @@
 use egui::{Context, Rect, Vec2};
 
-use super::{guess_scale, local_name, App, Overlay, OverlayDone, Popup, WindowGallery, WindowShot};
-#[cfg(test)]
-use super::crop_region;
+use super::{guess_scale, local_name, App, CapMenu, Overlay, OverlayDone, Popup, WindowGallery, WindowShot};
 use crate::capture::{ScrollJob, VideoJob};
+use crate::capture_prefs::{selection_for_os, OpenIn, ShareTo, ShotMode};
 use crate::model::*;
 
 /// A scrolling picture stops growing here so a page that never ends cannot fill memory.
@@ -11,8 +10,8 @@ const MAX_SCROLL_HEIGHT: u32 = 40_000;
 
 impl App {
     /// Remember which still the screenshot button runs, without starting one.
-    pub fn set_shot_mode(&mut self, selection: u8) {
-        self.caps.selection = crate::capture_prefs::selection_for_os(selection);
+    pub fn set_shot_mode(&mut self, selection: ShotMode) {
+        self.caps.selection = selection_for_os(selection);
         if self.persist {
             self.caps.save();
         }
@@ -20,12 +19,12 @@ impl App {
 
     /// Start a still in the saved default mode.
     pub fn start_still(&mut self) {
-        self.caps.selection = crate::capture_prefs::selection_for_os(self.caps.selection);
-        if self.caps.selection == 1 {
+        self.caps.selection = selection_for_os(self.caps.selection);
+        if self.caps.selection == ShotMode::Window {
             self.start_window_shot();
             return;
         }
-        self.capture_mode = if self.caps.selection == 3 {
+        self.capture_mode = if self.caps.selection == ShotMode::Scrolling {
             CaptureMode::Scroll
         } else {
             CaptureMode::Image
@@ -38,10 +37,10 @@ impl App {
     /// The one the user picks is then captured into the editor.
     pub fn start_window_shot(&mut self) {
         if !cfg!(target_os = "macos") {
-            self.set_shot_mode(0);
+            self.set_shot_mode(ShotMode::Region);
             return;
         }
-        self.set_shot_mode(1);
+        self.set_shot_mode(ShotMode::Window);
         self.popup = Popup::None;
         self.capture_mode = CaptureMode::Image;
         if self.screenshot.is_some() || !self.persist || cfg!(test) {
@@ -224,16 +223,15 @@ impl App {
         // the display. Opening the dim layer first is what made captures black.
         self.popup = Popup::None;
         self.prefs_open = false;
-        self.cap_menu = 0;
+        self.cap_menu = CapMenu::None;
         self.delay_secs = if self.caps.delay_on { self.caps.delay_secs.max(1) } else { 0 };
-        self.copy_after = self.caps.copy || self.caps.share == 1;
         self.cursor_mark = self.caps.cursor;
-        if self.capture_mode != CaptureMode::Video && self.caps.selection == 3 {
+        if self.capture_mode != CaptureMode::Video && self.caps.selection == ShotMode::Scrolling {
             self.capture_mode = CaptureMode::Scroll;
         }
         // Recording is always a region the user draws. The still mode
         // (window, full screen, fixed size) does not apply to it.
-        self.preset = if self.capture_mode != CaptureMode::Video && self.caps.selection == 4 {
+        self.preset = if self.capture_mode != CaptureMode::Video && self.caps.selection == ShotMode::FixedSize {
             Some([800.0, 600.0])
         } else {
             None
@@ -243,7 +241,7 @@ impl App {
             countdown: self.delay_secs as f32,
             mode: self.capture_mode,
             preset: self.preset,
-            pick_window: self.capture_mode == CaptureMode::Image && self.caps.selection == 0,
+            pick_window: self.capture_mode == CaptureMode::Image && self.caps.selection == ShotMode::Region,
             loupe_on: self.caps.magnifier,
             ..Overlay::default()
         };
@@ -287,12 +285,12 @@ impl App {
             return false;
         }
         match id {
-            crate::menu_bar::STATUS_REGION => self.caps.selection = 0,
+            crate::menu_bar::STATUS_REGION => self.caps.selection = ShotMode::Region,
             crate::menu_bar::STATUS_SCROLL => {
                 if !cfg!(target_os = "macos") {
                     return false;
                 }
-                self.caps.selection = 3;
+                self.caps.selection = ShotMode::Scrolling;
             }
             crate::menu_bar::STATUS_RECORD => {
                 self.start_video();
@@ -328,7 +326,7 @@ impl App {
             grab.image.width() as f32,
             grab.image.height() as f32,
         ]);
-        let cropped = crop_region(&grab.image, region);
+        let cropped = crate::tools::crop(&grab.image, region);
         let scale = if grab.size_pts[0] > 1.0 {
             (grab.image.width() as f32 / grab.size_pts[0]).round().max(1.0) as u32
         } else {
@@ -505,20 +503,20 @@ impl App {
                 w,
                 h,
             ]);
-        } else if self.caps.selection == 2 {
+        } else if self.caps.selection == ShotMode::FullScreen {
             self.overlay.selection = Some([0.0, 0.0, grab.image.width() as f32, grab.image.height() as f32]);
         }
     }
 
     fn present_still(&mut self, image: image::RgbaImage, scale: u32) {
         let image = self.caps.decorate(image);
-        if self.caps.share == 1 || self.caps.copy {
+        if self.caps.share == ShareTo::Clipboard || self.caps.copy {
             self.caps.copy_image(&image);
         }
-        if self.caps.share == 2 {
+        if self.caps.share == ShareTo::Folder {
             self.caps.save_folder(&image);
         }
-        if self.caps.preview && self.caps.open_in == 0 {
+        if self.caps.preview && self.caps.open_in == OpenIn::Editor {
             // Keep annotations on the picture being left. The new screenshot is
             // the floor of undo: Cmd+Z must not walk back through earlier shots.
             if self.persist && self.library.items.iter().any(|it| it.id == self.current_id) {
@@ -887,12 +885,6 @@ impl App {
                 self.bump();
             }
         }
-        let thumb_src = path.clone();
-        std::thread::spawn(move || {
-            let dir = std::env::temp_dir().join("snapo-thumbs");
-            let _ = std::fs::create_dir_all(&dir);
-            let _ = crate::capture::media::thumbs(&thumb_src, &dir, 6);
-        });
         if save && self.persist {
             self.current_id = crate::library::new_id();
             let stored = self.library.dir.join("images").join(format!("{}.mp4", self.current_id));

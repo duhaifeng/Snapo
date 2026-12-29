@@ -5,7 +5,6 @@ pub enum Phase {
     Ready,
     Countdown,
     Recording,
-    #[allow(dead_code)]
     Paused,
     Stopped,
     Discarded,
@@ -44,14 +43,12 @@ impl Recorder {
         }
     }
 
-    #[allow(dead_code)]
     pub fn pause(&mut self) {
         if self.phase == Phase::Recording {
             self.phase = Phase::Paused;
         }
     }
 
-    #[allow(dead_code)]
     pub fn resume(&mut self) {
         if self.phase == Phase::Paused {
             self.phase = Phase::Recording;
@@ -72,14 +69,12 @@ impl Recorder {
 }
 
 #[derive(Clone, Debug)]
-#[allow(dead_code)]
 struct Clip {
     start: f64,
     end: f64,
 }
 
 #[derive(Clone, Debug)]
-#[allow(dead_code)]
 pub struct Timeline {
     clips: Vec<Clip>,
     undo: Vec<Vec<Clip>>,
@@ -88,7 +83,6 @@ pub struct Timeline {
     pub playhead: f64,
 }
 
-#[allow(dead_code)]
 impl Timeline {
     pub fn new(duration: f64) -> Self {
         Self {
@@ -389,30 +383,6 @@ pub fn bar_origin(region: [f32; 4], bar: [f32; 2], screen_h: f32) -> [f32; 2] {
     [region[0], y]
 }
 
-#[allow(dead_code)]
-pub fn apply_size(region: &mut [f32; 4], w: f32, h: f32) {
-    region[2] = w.max(8.0);
-    region[3] = h.max(8.0);
-}
-
-#[derive(Debug, PartialEq, Eq)]
-#[allow(dead_code)]
-pub enum MediaCmd {
-    Info,
-    Frame,
-    Trim,
-}
-
-#[allow(dead_code)]
-pub fn parse_media_args(args: &[String]) -> Result<MediaCmd, String> {
-    match args.first().map(String::as_str) {
-        Some("info") if args.len() == 2 => Ok(MediaCmd::Info),
-        Some("frame") if args.len() == 4 => Ok(MediaCmd::Frame),
-        Some("trim") if args.len() == 5 => Ok(MediaCmd::Trim),
-        _ => Err("usage: media info <file> | frame <file> <seconds> <png> | trim <in> <out> <start> <end>".into()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -476,13 +446,6 @@ mod tests {
     }
 
     #[test]
-    fn a_size_edit_resizes_the_selection() {
-        let mut region = [0.0, 0.0, 100.0, 80.0];
-        apply_size(&mut region, 500.0, 300.0);
-        assert_eq!(region, [0.0, 0.0, 500.0, 300.0]);
-    }
-
-    #[test]
     fn typing_a_width_replaces_the_selection() {
         let mut region = [0.0, 0.0, 420.0, 380.0];
         let mut fields = SizeFields::new(420.0, 380.0);
@@ -540,14 +503,5 @@ mod tests {
     fn zoom_keeps_the_playhead_in_view() {
         let (a, b) = zoom_window(10.0, 2.0, 9.0);
         assert!(a < 9.0 && b >= 9.0 && b - a < 6.0);
-    }
-
-    #[test]
-    fn media_commands_need_their_arguments() {
-        let info = ["info".into(), "clip.mov".into()];
-        assert_eq!(parse_media_args(&info).unwrap(), MediaCmd::Info);
-        assert!(parse_media_args(&["frame".into()]).is_err());
-        let trim = ["trim", "a.mov", "b.mov", "0", "4"].map(str::to_string);
-        assert_eq!(parse_media_args(&trim).unwrap(), MediaCmd::Trim);
     }
 }

@@ -368,7 +368,7 @@ impl App {
                 }
             } else {
                 self.image = Arc::new(RgbaImage::new(750, 600));
-                self.doc_name = "2026-11-25_18-36-35".into();
+                self.doc_name = super::WELCOME_NAME.into();
                 self.scale = 2;
                 self.marks.clear();
                 self.selected.clear();
@@ -435,7 +435,7 @@ impl App {
         // Only the reference screenshot shows the tray with nothing but the
         // blank document. A real launch lists the saved history right away.
         let reference = !self.persist
-            && self.doc_name == "2026-11-25_18-36-35"
+            && self.doc_name == super::WELCOME_NAME
             && self.image.width() == 750
             && self.image.height() == 600
             && self.marks.is_empty();
@@ -463,7 +463,7 @@ impl App {
 
     /// A small picture of the open document, including marks. Rebuilt after edits, not on every frame.
     pub fn live_thumb(&mut self, ctx: &Context) -> Option<TextureHandle> {
-        if self.doc_name == "2026-11-25_18-36-35"
+        if self.doc_name == super::WELCOME_NAME
             && self.image.width() == 750
             && self.image.height() == 600
             && self.marks.is_empty()
@@ -844,28 +844,5 @@ impl App {
             }
             Err(_) => self.toast("The clipboard does not hold a picture."),
         }
-    }
-
-    pub fn bake_effect(&mut self, kind: &str) {
-        self.push_undo();
-        let next = match kind {
-            "border" => crate::tools::effect_border(&self.image, self.style.rgba, 12),
-            "torn" => crate::tools::effect_torn(&self.image),
-            "gray" => {
-                let mut image = (*self.image).clone();
-                crate::tools::effect_grayscale(&mut image);
-                image
-            }
-            "bright" => {
-                let mut image = (*self.image).clone();
-                crate::tools::effect_brighten(&mut image, 18);
-                image
-            }
-            _ => return,
-        };
-        self.image = Arc::new(next);
-        self.note_image();
-        self.bump();
-        self.toast("Applied the effect. Undo is available.");
     }
 }

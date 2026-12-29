@@ -1,11 +1,46 @@
 //! The selection bar and the recording bar. Neither window covers the recorded pixels.
 
 use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
+use std::sync::Mutex;
 use egui::{Align2, Color32, FontId, Id, Pos2, Rect, Sense, Stroke, Vec2, ViewportId};
 
 use crate::state::App;
 use crate::ui::{self, icons, icons::Icon};
 use crate::video_edit::{self, Phase, SizeFields, SizeKey};
+
+/// A button (or its key) on the selection bar or the recording bar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum BarAct {
+    ToggleCursor,
+    Record,
+    Pause,
+    Resume,
+    Stop,
+    Editor,
+    Reset,
+    Still,
+    Cancel,
+}
+
+/// What the bars show in one frame.
+#[derive(Clone, Copy)]
+struct BarView {
+    phase: Phase,
+    points: [f32; 4],
+    shown: f64,
+    confirm: bool,
+    cursor: bool,
+    countdown: i32,
+    display: [f32; 2],
+}
+
+/// Clicks on the scrolling bar.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct ScrollClicks {
+    done: bool,
+    restart: bool,
+    cancel: bool,
+}
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if app.screenshot.is_some() {
@@ -25,16 +60,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             egui::ViewportCommand::Close,
         );
     }
-    let phase = job.flow.phase;
-    let points = job.points;
-    let shown = job.shown;
-    let countdown = job.flow.countdown.ceil().max(1.0) as i32;
-    let confirm = job.confirm_discard;
-    let cursor = job.cursor;
-    let width_text = job.width_text.clone();
-    let height_text = job.height_text.clone();
     let screen = ui.input(|i| i.viewport().monitor_size).unwrap_or(Vec2::new(1920.0, 1080.0));
-    let screen_h = screen.y;
+    let view = BarView {
+        phase: job.flow.phase,
+        points: job.points,
+        shown: job.shown,
+        confirm: job.confirm_discard,
+        cursor: job.cursor,
+        countdown: job.flow.countdown.ceil().max(1.0) as i32,
+        display: [screen.x, screen.y],
+    };
+    let BarView { phase, points, .. } = view;
     let ctx = ui.ctx().clone();
     if phase != Phase::Countdown {
         ctx.send_viewport_cmd_to(ViewportId::from_hash_of("snapo-countdown"), egui::ViewportCommand::Close);
@@ -47,22 +83,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             strips(&ctx, points);
         }
         if phase == Phase::Countdown {
-            number(&ctx, points, countdown);
+            number(&ctx, points, view.countdown);
         }
     }
 
-    let mut record = false;
-    let mut pause = false;
-    let mut resume = false;
-    let mut stop = false;
-    let mut cancel = false;
-    let mut reset = false;
-    let mut still = false;
-    let mut editor = false;
-    let mut toggle_cursor = false;
+    let mut acts: Vec<BarAct> = Vec::new();
     let mut fields = SizeFields::new(points[2], points[3]);
-    fields.width = width_text;
-    fields.height = height_text;
+    fields.width = job.width_text.clone();
+    fields.height = job.height_text.clone();
     fields.which = job.armed;
     fields.fresh = job.fresh;
     let mut edited = points;
@@ -71,29 +99,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     // selection. It comes up under the editor instead. Draw it in this window.
     if !windows_follow_position() {
         close_floating(&ctx);
-        dock_bar(
-            ui,
-            phase,
-            points,
-            shown,
-            confirm,
-            cursor,
-            countdown,
-            &mut fields,
-            &mut edited,
-            [screen.x, screen.y],
-            &mut record,
-            &mut pause,
-            &mut resume,
-            &mut stop,
-            &mut cancel,
-            &mut reset,
-            &mut still,
-            &mut editor,
-            &mut toggle_cursor,
-        );
+        dock_bar(ui, &view, &mut fields, &mut acts);
     } else if matches!(phase, Phase::Ready) {
-        let origin = video_edit::bar_origin(points, [520.0, 64.0], screen_h);
+        let origin = video_edit::bar_origin(points, [520.0, 64.0], screen.y);
         ctx.show_viewport_immediate(
             ViewportId::from_hash_of("snapo-video-bar"),
             egui::ViewportBuilder::default()
@@ -106,16 +114,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 .with_mouse_passthrough(false)
                 .with_has_shadow(false)
                 .with_resizable(false),
-            |ui, _| ready_bar(ui, &mut fields, &mut edited, [screen.x, screen.y], cursor, true, &mut record, &mut toggle_cursor, &mut still, &mut reset, &mut cancel, &mut editor),
+            |ui, _| {
+                // This window has its own keyboard input.
+                read_size_keys(ui, &mut fields, &mut edited, view.display);
+                ready_bar(ui, &view, &mut fields, &mut acts);
+            },
         );
     } else if matches!(phase, Phase::Recording | Phase::Paused) {
-        let origin = video_edit::bar_origin(points, [360.0, 48.0], screen_h);
-        let paused = phase == Phase::Paused;
+        let origin = video_edit::bar_origin(points, [360.0, 48.0], screen.y);
         let bar_id = ViewportId::from_hash_of("snapo-video-bar");
         // The editor is parked off screen while recording and only redraws every 60 ms,
         // so an immediate bar answered clicks a frame late. Deferred (same as show_scroll
-        // in this file): the bar repaints on its own input and hands clicks back as bits.
-        let look = (shown as u32) << 2 | (paused as u32) | (confirm as u32) << 1;
+        // in this file): the bar repaints on its own input and hands its clicks back in REC_CLICKS.
+        let look = (view.shown as u32) << 2 | ((phase == Phase::Paused) as u32) | (view.confirm as u32) << 1;
         if REC_LOOK.swap(look, Ordering::Relaxed) != look {
             ctx.request_repaint_of(bar_id);
         }
@@ -132,23 +143,18 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 .with_has_shadow(false)
                 .with_resizable(false),
             move |ui, _| {
-                let (mut p, mut r, mut s, mut c) = (false, false, false, false);
-                record_bar(ui, shown, paused, confirm, &mut p, &mut r, &mut s, &mut c);
-                let now = p as u8 | (r as u8) << 1 | (s as u8) << 2 | (c as u8) << 3;
-                if now != 0 {
-                    REC_CLICKS.fetch_or(now, Ordering::Relaxed);
+                let mut clicked = Vec::new();
+                record_bar(ui, &view, &mut clicked);
+                if !clicked.is_empty() {
+                    REC_CLICKS.lock().unwrap().append(&mut clicked);
                     ui.ctx().request_repaint_of(ViewportId::ROOT);
                 }
             },
         );
-        let bits = REC_CLICKS.swap(0, Ordering::Relaxed);
-        pause |= bits & 1 != 0;
-        resume |= bits & 2 != 0;
-        stop |= bits & 4 != 0;
-        cancel |= bits & 8 != 0;
+        acts.append(&mut REC_CLICKS.lock().unwrap());
     }
 
-    read_size_keys(ui, &mut fields, &mut edited, [screen.x, screen.y]);
+    read_size_keys(ui, &mut fields, &mut edited, view.display);
     let Some(job) = app.video_job.as_mut() else {
         return;
     };
@@ -157,34 +163,35 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     job.height_text = fields.height;
     job.armed = fields.which;
     job.fresh = fields.fresh;
-    if toggle_cursor {
+    // Applied in this order whatever order they were clicked in.
+    if acts.contains(&BarAct::ToggleCursor) {
         job.cursor = !job.cursor;
     }
-    if record {
+    if acts.contains(&BarAct::Record) {
         job.flow.record();
     }
     let space = ui.input(|i| i.key_pressed(egui::Key::Space));
     let was = job.flow.phase;
-    if pause || (space && was == Phase::Recording) {
+    if acts.contains(&BarAct::Pause) || (space && was == Phase::Recording) {
         job.flow.pause();
-    } else if resume || (space && was == Phase::Paused) {
+    } else if acts.contains(&BarAct::Resume) || (space && was == Phase::Paused) {
         job.flow.resume();
     }
-    if stop {
+    if acts.contains(&BarAct::Stop) {
         job.flow.stop();
     }
-    if editor {
+    if acts.contains(&BarAct::Editor) {
         job.flow.cancel();
     }
-    if reset {
+    if acts.contains(&BarAct::Reset) {
         job.reselect = true;
         job.flow.cancel();
     }
-    if still {
+    if acts.contains(&BarAct::Still) {
         job.still = true;
         job.flow.cancel();
     }
-    if cancel {
+    if acts.contains(&BarAct::Cancel) {
         if job.confirm_discard || job.flow.phase == Phase::Ready {
             job.flow.cancel();
         } else {
@@ -211,12 +218,11 @@ pub fn show_scroll(app: &mut App, ui: &mut egui::Ui) {
     if job.finish {
         // The capture frame and its bar leave. The editor is already back, and the
         // stitch keeps running on the worker; this card only reports it.
-        BAR_CLICKS.store(0, Ordering::Relaxed);
+        *BAR_CLICKS.lock().unwrap() = ScrollClicks::default();
         let ctx = ui.ctx().clone();
         close_floating(&ctx);
         ctx.send_viewport_cmd_to(ViewportId::from_hash_of("snapo-scrolling"), egui::ViewportCommand::Close);
-        let mut cancel = false;
-        stitch_card(ui, progress, frames, &mut cancel);
+        let cancel = stitch_card(ui, progress, frames);
         if let Some(job) = app.scroll_job.as_mut() {
             job.cancel |= cancel;
         }
@@ -237,7 +243,7 @@ pub fn show_scroll(app: &mut App, ui: &mut egui::Ui) {
     };
     let bar_id = ViewportId::from_hash_of("snapo-scrolling");
     // Deferred: the bar repaints on its own input and this window's frames stay
-    // short even while the capture stream loads the GPU. Clicks come back as bits.
+    // short even while the capture stream loads the GPU. Clicks come back in BAR_CLICKS.
     let look = lost as u8 | (stitching as u8) << 1;
     if BAR_LOOK.swap(look, Ordering::Relaxed) != look {
         ctx.request_repaint_of(bar_id);
@@ -254,62 +260,64 @@ pub fn show_scroll(app: &mut App, ui: &mut egui::Ui) {
             .with_has_shadow(false)
             .with_resizable(false),
         move |ui, _| {
-            let bits = BAR_CLICKS.load(Ordering::Relaxed);
-            let (mut done, mut restart, mut cancel) = (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
-            scroll_bar(ui, lost, stitching, &mut done, &mut restart, &mut cancel);
-            let now = done as u8 | (restart as u8) << 1 | (cancel as u8) << 2;
-            if now != bits {
-                BAR_CLICKS.fetch_or(now, Ordering::Relaxed);
+            let was = *BAR_CLICKS.lock().unwrap();
+            let mut now = was;
+            scroll_bar(ui, lost, stitching, &mut now);
+            if now != was {
+                *BAR_CLICKS.lock().unwrap() = now;
                 ui.ctx().request_repaint_of(ViewportId::ROOT);
             }
         },
     );
     // Done stays set so the bar keeps looking disabled until the job leaves.
-    let bits = BAR_CLICKS.fetch_and(1, Ordering::Relaxed);
+    let mut clicks = BAR_CLICKS.lock().unwrap();
+    let ScrollClicks { done, restart, cancel } = *clicks;
+    *clicks = ScrollClicks { done, ..ScrollClicks::default() };
+    drop(clicks);
     if let Some(job) = app.scroll_job.as_mut() {
-        job.finish |= bits & 1 != 0;
-        job.restart |= bits & 2 != 0;
-        job.cancel |= bits & 4 != 0;
+        job.finish |= done;
+        job.restart |= restart;
+        job.cancel |= cancel;
     }
 }
 
-/// Clicks made in the recording bar window: 1 Pause, 2 Resume, 4 Stop, 8 Discard.
-static REC_CLICKS: AtomicU8 = AtomicU8::new(0);
+/// Clicks made in the recording bar window, until the editor's next frame takes them.
+static REC_CLICKS: Mutex<Vec<BarAct>> = Mutex::new(Vec::new());
 /// What the recording bar last showed (seconds, paused, confirm), to repaint it only on a change.
 static REC_LOOK: AtomicU32 = AtomicU32::new(0);
 
-/// Clicks made in the scrolling bar window: 1 Done, 2 Restart, 4 Cancel.
-static BAR_CLICKS: AtomicU8 = AtomicU8::new(0);
+/// Clicks made in the scrolling bar window, until the editor's next frame takes them.
+static BAR_CLICKS: Mutex<ScrollClicks> = Mutex::new(ScrollClicks { done: false, restart: false, cancel: false });
 /// What the bar last showed (lost, stitching), to repaint it only on a change.
 static BAR_LOOK: AtomicU8 = AtomicU8::new(0);
 
 /// The scrolling bar: a blue Done, a yellow tip, then restart and close.
-fn scroll_bar(ui: &mut egui::Ui, lost: bool, stitching: bool, done: &mut bool, restart: &mut bool, cancel: &mut bool) {
+fn scroll_bar(ui: &mut egui::Ui, lost: bool, stitching: bool, clicks: &mut ScrollClicks) {
     if ui.input(|i| i.key_pressed(egui::Key::Enter)) && !stitching {
-        *done = true;
+        clicks.done = true;
     }
     if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-        *cancel = true;
+        clicks.cancel = true;
     }
     let bar = ui.max_rect();
     let done_rect = Rect::from_min_size(bar.min + Vec2::new(8.0, 8.0), Vec2::new(112.0, 40.0));
     let close_rect = Rect::from_min_size(bar.right_top() + Vec2::new(-48.0, 8.0), Vec2::splat(40.0));
     let again_rect = close_rect.translate(Vec2::new(-48.0, 0.0));
-    let live = !stitching && !*done;
+    let live = !stitching && !clicks.done;
     if bar_hit(ui, done_rect, "scroll-done", live).0 {
-        *done = true;
+        clicks.done = true;
     }
     let (again_hot, again_hover) = bar_hit(ui, again_rect, "scroll-again", live);
     let (close_hot, close_hover) = bar_hit(ui, close_rect, "scroll-close", live);
     if again_hot {
-        *restart = true;
+        clicks.restart = true;
     }
     if close_hot {
-        *cancel = true;
+        clicks.cancel = true;
     }
     let p = ui.painter();
     p.rect_filled(bar, 14.0, Color32::from_rgb(46, 46, 48));
-    let blue = if !stitching && !*done { Color32::from_rgb(47, 116, 240) } else { Color32::from_rgb(47, 116, 240).gamma_multiply(0.45) };
+    let blue = if !stitching && !clicks.done { Color32::from_rgb(47, 116, 240) } else { Color32::from_rgb(47, 116, 240).gamma_multiply(0.45) };
     p.rect_filled(done_rect, 10.0, blue);
     let mark = Rect::from_center_size(done_rect.left_center() + Vec2::new(22.0, 0.0), Vec2::splat(13.0));
     p.rect_filled(mark, 2.5, Color32::WHITE);
@@ -340,7 +348,7 @@ fn bar_hit(ui: &mut egui::Ui, rect: Rect, id: &str, enabled: bool) -> (bool, boo
 }
 
 /// Shown in the editor while the scrolling views are joined. The work itself is on the worker thread.
-fn stitch_card(ui: &mut egui::Ui, progress: f32, frames: u32, cancel: &mut bool) {
+fn stitch_card(ui: &mut egui::Ui, progress: f32, frames: u32) -> bool {
     ui.ctx().request_repaint();
     let screen = ui.max_rect();
     let _ = ui.interact(screen, Id::unique("stitch-block"), Sense::click());
@@ -374,47 +382,24 @@ fn stitch_card(ui: &mut egui::Ui, progress: f32, frames: u32, cancel: &mut bool)
     };
     p.rect_filled(fill, 4.0, ui::accent());
     let cancel_rect = Rect::from_min_size(card.right_bottom() + Vec2::new(-92.0, -44.0), Vec2::new(72.0, 28.0));
-    text_button(ui, cancel_rect, "Cancel", false, true, cancel);
-    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-        *cancel = true;
-    }
+    text_button(ui, cancel_rect, "Cancel") || ui.input(|i| i.key_pressed(egui::Key::Escape))
 }
 
-fn text_button(ui: &mut egui::Ui, rect: Rect, label: &str, primary: bool, enabled: bool, flag: &mut bool) {
+fn text_button(ui: &mut egui::Ui, rect: Rect, label: &str) -> bool {
     let id = ui.scope_id().with(("scroll-btn", label));
     let hit = ui.interact(rect, id, Sense::click());
     // The press itself counts. Waiting for the release dropped clicks on this always-on-top bar.
-    let down = enabled && {
-        let pressed = ui.input(|i| {
-            i.events.iter().any(|ev| {
-                matches!(ev, egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. } if rect.contains(*pos))
-            }) || (i.pointer.primary_pressed() && i.pointer.interact_pos().is_some_and(|p| rect.contains(p)))
-        });
-        pressed || hit.clicked()
-    };
-    if down {
-        *flag = true;
-    }
-    let live = enabled && !*flag;
-    let fill = if !live {
-        ui::surface_3()
-    } else {
-        match (primary, hit.hovered()) {
-            (true, true) => ui::accent().gamma_multiply(0.85),
-            (true, false) => ui::accent(),
-            (false, true) => ui::surface_3(),
-            (false, false) => ui::surface_2(),
-        }
-    };
+    let pressed = ui.input(|i| {
+        i.events.iter().any(|ev| {
+            matches!(ev, egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, .. } if rect.contains(*pos))
+        }) || (i.pointer.primary_pressed() && i.pointer.interact_pos().is_some_and(|p| rect.contains(p)))
+    });
+    let down = pressed || hit.clicked();
+    let fill = if down || hit.hovered() { ui::surface_3() } else { ui::surface_2() };
     ui.painter().rect_filled(rect, ui::R8, fill);
-    let ink = if !live {
-        ui::text_faint()
-    } else if primary {
-        Color32::WHITE
-    } else {
-        ui::text()
-    };
+    let ink = if down { ui::text_faint() } else { ui::text() };
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, FontId::new(ui::T13, egui::FontFamily::Proportional), ink);
+    down
 }
 
 fn outline(ctx: &egui::Context, points: [f32; 4], countdown: bool) {
@@ -523,27 +508,8 @@ fn close_floating(ctx: &egui::Context) {
     }
 }
 
-fn dock_bar(
-    ui: &mut egui::Ui,
-    phase: Phase,
-    points: [f32; 4],
-    shown: f64,
-    confirm: bool,
-    cursor: bool,
-    countdown: i32,
-    fields: &mut SizeFields,
-    edited: &mut [f32; 4],
-    display: [f32; 2],
-    record: &mut bool,
-    pause: &mut bool,
-    resume: &mut bool,
-    stop: &mut bool,
-    cancel: &mut bool,
-    reset: &mut bool,
-    still: &mut bool,
-    editor: &mut bool,
-    toggle_cursor: &mut bool,
-) {
+fn dock_bar(ui: &mut egui::Ui, view: &BarView, fields: &mut SizeFields, acts: &mut Vec<BarAct>) {
+    let BarView { phase, points, .. } = *view;
     let screen = ui.max_rect();
     if phase == Phase::Countdown {
         let center = screen.center();
@@ -552,7 +518,7 @@ fn dock_bar(
         ui.painter().text(
             center,
             Align2::CENTER_CENTER,
-            countdown.to_string(),
+            view.countdown.to_string(),
             FontId::new(ui::T_DISPLAY, egui::FontFamily::Proportional),
             ui::text_strong(),
         );
@@ -577,36 +543,20 @@ fn dock_bar(
     );
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
         if phase == Phase::Ready {
-            ready_bar(ui, fields, edited, display, cursor, false, record, toggle_cursor, still, reset, cancel, editor);
+            ready_bar(ui, view, fields, acts);
         } else if matches!(phase, Phase::Recording | Phase::Paused) {
-            record_bar(ui, shown, phase == Phase::Paused, confirm, pause, resume, stop, cancel);
+            record_bar(ui, view, acts);
         }
     });
 }
 
-fn ready_bar(
-    ui: &mut egui::Ui,
-    fields: &mut SizeFields,
-    region: &mut [f32; 4],
-    display: [f32; 2],
-    cursor: bool,
-    read_keys: bool,
-    record: &mut bool,
-    toggle_cursor: &mut bool,
-    still: &mut bool,
-    reset: &mut bool,
-    cancel: &mut bool,
-    editor: &mut bool,
-) {
-    if read_keys {
-        read_size_keys(ui, fields, region, display);
-    }
+fn ready_bar(ui: &mut egui::Ui, view: &BarView, fields: &mut SizeFields, acts: &mut Vec<BarAct>) {
     let bar = ui.max_rect();
     let open = Rect::from_min_size(bar.min + Vec2::new(4.0, 16.0), Vec2::new(72.0, 32.0));
     ui.painter().rect_filled(open, ui::R8, ui::surface_3());
     ui.painter().text(open.center(), Align2::CENTER_CENTER, "Open editor", FontId::new(ui::T11, egui::FontFamily::Proportional), ui::text());
     if ui.interact(open, Id::unique("vid-open"), Sense::click()).clicked() {
-        *editor = true;
+        acts.push(BarAct::Editor);
     }
     let body = Rect::from_min_size(bar.min + Vec2::new(82.0, 8.0), Vec2::new(bar.width() - 86.0, 48.0));
     ui.painter().rect_filled(body, ui::R12, ui::surface_0());
@@ -614,13 +564,14 @@ fn ready_bar(
     ui.painter().rect_filled(rec, ui::R8, ui::record());
     ui.painter().circle_filled(rec.center(), 6.0, Color32::WHITE);
     if ui.interact(rec, Id::unique("vid-rec"), Sense::click()).clicked() {
-        *record = true;
+        acts.push(BarAct::Record);
     }
-    mini_toggle(ui, body.min + Vec2::new(52.0, 6.0), Icon::Move, cursor, true, "Include the pointer.", toggle_cursor);
-    let mut ignored = false;
-    mini_toggle(ui, body.min + Vec2::new(52.0, 26.0), Icon::Camera, false, false, "A camera picture is not available in this build.", &mut ignored);
-    mini_toggle(ui, body.min + Vec2::new(120.0, 6.0), Icon::Speaker, false, false, "System audio stays off. The screen recorder this build uses has no switch for it.", &mut ignored);
-    mini_toggle(ui, body.min + Vec2::new(120.0, 26.0), Icon::Mic, false, false, "The microphone stays off. This build does not open it.", &mut ignored);
+    if mini_toggle(ui, body.min + Vec2::new(52.0, 6.0), Icon::Move, Some(view.cursor), "Include the pointer.") {
+        acts.push(BarAct::ToggleCursor);
+    }
+    mini_toggle(ui, body.min + Vec2::new(52.0, 26.0), Icon::Camera, None, "A camera picture is not available in this build.");
+    mini_toggle(ui, body.min + Vec2::new(120.0, 6.0), Icon::Speaker, None, "System audio stays off. The screen recorder this build uses has no switch for it.");
+    mini_toggle(ui, body.min + Vec2::new(120.0, 26.0), Icon::Mic, None, "The microphone stays off. This build does not open it.");
     if number_box(ui, body.min + Vec2::new(196.0, 12.0), &fields.width, fields.which == 1) {
         fields.which = 1;
         fields.fresh = true;
@@ -632,43 +583,53 @@ fn ready_bar(
         fields.fresh = true;
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
     }
-    icon_button(ui, body.min + Vec2::new(340.0, 10.0), Icon::Camera, "Capture this region as a still picture.", still);
-    icon_button(ui, body.min + Vec2::new(372.0, 10.0), Icon::Reset, "Choose the region again.", reset);
-    icon_button(ui, body.min + Vec2::new(404.0, 10.0), Icon::Close, "Close", cancel);
+    if icon_button(ui, body.min + Vec2::new(340.0, 10.0), Icon::Camera, "Capture this region as a still picture.") {
+        acts.push(BarAct::Still);
+    }
+    if icon_button(ui, body.min + Vec2::new(372.0, 10.0), Icon::Reset, "Choose the region again.") {
+        acts.push(BarAct::Reset);
+    }
+    if icon_button(ui, body.min + Vec2::new(404.0, 10.0), Icon::Close, "Close") {
+        acts.push(BarAct::Cancel);
+    }
 }
 
-fn record_bar(ui: &mut egui::Ui, shown: f64, paused: bool, confirm: bool, pause: &mut bool, resume: &mut bool, stop: &mut bool, cancel: &mut bool) {
+fn record_bar(ui: &mut egui::Ui, view: &BarView, acts: &mut Vec<BarAct>) {
+    let BarView { shown, confirm, .. } = *view;
+    let paused = view.phase == Phase::Paused;
     let bar = ui.max_rect().shrink(4.0);
     ui.painter().rect_filled(bar, ui::R12, ui::surface_0());
     ui.painter().circle_filled(bar.left_center() + Vec2::new(16.0, 0.0), 5.0, ui::record());
     let label = format!("{:02}:{:02}", (shown as u32) / 60, (shown as u32) % 60);
     ui.painter().text(bar.left_center() + Vec2::new(28.0, 0.0), Align2::LEFT_CENTER, label, FontId::new(ui::T13, egui::FontFamily::Proportional), ui::text());
-    if paused {
-        icon_button(ui, bar.min + Vec2::new(88.0, 6.0), Icon::Play, "Resume", resume);
-    } else {
-        icon_button(ui, bar.min + Vec2::new(88.0, 6.0), Icon::Pause, "Pause", pause);
+    let (icon, tip, flip) = if paused { (Icon::Play, "Resume", BarAct::Resume) } else { (Icon::Pause, "Pause", BarAct::Pause) };
+    if icon_button(ui, bar.min + Vec2::new(88.0, 6.0), icon, tip) {
+        acts.push(flip);
     }
-    icon_button(ui, bar.min + Vec2::new(124.0, 6.0), Icon::Stop, "Stop", stop);
-    icon_button(ui, bar.min + Vec2::new(160.0, 6.0), Icon::Trash, if confirm { "Click again to discard" } else { "Discard" }, cancel);
+    if icon_button(ui, bar.min + Vec2::new(124.0, 6.0), Icon::Stop, "Stop") {
+        acts.push(BarAct::Stop);
+    }
+    if icon_button(ui, bar.min + Vec2::new(160.0, 6.0), Icon::Trash, if confirm { "Click again to discard" } else { "Discard" }) {
+        acts.push(BarAct::Cancel);
+    }
     if confirm {
         ui.painter().text(bar.min + Vec2::new(196.0, 16.0), Align2::LEFT_CENTER, "Discard?", FontId::new(ui::T11, egui::FontFamily::Proportional), ui::record());
     }
     if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-        *stop = true;
+        acts.push(BarAct::Stop);
     }
     if ui.input(|i| i.key_pressed(egui::Key::Space)) {
-        if paused {
-            *resume = true;
-        } else {
-            *pause = true;
-        }
+        acts.push(flip);
     }
     let cap = Rect::from_min_size(bar.right_center() + Vec2::new(-78.0, -8.0), Vec2::new(36.0, 16.0));
     ui.painter().rect_filled(cap, ui::R4, ui::surface_3());
     ui.painter().text(cap.center(), Align2::CENTER_CENTER, "Enter", FontId::new(ui::T11, egui::FontFamily::Proportional), ui::text());
 }
 
-fn mini_toggle(ui: &mut egui::Ui, at: Pos2, icon: Icon, on: bool, enabled: bool, tip: &str, flip: &mut bool) {
+/// `on` is None for a switch this build does not have.
+fn mini_toggle(ui: &mut egui::Ui, at: Pos2, icon: Icon, on: Option<bool>, tip: &str) -> bool {
+    let enabled = on.is_some();
+    let on = on == Some(true);
     let rect = Rect::from_min_size(at, Vec2::new(60.0, 18.0));
     let color = if enabled { ui::text() } else { ui::text_faint() };
     icons::paint(ui.painter(), Rect::from_min_size(at, Vec2::splat(16.0)), icon, color);
@@ -678,9 +639,7 @@ fn mini_toggle(ui: &mut egui::Ui, at: Pos2, icon: Icon, on: bool, enabled: bool,
     ui.painter().circle_filled(Pos2::new(knob, track.center().y), 6.0, ui::knob());
     let hit = ui.interact(rect, Id::unique(("vid-tog", tip)), Sense::click());
     hit.clone().on_hover_text(tip);
-    if enabled && hit.clicked() {
-        *flip = true;
-    }
+    enabled && hit.clicked()
 }
 
 fn number_box(ui: &mut egui::Ui, at: Pos2, text: &str, armed: bool) -> bool {
@@ -739,7 +698,7 @@ fn read_size_keys(ui: &mut egui::Ui, fields: &mut SizeFields, region: &mut [f32;
     }
 }
 
-fn icon_button(ui: &mut egui::Ui, at: Pos2, icon: Icon, tip: &str, flag: &mut bool) {
+fn icon_button(ui: &mut egui::Ui, at: Pos2, icon: Icon, tip: &str) -> bool {
     let rect = Rect::from_min_size(at, Vec2::splat(28.0));
     let hit = ui.interact(rect, Id::unique(("vid-ico", tip)), Sense::click());
     ui.painter().rect_filled(rect, ui::R8, if hit.hovered() { ui::surface_3() } else { ui::surface_2() });
@@ -751,8 +710,61 @@ fn icon_button(ui: &mut egui::Ui, at: Pos2, icon: Icon, tip: &str, flag: &mut bo
     let released = ui.input(|i| {
         i.events.iter().any(|ev| matches!(ev, egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, .. } if rect.contains(*pos)))
     });
-    if hit.clicked() || released {
-        *flag = true;
-    }
+    hit.clicked() || released
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Runs one bar in a 520 × 64 screen, clicks `at` on it and returns what it asked for.
+    fn click(at: [f32; 2], phase: Phase) -> Vec<BarAct> {
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(520.0, 64.0));
+        let view = BarView {
+            phase,
+            points: [0.0, 0.0, 100.0, 80.0],
+            shown: 3.0,
+            confirm: false,
+            cursor: true,
+            countdown: 3,
+            display: [1920.0, 1080.0],
+        };
+        let mut fields = SizeFields::new(100.0, 80.0);
+        let mut acts = Vec::new();
+        let pos = Pos2::new(at[0], at[1]);
+        let press = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        for events in [vec![], vec![egui::Event::PointerMoved(pos)], vec![press(true)], vec![press(false)]] {
+            let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                if phase == Phase::Ready {
+                    ready_bar(ui, &view, &mut fields, &mut acts);
+                } else {
+                    record_bar(ui, &view, &mut acts);
+                }
+            });
+            out.textures_delta.clear();
+        }
+        acts
+    }
+
+    #[test]
+    fn each_button_on_the_selection_bar_asks_for_its_own_action() {
+        assert_eq!(click([20.0, 32.0], Phase::Ready), [BarAct::Editor]);
+        assert_eq!(click([108.0, 32.0], Phase::Ready), [BarAct::Record]);
+        assert_eq!(click([140.0, 22.0], Phase::Ready), [BarAct::ToggleCursor]);
+        assert_eq!(click([140.0, 42.0], Phase::Ready), [], "there is no camera to turn on");
+        assert_eq!(click([436.0, 32.0], Phase::Ready), [BarAct::Still]);
+        assert_eq!(click([468.0, 32.0], Phase::Ready), [BarAct::Reset]);
+        assert_eq!(click([500.0, 32.0], Phase::Ready), [BarAct::Cancel]);
+    }
+
+    #[test]
+    fn each_button_on_the_recording_bar_asks_for_its_own_action() {
+        assert_eq!(click([106.0, 24.0], Phase::Recording), [BarAct::Pause]);
+        assert_eq!(click([106.0, 24.0], Phase::Paused), [BarAct::Resume]);
+        assert_eq!(click([142.0, 24.0], Phase::Recording), [BarAct::Stop]);
+        assert_eq!(click([178.0, 24.0], Phase::Recording), [BarAct::Cancel]);
+    }
+}

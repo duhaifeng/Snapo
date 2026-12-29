@@ -1,6 +1,7 @@
 use super::{click, drag, drag_one_frame, frame_once, hover_cursor, key_press, painted_shapes, right_click, step, type_text};
+use crate::capture_prefs::ShotMode;
 use crate::model::{CaptureMode, MarkKind, ShapeKind, Tool};
-use crate::state::App;
+use crate::state::{App, Edge, SettingsTab};
 use egui::{Context, Event, Key, Modifiers, PointerButton, Pos2, Vec2};
 use image::Rgba;
 
@@ -643,25 +644,25 @@ fn status_menu_starts_region_scroll_and_record() {
     assert!(app.start_status_capture(crate::menu_bar::STATUS_REGION));
     assert!(app.arm_capture);
     assert_eq!(app.capture_mode, CaptureMode::Image);
-    assert_eq!(app.caps.selection, 0);
+    assert_eq!(app.caps.selection, ShotMode::Region);
     assert!(app.overlay.pick_window, "region mode also takes the outlined window on a click");
 
     if cfg!(target_os = "macos") {
         assert!(app.start_status_capture(crate::menu_bar::STATUS_SCROLL));
         assert_eq!(app.capture_mode, CaptureMode::Scroll);
-        assert_eq!(app.caps.selection, 3);
+        assert_eq!(app.caps.selection, ShotMode::Scrolling);
         assert!(!app.overlay.pick_window);
     } else {
         assert!(!app.start_status_capture(crate::menu_bar::STATUS_SCROLL), "scrolling capture stays on macOS");
-        assert_eq!(app.caps.selection, 0);
+        assert_eq!(app.caps.selection, ShotMode::Region);
     }
 
     assert!(app.start_status_capture(crate::menu_bar::STATUS_RECORD));
     assert_eq!(app.capture_mode, CaptureMode::Video);
     if cfg!(target_os = "macos") {
-        assert_eq!(app.caps.selection, 3, "a region recording leaves the still mode alone");
+        assert_eq!(app.caps.selection, ShotMode::Scrolling, "a region recording leaves the still mode alone");
     } else {
-        assert_eq!(app.caps.selection, 0, "a region recording leaves the still mode alone");
+        assert_eq!(app.caps.selection, ShotMode::Region, "a region recording leaves the still mode alone");
     }
     assert!(app.overlay.preset.is_none());
     assert!(app.arm_capture);
@@ -680,26 +681,26 @@ fn the_screenshot_menu_changes_the_default_mode() {
     if cfg!(target_os = "macos") {
         click(&ctx, &mut app, &mut clock, Pos2::new(100.0, 165.0));
         assert!(app.popup == crate::state::Popup::None);
-        assert_eq!(app.caps.selection, 3);
+        assert_eq!(app.caps.selection, ShotMode::Scrolling);
         assert_eq!(crate::i18n::shot_mode(app.caps.selection), "Scrolling");
         assert!(!app.arm_capture, "picking a default mode does not start a capture");
         click(&ctx, &mut app, &mut clock, Pos2::new(64.0, 62.5));
         assert!(app.popup == crate::state::Popup::ShotMode);
         click(&ctx, &mut app, &mut clock, Pos2::new(100.0, 137.0));
         assert!(app.popup == crate::state::Popup::None);
-        assert_eq!(app.caps.selection, 1);
+        assert_eq!(app.caps.selection, ShotMode::Window);
         assert_eq!(crate::i18n::shot_mode(app.caps.selection), "Window");
         assert!(app.gallery.is_none(), "tests do not open the window picker");
         assert!(!app.arm_capture);
     } else {
         click(&ctx, &mut app, &mut clock, Pos2::new(100.0, 109.0));
         assert!(app.popup == crate::state::Popup::None);
-        assert_eq!(app.caps.selection, 0);
+        assert_eq!(app.caps.selection, ShotMode::Region);
         assert_eq!(crate::i18n::shot_mode(app.caps.selection), "Region");
         assert!(!app.arm_capture, "picking a default mode does not start a capture");
-        app.set_shot_mode(1);
-        app.set_shot_mode(3);
-        assert_eq!(app.caps.selection, 0, "window and scrolling stay off outside macOS");
+        app.set_shot_mode(ShotMode::Window);
+        app.set_shot_mode(ShotMode::Scrolling);
+        assert_eq!(app.caps.selection, ShotMode::Region, "window and scrolling stay off outside macOS");
     }
 }
 
@@ -740,33 +741,33 @@ fn the_properties_panel_picks_the_shape() {
 #[test]
 fn the_screenshot_button_uses_the_saved_mode() {
     let mut app = App::for_test();
-    app.set_shot_mode(2);
+    app.set_shot_mode(ShotMode::FullScreen);
     app.start_still();
-    assert_eq!(app.caps.selection, 2);
+    assert_eq!(app.caps.selection, ShotMode::FullScreen);
     assert_eq!(app.capture_mode, CaptureMode::Image);
     assert!(!app.arm_capture);
-    app.set_shot_mode(3);
+    app.set_shot_mode(ShotMode::Scrolling);
     app.start_still();
     if cfg!(target_os = "macos") {
         assert_eq!(app.capture_mode, CaptureMode::Scroll);
-        app.set_shot_mode(1);
+        app.set_shot_mode(ShotMode::Window);
         app.start_still();
-        assert_eq!(app.caps.selection, 1);
+        assert_eq!(app.caps.selection, ShotMode::Window);
         assert_eq!(app.capture_mode, CaptureMode::Image);
         assert!(app.gallery.is_none());
         assert!(!app.arm_capture, "tests do not open the system window picker");
     } else {
-        assert_eq!(app.caps.selection, 0);
+        assert_eq!(app.caps.selection, ShotMode::Region);
         assert_eq!(app.capture_mode, CaptureMode::Image);
-        app.set_shot_mode(1);
+        app.set_shot_mode(ShotMode::Window);
         app.start_still();
-        assert_eq!(app.caps.selection, 0);
+        assert_eq!(app.caps.selection, ShotMode::Region);
         assert!(app.gallery.is_none());
     }
     app.start_video();
     assert_eq!(app.capture_mode, CaptureMode::Video);
-    app.set_shot_mode(0);
-    assert_eq!(app.caps.selection, 0);
+    app.set_shot_mode(ShotMode::Region);
+    assert_eq!(app.caps.selection, ShotMode::Region);
     assert_eq!(app.capture_mode, CaptureMode::Video, "choosing a still mode does not start a recording");
 }
 
@@ -897,7 +898,7 @@ fn appearance_shows_launch_at_login_and_tests_do_not_register_it() {
     assert!(app.settings_open, "the gear opens settings");
     // Appearance is the middle tab of the settings dialog.
     click(&ctx, &mut app, &mut clock, Pos2::new(582.5, 159.5));
-    assert_eq!(app.settings_tab, 1, "the appearance tab opens");
+    assert_eq!(app.settings_tab, SettingsTab::Appearance, "the appearance tab opens");
     let before = crate::autostart::enabled();
     click(&ctx, &mut app, &mut clock, Pos2::new(582.5, 252.5));
     assert_eq!(crate::autostart::enabled(), before, "a test window must not change the login item");
@@ -2049,7 +2050,7 @@ fn a_file_dialog_does_not_block_the_window() {
 fn asking_to_move_records(app: &mut App) {
     app.settings_open = true;
     app.settings_latch = true;
-    app.settings_tab = 1;
+    app.settings_tab = SettingsTab::Appearance;
     app.save_move = Some(crate::state::SaveMove {
         from: std::path::PathBuf::from("/tmp/snapo-from"),
         to: std::path::PathBuf::from("/tmp/snapo-to"),
@@ -2362,7 +2363,7 @@ fn aligning_and_distributing_move_marks_without_reshaping_them() {
     put_mark(&mut app, MarkKind::Pen { pts: vec![[50.0, 10.0], [90.0, 30.0]] });
     put_mark(&mut app, MarkKind::Stamp { kind: crate::model::StampKind::Check, rect: [300.0, 200.0, 40.0, 40.0] });
     app.selected = app.marks.iter().map(|m| m.id).collect();
-    app.align_selected("left");
+    app.align_selected(Edge::Left);
     assert_eq!(app.marks[0].kind, MarkKind::Arrow { a: [100.0, 100.0], b: [20.0, 40.0], bend: Some([60.0, 90.0]) });
     assert_eq!(app.marks[1].kind, MarkKind::Pen { pts: vec![[20.0, 10.0], [60.0, 30.0]] });
     assert_eq!(app.marks[2].edit_rect()[0], 20.0);

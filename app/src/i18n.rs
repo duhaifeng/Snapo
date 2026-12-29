@@ -3,6 +3,8 @@
 
 use std::sync::OnceLock;
 
+use crate::capture_prefs::ShotMode;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lang {
     En,
@@ -145,36 +147,36 @@ pub fn text(lang: Lang, key: Key) -> &'static str {
     }
 }
 
-pub fn shot_mode(selection: u8) -> &'static str {
-    let key = match selection {
-        1 => Key::Window,
-        2 => Key::ModeFull,
-        3 => Key::ModeScroll,
-        4 => Key::ModeFixed,
-        _ => Key::ModeRegion,
+pub fn shot_mode(mode: ShotMode) -> &'static str {
+    let key = match mode {
+        ShotMode::Window => Key::Window,
+        ShotMode::FullScreen => Key::ModeFull,
+        ShotMode::Scrolling => Key::ModeScroll,
+        ShotMode::FixedSize => Key::ModeFixed,
+        ShotMode::Region => Key::ModeRegion,
     };
     t(key)
 }
 
 /// Short name drawn under the toolbar camera.
-pub fn shot_button_label(selection: u8) -> &'static str {
-    let key = match selection {
-        1 => Key::Window,
-        2 => Key::ModeFullShort,
-        3 => Key::ModeScrollShort,
-        4 => Key::ModeFixedShort,
-        _ => Key::ModeRegion,
+pub fn shot_button_label(mode: ShotMode) -> &'static str {
+    let key = match mode {
+        ShotMode::Window => Key::Window,
+        ShotMode::FullScreen => Key::ModeFullShort,
+        ShotMode::Scrolling => Key::ModeScrollShort,
+        ShotMode::FixedSize => Key::ModeFixedShort,
+        ShotMode::Region => Key::ModeRegion,
     };
     t(key)
 }
 
 /// Hover text for the toolbar camera, before the shortcut.
-pub fn shot_hover_label(selection: u8) -> &'static str {
-    match selection {
-        1 => t(Key::CaptureWindow),
-        3 => t(Key::CaptureScroll),
-        2 | 4 => shot_mode(selection),
-        _ => t(Key::CaptureRegion),
+pub fn shot_hover_label(mode: ShotMode) -> &'static str {
+    match mode {
+        ShotMode::Window => t(Key::CaptureWindow),
+        ShotMode::Scrolling => t(Key::CaptureScroll),
+        ShotMode::FullScreen | ShotMode::FixedSize => shot_mode(mode),
+        ShotMode::Region => t(Key::CaptureRegion),
     }
 }
 
@@ -562,13 +564,13 @@ mod tests {
 
     #[test]
     fn the_toolbar_camera_names_region_and_scrolling() {
-        assert_eq!(shot_button_label(0), "Region");
-        assert_eq!(shot_button_label(1), "Window");
-        assert_eq!(shot_button_label(3), "Scroll");
-        assert_ne!(shot_button_label(0), shot_button_label(3));
-        assert_eq!(shot_hover_label(0), "Region capture");
-        assert_eq!(shot_hover_label(1), "Window capture");
-        assert_eq!(shot_hover_label(3), "Scrolling capture");
+        assert_eq!(shot_button_label(ShotMode::Region), "Region");
+        assert_eq!(shot_button_label(ShotMode::Window), "Window");
+        assert_eq!(shot_button_label(ShotMode::Scrolling), "Scroll");
+        assert_ne!(shot_button_label(ShotMode::Region), shot_button_label(ShotMode::Scrolling));
+        assert_eq!(shot_hover_label(ShotMode::Region), "Region capture");
+        assert_eq!(shot_hover_label(ShotMode::Window), "Window capture");
+        assert_eq!(shot_hover_label(ShotMode::Scrolling), "Scrolling capture");
         assert_eq!(text(Lang::Zh, Key::CaptureWindow), "窗口截屏");
         assert_eq!(text(Lang::Zh, Key::ModeScrollShort), "滚动");
         assert_eq!(text(Lang::Zh, Key::CaptureScroll), "滚动截屏");

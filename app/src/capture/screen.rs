@@ -650,23 +650,6 @@ pub fn finish_movie(child: &mut std::process::Child, started: std::time::Instant
     }
 }
 
-#[allow(dead_code)]
-pub fn ffmpeg_path() -> Option<PathBuf> {
-    let names = if cfg!(target_os = "windows") {
-        vec!["ffmpeg.exe", "ffmpeg"]
-    } else {
-        vec!["ffmpeg"]
-    };
-    for name in names {
-        if let Ok(out) = Command::new(name).arg("-version").output() {
-            if out.status.success() {
-                return Some(PathBuf::from(name));
-            }
-        }
-    }
-    None
-}
-
 /// One display's pixels, taken before any of our windows cover it.
 #[derive(Clone)]
 pub struct DisplayGrab {

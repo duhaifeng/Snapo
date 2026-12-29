@@ -3,7 +3,8 @@
 use egui::{Align2, Color32, FontId, Id, Pos2, Rect, Sense, Stroke, Vec2};
 
 use crate::model::*;
-use crate::state::{App, Popup};
+use crate::capture_prefs::ShotMode;
+use crate::state::{App, CapMenu, Popup, SettingsTab, ThemeMode};
 use crate::ui::{self, canvas, icons};
 
 fn ax_button(resp: &egui::Response, label: &str) {

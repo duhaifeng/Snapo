@@ -67,16 +67,16 @@ fn settings_panel(app: &mut App, ui: &mut egui::Ui) {
 
     // Segmented tabs.
     let tabs = [
-        (icons::Icon::Command, Txt::Shortcuts),
-        (icons::Icon::Sliders, Txt::Appearance),
-        (icons::Icon::Help, Txt::AboutTab),
+        (SettingsTab::Shortcuts, icons::Icon::Command, Txt::Shortcuts),
+        (SettingsTab::Appearance, icons::Icon::Sliders, Txt::Appearance),
+        (SettingsTab::About, icons::Icon::Help, Txt::AboutTab),
     ];
     let seg = Rect::from_center_size(pos2(rect.center().x, rect.top() + 100.0), vec2(352.0, 38.0));
     card(&p, seg, 12.0);
-    for (i, (icon, key)) in tabs.into_iter().enumerate() {
+    for (i, (tab, icon, key)) in tabs.into_iter().enumerate() {
         let cell = Rect::from_min_size(seg.min + vec2(4.0 + i as f32 * 114.0, 4.0), vec2(112.0, 30.0));
         let hit = ui.interact(cell, Id::unique(("settings-tab", i)), Sense::click());
-        let on = app.settings_tab == i as u8;
+        let on = app.settings_tab == tab;
         if on {
             p.rect_filled(cell, 9.0, if ui::lit() { ui::popup() } else { ui::surface_3() });
             p.rect_stroke(cell, 9.0, Stroke::new(1.0, ui::line()), egui::StrokeKind::Inside);
@@ -94,7 +94,7 @@ fn settings_panel(app: &mut App, ui: &mut egui::Ui) {
         icons::paint(&p, Rect::from_center_size(pos2(x + 8.0, cell.center().y), Vec2::splat(16.0)), icon, color);
         p.galley(pos2(x + 22.0, cell.center().y - galley.size().y * 0.5), galley, text_color);
         if hit.clicked() {
-            app.settings_tab = i as u8;
+            app.settings_tab = tab;
             app.shortcut_edit = None;
         }
     }
@@ -116,9 +116,9 @@ fn settings_panel(app: &mut App, ui: &mut egui::Ui) {
                 .show(ui, |ui| {
                     ui.set_width(body.width() - 10.0);
                     match app.settings_tab {
-                        0 => shortcuts_tab(app, ui),
-                        1 => appearance_tab(app, ui),
-                        _ => about_tab(ui),
+                        SettingsTab::Shortcuts => shortcuts_tab(app, ui),
+                        SettingsTab::Appearance => appearance_tab(app, ui),
+                        SettingsTab::About => about_tab(ui),
                     }
                 });
             // Fade the bottom edge so a row is never cut off hard.
@@ -309,11 +309,11 @@ fn appearance_tab(app: &mut App, ui: &mut egui::Ui) {
     let gap = 12.0;
     let cw = (w - 2.0 * gap) / 3.0;
     let modes = [
-        (0u8, "System", Txt::ThemeSystem),
-        (1, "Dark", Txt::ThemeDark),
-        (2, "Light", Txt::ThemeLight),
+        (ThemeMode::System, Txt::ThemeSystem),
+        (ThemeMode::Dark, Txt::ThemeDark),
+        (ThemeMode::Light, Txt::ThemeLight),
     ];
-    for (i, (mode, stored, key)) in modes.into_iter().enumerate() {
+    for (i, (mode, key)) in modes.into_iter().enumerate() {
         let cell = Rect::from_min_size(row.min + vec2(i as f32 * (cw + gap), 0.0), vec2(cw, row.height()));
         let hit = ui.interact(cell, Id::unique(("theme-card", i)), Sense::click());
         let on = app.theme_mode == mode;
@@ -329,13 +329,13 @@ fn appearance_tab(app: &mut App, ui: &mut egui::Ui) {
         }
         let preview = Rect::from_min_max(cell.min + vec2(10.0, 10.0), pos2(cell.right() - 10.0, cell.top() + 90.0));
         match mode {
-            0 => {
+            ThemeMode::System => {
                 mini_window(&p, preview, true);
                 let half = Rect::from_min_max(pos2(preview.center().x, preview.top()), preview.max);
                 mini_window(&p.with_clip_rect(half), preview, false);
             }
-            1 => mini_window(&p, preview, true),
-            _ => mini_window(&p, preview, false),
+            ThemeMode::Dark => mini_window(&p, preview, true),
+            ThemeMode::Light => mini_window(&p, preview, false),
         }
         let radio = pos2(cell.left() + 22.0, cell.bottom() - 20.0);
         if on {
@@ -352,7 +352,7 @@ fn appearance_tab(app: &mut App, ui: &mut egui::Ui) {
             if on { ui::text_strong() } else { ui::text() },
         );
         if hit.clicked() {
-            app.set_theme(mode, stored);
+            app.set_theme(mode);
         }
     }
 
@@ -517,7 +517,7 @@ fn draw_save_move(app: &mut App, ui: &mut egui::Ui) {
                     return;
                 }
                 if !moving {
-                    paint_move_ask(ui, card, &wrapped, &no_rect, &yes_rect, &no_hit, &yes_hit, &no, &yes);
+                    paint_move_ask(ui, card, &wrapped, (&no, &no_hit), (&yes, &yes_hit));
                     return;
                 }
             }
@@ -529,17 +529,8 @@ fn draw_save_move(app: &mut App, ui: &mut egui::Ui) {
         });
 }
 
-fn paint_move_ask(
-    ui: &mut egui::Ui,
-    card: Rect,
-    wrapped: &egui::Galley,
-    no_rect: &Rect,
-    yes_rect: &Rect,
-    no_hit: &egui::Response,
-    yes_hit: &egui::Response,
-    no: &str,
-    yes: &str,
-) {
+fn paint_move_ask(ui: &mut egui::Ui, card: Rect, wrapped: &egui::Galley, no: (&str, &egui::Response), yes: (&str, &egui::Response)) {
+    let ((no, no_hit), (yes, yes_hit)) = (no, yes);
     let p = ui.painter();
     p.rect_filled(ui.max_rect(), 0.0, Color32::from_black_alpha(120));
     ui::shadow(p, card, 16);
@@ -553,11 +544,11 @@ fn paint_move_ask(
         ui::text_strong(),
     );
     p.galley(pos2(card.left() + 24.0, card.top() + 48.0), wrapped.clone().into(), ui::text());
-    ui::control(p, *no_rect, no_hit, false);
-    p.rect_stroke(*no_rect, ui::R8, Stroke::new(1.0, ui::line()), egui::StrokeKind::Inside);
-    p.text(no_rect.center(), Align2::CENTER_CENTER, no, FontId::proportional(13.0), ui::text());
-    p.rect_filled(*yes_rect, ui::R8, ui::accent());
-    p.text(yes_rect.center(), Align2::CENTER_CENTER, yes, FontId::proportional(13.0), ui::on_accent());
+    ui::control(p, no_hit.rect, no_hit, false);
+    p.rect_stroke(no_hit.rect, ui::R8, Stroke::new(1.0, ui::line()), egui::StrokeKind::Inside);
+    p.text(no_hit.rect.center(), Align2::CENTER_CENTER, no, FontId::proportional(13.0), ui::text());
+    p.rect_filled(yes_hit.rect, ui::R8, ui::accent());
+    p.text(yes_hit.rect.center(), Align2::CENTER_CENTER, yes, FontId::proportional(13.0), ui::on_accent());
     if yes_hit.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }

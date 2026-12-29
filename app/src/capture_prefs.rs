@@ -6,36 +6,110 @@ use serde::{Deserialize, Serialize};
 
 use crate::library;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Preset {
-    pub name: String,
-    pub selection: u8,
-    pub effect: u8,
-    pub share: u8,
-    pub preview: bool,
-    pub copy: bool,
-    pub cursor: bool,
-    pub delay_on: bool,
-    pub delay_secs: u32,
-    pub open_in: u8,
+/// A list of choices, kept in capture.json as numbers. A number this build does not
+/// know reads as the first choice.
+macro_rules! choices {
+    ($(#[$doc:meta])* $name:ident { $first:ident = $zero:literal $first_label:literal, $($item:ident = $n:literal $label:literal),+ $(,)? }) => {
+        $(#[$doc])*
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+        #[serde(from = "u8", into = "u8")]
+        pub enum $name {
+            #[default]
+            $first = $zero,
+            $($item = $n),+
+        }
+
+        impl $name {
+            pub const ALL: &'static [Self] = &[Self::$first, $(Self::$item),+];
+
+            pub fn label(self) -> &'static str {
+                match self {
+                    Self::$first => $first_label,
+                    $(Self::$item => $label),+
+                }
+            }
+        }
+
+        impl From<u8> for $name {
+            fn from(n: u8) -> Self {
+                match n {
+                    $($n => Self::$item,)+
+                    _ => Self::$first,
+                }
+            }
+        }
+
+        impl From<$name> for u8 {
+            fn from(choice: $name) -> u8 {
+                choice as u8
+            }
+        }
+    };
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct CapturePrefs {
-    /// 0 region (also takes the window under the pointer), 1 a chosen window, 2 full screen, 3 scrolling, 4 fixed size.
+choices! {
+    /// What a still takes. Region also takes the window under the pointer.
     /// Window and scrolling run on macOS only.
-    pub selection: u8,
-    /// 0 none, 1 border, 2 shadow, 3 torn edge.
-    pub effect: u8,
-    /// 0 none, 1 clipboard, 2 a folder next to the library.
-    pub share: u8,
+    ShotMode {
+        Region = 0 "Region",
+        Window = 1 "Window",
+        FullScreen = 2 "Full screen",
+        Scrolling = 3 "Scrolling",
+        FixedSize = 4 "Fixed size",
+    }
+}
+
+choices! {
+    ShotEffect {
+        None = 0 "None",
+        Border = 1 "Border",
+        Shadow = 2 "Shadow",
+        TornEdge = 3 "Torn edge",
+    }
+}
+
+choices! {
+    /// Folder is one next to the library.
+    ShareTo {
+        None = 0 "None",
+        Clipboard = 1 "Clipboard",
+        Folder = 2 "Folder",
+    }
+}
+
+choices! {
+    /// Nowhere leaves the current document alone.
+    OpenIn {
+        Editor = 0 "Editor",
+        Nowhere = 1 "Don't open",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Preset {
+    pub name: String,
+    pub selection: ShotMode,
+    pub effect: ShotEffect,
+    pub share: ShareTo,
     pub preview: bool,
     pub copy: bool,
     pub cursor: bool,
     pub delay_on: bool,
     pub delay_secs: u32,
-    /// 0 open the editor, 1 leave the current document alone.
-    pub open_in: u8,
+    pub open_in: OpenIn,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CapturePrefs {
+    pub selection: ShotMode,
+    pub effect: ShotEffect,
+    pub share: ShareTo,
+    pub preview: bool,
+    pub copy: bool,
+    pub cursor: bool,
+    pub delay_on: bool,
+    pub delay_secs: u32,
+    pub open_in: OpenIn,
     /// The round magnifier beside the capture crosshair.
     #[serde(default = "magnifier_on")]
     pub magnifier: bool,
@@ -49,62 +123,31 @@ fn magnifier_on() -> bool {
 impl Default for CapturePrefs {
     fn default() -> Self {
         Self {
-            selection: 0,
-            effect: 0,
-            share: 0,
+            selection: ShotMode::Region,
+            effect: ShotEffect::None,
+            share: ShareTo::None,
             preview: true,
             copy: false,
             cursor: true,
             delay_on: false,
             delay_secs: 3,
-            open_in: 0,
+            open_in: OpenIn::Editor,
             magnifier: true,
             presets: Vec::new(),
         }
     }
 }
 
-/// Window (1) and scrolling (3) are macOS captures. Other systems fall back to region.
-pub fn selection_for_os(selection: u8) -> u8 {
-    if cfg!(target_os = "macos") || !matches!(selection, 1 | 3) {
+/// Window and scrolling are macOS captures. Other systems fall back to region.
+pub fn selection_for_os(selection: ShotMode) -> ShotMode {
+    if cfg!(target_os = "macos") || !matches!(selection, ShotMode::Window | ShotMode::Scrolling) {
         selection
     } else {
-        0
+        ShotMode::Region
     }
 }
 
 impl CapturePrefs {
-    pub fn selection_label(&self) -> &'static str {
-        match self.selection {
-            1 => "Window",
-            2 => "Full screen",
-            3 => "Scrolling",
-            4 => "Fixed size",
-            _ => "Region",
-        }
-    }
-
-    pub fn effect_label(&self) -> &'static str {
-        match self.effect {
-            1 => "Border",
-            2 => "Shadow",
-            3 => "Torn edge",
-            _ => "None",
-        }
-    }
-
-    pub fn share_label(&self) -> &'static str {
-        match self.share {
-            1 => "Clipboard",
-            2 => "Folder",
-            _ => "None",
-        }
-    }
-
-    pub fn open_label(&self) -> &'static str {
-        if self.open_in == 0 { "Editor" } else { "Don't open" }
-    }
-
     pub fn load() -> Self {
         let path = library::data_dir().join("capture.json");
         let mut prefs: Self = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
@@ -159,10 +202,10 @@ impl CapturePrefs {
 
     pub fn decorate(&self, image: RgbaImage) -> RgbaImage {
         match self.effect {
-            1 => border(image),
-            2 => shadow(image),
-            3 => torn(image),
-            _ => image,
+            ShotEffect::Border => border(image),
+            ShotEffect::Shadow => shadow(image),
+            ShotEffect::TornEdge => torn(image),
+            ShotEffect::None => image,
         }
     }
 
@@ -250,26 +293,49 @@ mod tests {
     fn a_border_paints_the_edge_and_leaves_the_middle() {
         let mut image = RgbaImage::new(80, 60);
         image.put_pixel(40, 30, Rgba([10, 20, 30, 255]));
-        let prefs = CapturePrefs { effect: 1, ..CapturePrefs::default() };
+        let prefs = CapturePrefs { effect: ShotEffect::Border, ..CapturePrefs::default() };
         let out = prefs.decorate(image);
         assert_eq!(out.get_pixel(0, 0).0, [236, 238, 239, 255]);
         assert_eq!(out.get_pixel(40, 30).0, [10, 20, 30, 255]);
-        let torn = CapturePrefs { effect: 3, ..CapturePrefs::default() }.decorate(RgbaImage::from_pixel(40, 40, Rgba([1, 2, 3, 255])));
+        let torn = CapturePrefs { effect: ShotEffect::TornEdge, ..CapturePrefs::default() }.decorate(RgbaImage::from_pixel(40, 40, Rgba([1, 2, 3, 255])));
         assert_eq!(torn.get_pixel(0, 39).0[3], 0, "the torn edge clears pixels");
         assert_eq!(torn.get_pixel(0, 0).0[3], 255, "the rest of the picture stays");
     }
 
+    /// capture.json as earlier versions wrote it, with every choice away from its default.
+    const SAVED: &str = r#"{
+        "selection": 4, "effect": 3, "share": 2, "preview": false, "copy": true, "cursor": false,
+        "delay_on": true, "delay_secs": 5, "open_in": 1, "magnifier": false,
+        "presets": [{
+            "name": "Preset 1", "selection": 2, "effect": 1, "share": 1, "preview": true, "copy": false,
+            "cursor": true, "delay_on": false, "delay_secs": 3, "open_in": 1
+        }]
+    }"#;
+
+    #[test]
+    fn saved_options_keep_their_numbers() {
+        let prefs: CapturePrefs = serde_json::from_str(SAVED).unwrap();
+        let old: serde_json::Value = serde_json::from_str(SAVED).unwrap();
+        assert_eq!(serde_json::to_value(&prefs).unwrap(), old, "an older build still reads the file");
+        assert_eq!((prefs.selection, prefs.effect), (ShotMode::FixedSize, ShotEffect::TornEdge));
+        assert_eq!((prefs.share, prefs.open_in), (ShareTo::Folder, OpenIn::Nowhere));
+        assert_eq!(prefs.presets[0].selection, ShotMode::FullScreen);
+    }
+
+    #[test]
+    fn a_number_this_build_does_not_know_reads_as_the_default() {
+        let newer = SAVED.replace("\"selection\": 4, \"effect\": 3", "\"selection\": 9, \"effect\": 9");
+        let prefs: CapturePrefs = serde_json::from_str(&newer).unwrap();
+        assert_eq!((prefs.selection, prefs.effect), (ShotMode::Region, ShotEffect::None));
+        assert_eq!(prefs.share, ShareTo::Folder, "the rest of the file is kept");
+    }
+
     #[test]
     fn window_and_scrolling_stay_on_macos() {
-        if cfg!(target_os = "macos") {
-            assert_eq!(selection_for_os(1), 1);
-            assert_eq!(selection_for_os(3), 3);
-        } else {
-            assert_eq!(selection_for_os(1), 0);
-            assert_eq!(selection_for_os(3), 0);
+        for &mode in ShotMode::ALL {
+            let mac_only = matches!(mode, ShotMode::Window | ShotMode::Scrolling);
+            let kept = cfg!(target_os = "macos") || !mac_only;
+            assert_eq!(selection_for_os(mode), if kept { mode } else { ShotMode::Region });
         }
-        assert_eq!(selection_for_os(0), 0);
-        assert_eq!(selection_for_os(2), 2);
-        assert_eq!(selection_for_os(4), 4);
     }
 }

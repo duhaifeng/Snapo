@@ -276,11 +276,7 @@ fn paint_display(ui: &mut egui::Ui, overlay: &mut Overlay, index: usize, grab: &
     }
     if let Some(pos) = pointer.filter(|p| screen.contains(*p)) {
         if overlay.guides {
-            let size = match overlay.selection {
-                Some(sel) => format!("{} x {}", sel[2].round() as i32, sel[3].round() as i32),
-                None => format!("{} x {}", grab.size_pts[0].round() as i32, grab.size_pts[1].round() as i32),
-            };
-            crosshair(ui, screen, pos, overlay.selection.is_none(), overlay.loupe_on, &size, &grab.image, to_px(pos));
+            crosshair(ui, pos, to_px(pos), overlay, grab);
         }
     }
     if overlay.hints && overlay.active == index {
@@ -434,7 +430,9 @@ fn shade_outside(ui: &egui::Ui, outer: Rect, hole: Rect) {
 }
 
 /// Thin orange lines through the pointer, a hint on the left, and a round magnifier below.
-fn crosshair(ui: &egui::Ui, screen: Rect, pos: Pos2, hint: bool, loupe_on: bool, size: &str, image: &image::RgbaImage, ip: [f32; 2]) {
+/// `ip` is the same point in the pixels of `grab`.
+fn crosshair(ui: &egui::Ui, pos: Pos2, ip: [f32; 2], overlay: &Overlay, grab: &DisplayGrab) {
+    let screen = ui.max_rect();
     let p = ui.painter();
     let line = Stroke::new(1.5, CROSSHAIR);
     p.line_segment([Pos2::new(screen.left(), pos.y), Pos2::new(screen.right(), pos.y)], line);
@@ -448,7 +446,7 @@ fn crosshair(ui: &egui::Ui, screen: Rect, pos: Pos2, hint: bool, loupe_on: bool,
         let to = pos + Vec2::new(dx * (gap + bar), dy * (gap + bar));
         p.line_segment([from, to], thick);
     }
-    if hint {
+    if overlay.selection.is_none() {
         let galley = p.layout_no_wrap("Click, hold, and drag to select region".to_string(), FontId::proportional(13.0), Color32::WHITE);
         let mut pill = Rect::from_center_size(
             Pos2::new(pos.x - galley.size().x * 0.5 - 36.0, pos.y),
@@ -460,16 +458,21 @@ fn crosshair(ui: &egui::Ui, screen: Rect, pos: Pos2, hint: bool, loupe_on: bool,
         p.rect_filled(pill, 8.0, Color32::from_rgb(28, 28, 30));
         p.galley(pill.center() - galley.size() * 0.5, galley, Color32::WHITE);
     }
-    if loupe_on {
-        round_loupe(p, screen, pos, size, image, ip);
+    if overlay.loupe_on {
+        let size = match overlay.selection {
+            Some(sel) => format!("{} x {}", sel[2].round() as i32, sel[3].round() as i32),
+            None => format!("{} x {}", grab.size_pts[0].round() as i32, grab.size_pts[1].round() as i32),
+        };
+        round_loupe(ui, pos, ip, size, &grab.image);
     }
 }
 
 /// A circle of the pixels under the pointer, with the capture size underneath.
 /// It sits in one quadrant of the cross so the screen-long lines never run through it.
-fn round_loupe(p: &egui::Painter, screen: Rect, pos: Pos2, size: &str, image: &image::RgbaImage, ip: [f32; 2]) {
+fn round_loupe(ui: &egui::Ui, pos: Pos2, ip: [f32; 2], size: String, image: &image::RgbaImage) {
+    let (p, screen) = (ui.painter(), ui.max_rect());
     let radius = 46.0;
-    let galley = p.layout_no_wrap(size.to_string(), FontId::proportional(12.0), Color32::WHITE);
+    let galley = p.layout_no_wrap(size, FontId::proportional(12.0), Color32::WHITE);
     let label_w = galley.size().x + 18.0;
     // Right and below when the pointer is in the top-left of the screen, and the opposite
     // way as it crosses the middle, so the circle stays on screen and off both axes.

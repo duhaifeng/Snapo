@@ -6,7 +6,7 @@ use std::sync::Arc;
 use egui::Vec2;
 use image::RgbaImage;
 
-use super::App;
+use super::{App, Edge};
 use crate::model::Mark;
 
 #[derive(Clone)]
@@ -46,7 +46,7 @@ impl App {
             .collect()
     }
 
-    pub fn align_selected(&mut self, edge: &str) {
+    pub fn align_selected(&mut self, edge: Edge) {
         self.expand_groups();
         let ids = self.selected_unlocked();
         if ids.len() < 2 {
@@ -69,13 +69,12 @@ impl App {
             }
             let r = mark.edit_rect();
             let (dx, dy) = match edge {
-                "left" => (min_x - r[0], 0.0),
-                "right" => (max_r - r[2] - r[0], 0.0),
-                "center" => ((min_x + max_r) * 0.5 - r[2] * 0.5 - r[0], 0.0),
-                "top" => (0.0, min_y - r[1]),
-                "bottom" => (0.0, max_b - r[3] - r[1]),
-                "middle" => (0.0, (min_y + max_b) * 0.5 - r[3] * 0.5 - r[1]),
-                _ => (0.0, 0.0),
+                Edge::Left => (min_x - r[0], 0.0),
+                Edge::Right => (max_r - r[2] - r[0], 0.0),
+                Edge::Center => ((min_x + max_r) * 0.5 - r[2] * 0.5 - r[0], 0.0),
+                Edge::Top => (0.0, min_y - r[1]),
+                Edge::Bottom => (0.0, max_b - r[3] - r[1]),
+                Edge::Middle => (0.0, (min_y + max_b) * 0.5 - r[3] * 0.5 - r[1]),
             };
             // 调用 model.rs translate
             mark.translate(dx, dy);
@@ -447,12 +446,12 @@ impl App {
                 self.popup = crate::state::Popup::Help;
             }
             "close" => self.request_close_doc(),
-            "align-left" => self.align_selected("left"),
-            "align-center" => self.align_selected("center"),
-            "align-right" => self.align_selected("right"),
-            "align-top" => self.align_selected("top"),
-            "align-middle" => self.align_selected("middle"),
-            "align-bottom" => self.align_selected("bottom"),
+            "align-left" => self.align_selected(Edge::Left),
+            "align-center" => self.align_selected(Edge::Center),
+            "align-right" => self.align_selected(Edge::Right),
+            "align-top" => self.align_selected(Edge::Top),
+            "align-middle" => self.align_selected(Edge::Middle),
+            "align-bottom" => self.align_selected(Edge::Bottom),
             "distribute-h" => self.distribute_selected(true),
             "distribute-v" => self.distribute_selected(false),
             "forward" => self.bring(true, false),

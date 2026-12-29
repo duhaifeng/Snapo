@@ -30,6 +30,14 @@ fn faces() -> Option<&'static Faces> {
         .as_ref()
 }
 
+/// The typeface, size and ink one block of text is drawn with.
+struct Pen<'a> {
+    faces: &'a Faces,
+    style: &'a Style,
+    scale: PxScale,
+    ink: [u8; 4],
+}
+
 fn primary<'a>(faces: &'a Faces, family: u8) -> &'a FontVec {
     if family == 1 { &faces.mono } else { &faces.sans }
 }
@@ -104,7 +112,8 @@ pub fn measure_width(text: &str, size: f32, family: u8) -> f32 {
     let Some(faces) = faces() else {
         return size * text.chars().count() as f32 * 0.5;
     };
-    width_of(faces, family, PxScale::from(size.max(1.0)), text)
+    let style = Style { font_family: family, ..Style::default() };
+    width_of(&Pen { faces, style: &style, scale: PxScale::from(size.max(1.0)), ink: style.rgba }, text)
 }
 
 /// Grow a text or callout box so a larger font size stays inside the handles.
@@ -178,8 +187,9 @@ pub fn layout(text: &str, style: &Style, max_width: f32, ink: [u8; 4]) -> Laid {
         };
     };
     let scale = PxScale::from(size);
-    let line_h = line_height(faces, style.font_family, scale);
-    let lines = wrap(faces, style.font_family, scale, text, max_width);
+    let pen = Pen { faces, style, scale, ink };
+    let line_h = line_height(&pen);
+    let lines = wrap(&pen, text, max_width);
     let n = lines.len().max(1);
     let width = max_width.max(1.0).ceil() as u32;
     let height = (line_h * n as f32).ceil().max(1.0) as u32;
@@ -188,14 +198,14 @@ pub fn layout(text: &str, style: &Style, max_width: f32, ink: [u8; 4]) -> Laid {
         return Laid { image, lines: 0 };
     }
     for (i, line) in lines.iter().enumerate() {
-        let natural = width_of(faces, style.font_family, scale, line);
+        let natural = width_of(&pen, line);
         let x0 = match style.align {
             1 => ((width as f32 - natural) * 0.5).max(0.0),
             2 => (width as f32 - natural).max(0.0),
             _ => 0.0,
         };
         let line_top = line_h * i as f32;
-        draw_line(faces, style.font_family, scale, &mut image, line, x0, line_top, ink, style.bold, style.italic);
+        draw_line(&pen, &mut image, line, x0, line_top);
         if style.underline {
             let baseline = line_top + primary(faces, style.font_family).as_scaled(scale).ascent();
             let y = (baseline + 2.0).round() as i32;
@@ -240,10 +250,10 @@ fn blend(dest: &mut Rgba<u8>, src: [u8; 4]) {
     dest.0[3] = (out_a * 255.0).round().min(255.0) as u8;
 }
 
-fn line_height(faces: &Faces, family: u8, scale: PxScale) -> f32 {
-    let mut height = metrics(primary(faces, family), scale);
-    if let Some((cjk, _)) = &faces.cjk {
-        height = height.max(metrics(cjk, scale));
+fn line_height(pen: &Pen) -> f32 {
+    let mut height = metrics(primary(pen.faces, pen.style.font_family), pen.scale);
+    if let Some((cjk, _)) = &pen.faces.cjk {
+        height = height.max(metrics(cjk, pen.scale));
     }
     height
 }
@@ -253,16 +263,16 @@ fn metrics(font: &FontVec, scale: PxScale) -> f32 {
     (scaled.ascent() - scaled.descent() + scaled.line_gap()).ceil().max(scale.y)
 }
 
-fn width_of(faces: &Faces, family: u8, scale: PxScale, text: &str) -> f32 {
+fn width_of(pen: &Pen, text: &str) -> f32 {
     text.chars()
         .map(|ch| {
-            let font = pick(faces, family, ch);
-            font.as_scaled(scale).h_advance(font.glyph_id(ch))
+            let font = pick(pen.faces, pen.style.font_family, ch);
+            font.as_scaled(pen.scale).h_advance(font.glyph_id(ch))
         })
         .sum()
 }
 
-fn wrap(faces: &Faces, family: u8, scale: PxScale, text: &str, max_width: f32) -> Vec<String> {
+fn wrap(pen: &Pen, text: &str, max_width: f32) -> Vec<String> {
     let mut out = Vec::new();
     for raw in text.split('\n') {
         if raw.is_empty() {
@@ -276,11 +286,11 @@ fn wrap(faces: &Faces, family: u8, scale: PxScale, text: &str, max_width: f32) -
             } else {
                 format!("{line} {word}")
             };
-            if max_width > 8.0 && width_of(faces, family, scale, &trial) > max_width && !line.is_empty() {
+            if max_width > 8.0 && width_of(pen, &trial) > max_width && !line.is_empty() {
                 out.push(std::mem::take(&mut line));
-                line = break_wide(faces, family, scale, word, max_width, &mut out);
-            } else if max_width > 8.0 && width_of(faces, family, scale, word) > max_width {
-                line = break_wide(faces, family, scale, word, max_width, &mut out);
+                line = break_wide(pen, word, max_width, &mut out);
+            } else if max_width > 8.0 && width_of(pen, word) > max_width {
+                line = break_wide(pen, word, max_width, &mut out);
             } else {
                 line = trial;
             }
@@ -294,11 +304,11 @@ fn wrap(faces: &Faces, family: u8, scale: PxScale, text: &str, max_width: f32) -
 }
 
 /// Split a word that has no spaces, such as a run of Chinese, onto several lines.
-fn break_wide(faces: &Faces, family: u8, scale: PxScale, word: &str, max_width: f32, out: &mut Vec<String>) -> String {
+fn break_wide(pen: &Pen, word: &str, max_width: f32, out: &mut Vec<String>) -> String {
     let mut line = String::new();
     for ch in word.chars() {
         let trial = format!("{line}{ch}");
-        if max_width > 8.0 && width_of(faces, family, scale, &trial) > max_width && !line.is_empty() {
+        if max_width > 8.0 && width_of(pen, &trial) > max_width && !line.is_empty() {
             out.push(std::mem::take(&mut line));
         }
         line.push(ch);
@@ -306,22 +316,13 @@ fn break_wide(faces: &Faces, family: u8, scale: PxScale, word: &str, max_width: 
     line
 }
 
-fn draw_line(
-    faces: &Faces,
-    family: u8,
-    scale: PxScale,
-    image: &mut RgbaImage,
-    text: &str,
-    mut x: f32,
-    line_top: f32,
-    ink: [u8; 4],
-    bold: bool,
-    italic: bool,
-) {
+fn draw_line(pen: &Pen, image: &mut RgbaImage, text: &str, mut x: f32, line_top: f32) {
+    let Style { bold, italic, .. } = *pen.style;
+    let scale = pen.scale;
     let shear = if italic { 0.22 } else { 0.0 };
     let passes = if bold { [0.0_f32, 0.7] } else { [0.0, 0.0] };
     for ch in text.chars() {
-        let font = pick(faces, family, ch);
+        let font = pick(pen.faces, pen.style.font_family, ch);
         let scaled = font.as_scaled(scale);
         let id = font.glyph_id(ch);
         let baseline = line_top + scaled.ascent();
@@ -338,7 +339,7 @@ fn draw_line(
                     if px < 0 || py < 0 || px >= image.width() as i32 || py >= image.height() as i32 {
                         return;
                     }
-                    let mut color = ink;
+                    let mut color = pen.ink;
                     color[3] = (color[3] as f32 * cov).round() as u8;
                     blend(image.get_pixel_mut(px as u32, py as u32), color);
                 });

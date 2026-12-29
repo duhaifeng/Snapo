@@ -18,12 +18,51 @@ pub enum Popup {
     Stamp,
     Color,
     Zoom,
-    Theme,
     Help,
     Context,
     /// Default still mode: region, window, or scrolling.
     ShotMode,
 }
+
+/// The list that is open in the capture options.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CapMenu {
+    None,
+    Selection,
+    Effect,
+    Share,
+    Delay,
+    Presets,
+    OpenIn,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SettingsTab {
+    Shortcuts,
+    Appearance,
+    About,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ThemeMode {
+    System,
+    Dark,
+    Light,
+}
+
+/// The line the selected marks move to.
+#[derive(Clone, Copy)]
+pub enum Edge {
+    Left,
+    Center,
+    Right,
+    Top,
+    Middle,
+    Bottom,
+}
+
+/// The blank picture shown before there is anything to open.
+pub(crate) const WELCOME_NAME: &str = "2026-11-25_18-36-35";
 
 #[derive(Clone)]
 pub enum Drag {
@@ -188,7 +227,6 @@ pub struct App {
     pub thumbs: HashMap<String, TextureHandle>,
     pub capture_mode: CaptureMode,
     pub delay_secs: u32,
-    pub copy_after: bool,
     pub cursor_mark: bool,
     pub preset: Option<[f32; 2]>,
     pub overlay: Overlay,
@@ -202,9 +240,7 @@ pub struct App {
     pub clip_marks: Vec<Mark>,
     /// Pixels last copied from a region or the system clipboard, pasted as an image control.
     pub clip_image: Option<RgbaImage>,
-    pub theme_name: &'static str,
-    /// 0 follows the system, 1 dark, 2 light.
-    pub theme_mode: u8,
+    pub theme_mode: ThemeMode,
     pub maximized: bool,
     pub tool_locked: bool,
     pub image_gen: u64,
@@ -258,7 +294,7 @@ pub struct App {
     /// Front-app snapshot is already taken for the capture now running.
     capture_front_remembered: bool,
     pub caps: crate::capture_prefs::CapturePrefs,
-    pub cap_menu: u8,
+    pub cap_menu: CapMenu,
     pub settings_open: bool,
     /// The click that opened settings must not also dismiss it.
     pub settings_latch: bool,
@@ -270,8 +306,7 @@ pub struct App {
     record_taps: crate::shortcuts::TapWatch,
     record_for: Option<String>,
     pub accent: u8,
-    /// 0 shortcuts, 1 appearance, 2 about.
-    pub settings_tab: u8,
+    pub settings_tab: SettingsTab,
     /// Asked after the save folder changes, while old records are still in place.
     pub save_move: Option<SaveMove>,
     /// A system file dialog that is open, and what its answer is for.
@@ -314,46 +349,7 @@ impl App {
         crate::ui::icons::install(&cc.egui_ctx);
 
         let mut app = Self {
-            doc_name: "2026-11-25_18-36-35".into(),
-            image: Arc::new(RgbaImage::new(750, 600)),
-            scale: 2,
-            marks: Vec::new(),
-            next_id: 1,
-            step_n: 1,
-            selected: Vec::new(),
-            history: History::new(),
-            tool: Tool::Arrow,
-            shape_kind: ShapeKind::Rect,
-            stamp_kind: StampKind::Check,
-            // 10px 的格子在视网膜截图上太细，远看像模糊，所以起始值给大一些。
-            style: Style { block: 20.0, ..Style::default() },
-            quick: vec![QuickStyle {
-                tool: Tool::Arrow,
-                style: Style::default(),
-            }],
-            quick_index: 0,
-            zoom: 0.72,
-            pan: Vec2::ZERO,
-            fit_pending: false,
-            show_panel: true,
-            panel_w: 269.0,
-            popup: Popup::None,
-            popup_rect: None,
-            anchor: None,
-            opened_popup: false,
-            drag: None,
-            preview: None,
-            editing: None,
-            edit_text: String::new(),
-            marquee: None,
-            region_sel: None,
-            message: String::new(),
             screenshot: screenshot.clone(),
-            frames: 0,
-            shot_done: false,
-            tex: Vec::new(),
-            tex_gen: 0,
-            content_gen: 1,
             library: if screenshot.is_some() {
                 Library::memory()
             } else {
@@ -361,73 +357,7 @@ impl App {
             },
             current_id: String::new(),
             persist: screenshot.is_none(),
-            thumbs: HashMap::new(),
-            capture_mode: CaptureMode::Image,
-            delay_secs: 0,
-            copy_after: false,
-            cursor_mark: false,
-            preset: None,
-            overlay: Overlay::default(),
-            scroll_job: None,
-            video_job: None,
-            video_seal: None,
-            movie: None,
-            player: crate::video_edit::Player::idle(),
-            jpeg_quality: 90,
-            clip_marks: Vec::new(),
-            clip_image: None,
-            theme_name: "System",
-            theme_mode: 0,
-            maximized: false,
-            tool_locked: false,
-            image_gen: 1,
-            tex_nearest: false,
-            editor_hidden: false,
-            screen: Rect::from_min_size(Pos2::ZERO, Vec2::new(1165.0, 699.0)),
-            tray_scroll: 0.0,
-            shift_key: false,
-            alt_key: false,
-            fill_tolerance: 18,
-            mark_tex: HashMap::new(),
-            outline: HashMap::new(),
-            dirty: false,
-            marks_unsaved: false,
-            pixels_unsaved: false,
-            trash_left: 0.0,
-            close_prompt: false,
-            docs: Vec::new(),
-            doc_index: 0,
-            recent_colors: Vec::new(),
-            hotkey_note: String::new(),
-            hotkey_live: false,
-            picking: false,
-            prefs_open: false,
-            crop_rect: None,
-            hex_draft: "E71010".into(),
-            toast_left: 0.0,
-            copy_left: 0.0,
-            arm_capture: false,
-            capture_ticked: false,
-            shoot_wait: 0,
-            shoot_rx: None,
-            gallery: None,
-            editor_home: None,
-            editor_was_front: true,
-            previous_front_pid: None,
-            capture_front_remembered: false,
-            caps: crate::capture_prefs::CapturePrefs::default(),
-            cap_menu: 0,
-            settings_open: false,
-            settings_latch: false,
-            shortcut_edit: None,
-            keys: crate::shortcuts::Shortcuts::default(),
-            taps: crate::shortcuts::TapWatch::default(),
-            record_taps: crate::shortcuts::TapWatch::default(),
-            record_for: None,
-            accent: 0,
-            settings_tab: 0,
-            save_move: None,
-            picker: None,
+            ..Self::new_detached()
         };
         if screenshot.is_some() {
             app.current_id = "current".into();
@@ -445,13 +375,6 @@ impl App {
         } else if !app.open_latest_capture() {
             // No saved screenshot or recording yet, so the welcome picture stays.
             // Do not write that blank into the library.
-            app.doc_name = "2026-11-25_18-36-35".into();
-            app.image = Arc::new(RgbaImage::new(750, 600));
-            app.scale = 2;
-            app.marks.clear();
-            app.zoom = 0.72;
-            app.pan = Vec2::ZERO;
-            app.tool = Tool::Arrow;
             if let Some(existing) = app
                 .library
                 .items
@@ -467,13 +390,11 @@ impl App {
             app.load_quicks();
             app.caps = crate::capture_prefs::CapturePrefs::load();
             if let Ok(text) = std::fs::read_to_string(crate::library::data_dir().join("theme.txt")) {
-                let (mode, name) = match text.trim() {
-                    "dark" => (1, "Dark"),
-                    "light" => (2, "Light"),
-                    _ => (0, "System"),
+                app.theme_mode = match text.trim() {
+                    "dark" => ThemeMode::Dark,
+                    "light" => ThemeMode::Light,
+                    _ => ThemeMode::System,
                 };
-                app.theme_mode = mode;
-                app.theme_name = name;
             }
             app.load_settings();
             // autostart::refresh — keep the login item pointing at this binary.
@@ -673,14 +594,13 @@ impl App {
         self.save_move = None;
     }
 
-    pub fn set_theme(&mut self, mode: u8, name: &'static str) {
+    pub fn set_theme(&mut self, mode: ThemeMode) {
         self.theme_mode = mode;
-        self.theme_name = name;
         if self.persist {
             let word = match mode {
-                1 => "dark",
-                2 => "light",
-                _ => "plain",
+                ThemeMode::Dark => "dark",
+                ThemeMode::Light => "light",
+                ThemeMode::System => "plain",
             };
             let _ = std::fs::write(crate::library::data_dir().join("theme.txt"), word);
         }
@@ -697,7 +617,7 @@ impl App {
 
     fn new_detached() -> Self {
         Self {
-            doc_name: "2026-11-25_18-36-35".into(),
+            doc_name: WELCOME_NAME.into(),
             image: Arc::new(RgbaImage::new(750, 600)),
             scale: 2,
             marks: Vec::new(),
@@ -743,7 +663,6 @@ impl App {
             thumbs: HashMap::new(),
             capture_mode: CaptureMode::Image,
             delay_secs: 0,
-            copy_after: false,
             cursor_mark: false,
             preset: None,
             overlay: Overlay::default(),
@@ -755,8 +674,7 @@ impl App {
             jpeg_quality: 90,
             clip_marks: Vec::new(),
             clip_image: None,
-            theme_name: "System",
-            theme_mode: 0,
+            theme_mode: ThemeMode::System,
             maximized: false,
             tool_locked: false,
             image_gen: 1,
@@ -795,7 +713,7 @@ impl App {
             previous_front_pid: None,
             capture_front_remembered: false,
             caps: crate::capture_prefs::CapturePrefs::default(),
-            cap_menu: 0,
+            cap_menu: CapMenu::None,
             settings_open: false,
             settings_latch: false,
             shortcut_edit: None,
@@ -804,7 +722,7 @@ impl App {
             record_taps: crate::shortcuts::TapWatch::default(),
             record_for: None,
             accent: 0,
-            settings_tab: 0,
+            settings_tab: SettingsTab::Shortcuts,
             save_move: None,
             picker: None,
         }
@@ -1059,7 +977,3 @@ fn guess_scale() -> u32 {
     2
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn crop_region(image: &RgbaImage, region: [f32; 4]) -> RgbaImage {
-    crate::tools::crop(image, region)
-}

@@ -1,7 +1,7 @@
 //! Talks to the Swift media helper. No window code.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 #[derive(Clone, Debug)]
 pub struct Info {
@@ -62,7 +62,6 @@ fn ffmpeg_media(args: &[String]) -> Result<String, String> {
             ffmpeg_frame(Path::new(&args[1]), args[2].parse().unwrap_or(0.0), Path::new(&args[3]), max_w)?;
             Ok(String::new())
         }
-        "thumbs" if args.len() >= 4 => ffmpeg_thumbs(Path::new(&args[1]), Path::new(&args[2]), args[3].parse().unwrap_or(1)),
         "samples" if args.len() >= 5 => {
             let max_w = args.get(5).and_then(|s| s.parse().ok()).unwrap_or(480);
             ffmpeg_samples(Path::new(&args[1]), Path::new(&args[2]), args[3].parse().unwrap_or(8.0), &args[4], max_w)
@@ -154,21 +153,6 @@ fn ffmpeg_frame(path: &Path, seconds: f64, png: &Path, max_w: u32) -> Result<(),
         let err = String::from_utf8_lossy(&out.stderr);
         Err(if err.trim().is_empty() { "could not read a frame".into() } else { err.lines().last().unwrap_or("could not read a frame").to_string() })
     }
-}
-
-fn ffmpeg_thumbs(path: &Path, dir: &Path, count: u32) -> Result<String, String> {
-    let count = count.max(1);
-    let _ = std::fs::create_dir_all(dir);
-    let duration = ffmpeg_info(path)?
-        .lines()
-        .find_map(|line| line.strip_prefix("duration ").and_then(|s| s.parse::<f64>().ok()))
-        .unwrap_or(0.1)
-        .max(0.1);
-    for i in 0..count {
-        let t = duration * (i as f64 + 0.5) / count as f64;
-        ffmpeg_frame(path, t, &dir.join(format!("{i:03}.png")), 160)?;
-    }
-    Ok(format!("done {count}"))
 }
 
 fn parse_ranges(text: &str) -> Vec<(f64, f64)> {
@@ -336,11 +320,6 @@ pub fn frame(path: &Path, seconds: f64, png: &Path) -> Result<(), String> {
     if png.is_file() { Ok(()) } else { Err("the frame was not written".into()) }
 }
 
-pub fn thumbs(path: &Path, dir: &Path, count: u32) -> Result<(), String> {
-    run(&["thumbs".into(), path.display().to_string(), dir.display().to_string(), count.to_string()])?;
-    Ok(())
-}
-
 pub fn samples(path: &Path, dir: &Path, fps: f64, ranges: &str, max_w: u32) -> Result<u32, String> {
     let text = run(&[
         "samples".into(),
@@ -387,21 +366,6 @@ pub fn export(input: &Path, out: &Path, speed: f64, ranges: &str, quality: &str)
         quality.into(),
     ])?;
     if out.is_file() { Ok(()) } else { Err("the export was not written".into()) }
-}
-
-/// Spawn a helper that can grab frames and play audio without starting again.
-#[allow(dead_code)]
-pub fn serve(path: &Path) -> Result<std::process::Child, String> {
-    let Some(bin) = bin() else {
-        return Err("Video needs the media helper, which is built on macOS.".into());
-    };
-    Command::new(bin)
-        .args(["serve", &path.display().to_string()])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("could not start playback: {e}"))
 }
 
 #[cfg(test)]

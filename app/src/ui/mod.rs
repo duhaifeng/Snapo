@@ -274,10 +274,11 @@ fn sync_theme(ctx: &egui::Context, light: bool) {
 }
 
 pub fn show(app: &mut crate::state::App, ui: &mut egui::Ui) {
+    use crate::state::ThemeMode;
     let light = match app.theme_mode {
-        1 => false,
-        2 => true,
-        _ => app.screenshot.is_none() && ui.ctx().system_theme() == Some(egui::Theme::Light),
+        ThemeMode::Dark => false,
+        ThemeMode::Light => true,
+        ThemeMode::System => app.screenshot.is_none() && ui.ctx().system_theme() == Some(egui::Theme::Light),
     };
     sync_theme(ui.ctx(), light);
     app.screen = ui.max_rect();

@@ -23,10 +23,6 @@ fn color_of(mark: &Mark) -> [u8; 4] {
 }
 
 fn draw_mark(image: &mut RgbaImage, mark: &Mark) {
-    draw_mark_body(image, mark);
-}
-
-fn draw_mark_body(image: &mut RgbaImage, mark: &Mark) {
     let color = color_of(mark);
     match &mark.kind {
         MarkKind::Arrow { a, b, bend } => draw_arrow(image, *a, *b, *bend, mark, color),

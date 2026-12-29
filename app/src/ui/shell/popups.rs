@@ -64,24 +64,35 @@ fn draw_popups(app: &mut App, ui: &mut egui::Ui) {
             }
         }
         Popup::ShotMode => shot_mode_menu(app, ui, rect),
-        Popup::Context => action_menu(app, ui, rect, &[
-            "Align left",
-            "Align center",
-            "Align right",
-            "Align top",
-            "Align middle",
-            "Align bottom",
-            "Distribute",
-            "Bring forward",
-            "Send back",
-            "To front",
-            "To back",
-            "Lock",
-            "Group",
-            "Ungroup",
-        ]),
-        Popup::Zoom => action_menu(app, ui, rect, &["Fit", "50%", "72%", "100%", "150%"]),
-        Popup::Theme => action_menu(app, ui, rect, &["System", "Dark", "Light"]),
+        Popup::Context => {
+            // Label and the id for state/arrange.rs perform.
+            let actions = [
+                ("Align left", "align-left"),
+                ("Align center", "align-center"),
+                ("Align right", "align-right"),
+                ("Align top", "align-top"),
+                ("Align middle", "align-middle"),
+                ("Align bottom", "align-bottom"),
+                ("Distribute", "distribute-h"),
+                ("Bring forward", "forward"),
+                ("Send back", "back"),
+                ("To front", "front"),
+                ("To back", "to-back"),
+                ("Lock", "lock"),
+                ("Group", "group"),
+                ("Ungroup", "ungroup"),
+            ];
+            if let Some(i) = action_menu(app, ui, rect, &actions.map(|(label, _)| label)) {
+                app.perform(actions[i].1);
+            }
+        }
+        Popup::Zoom => {
+            let zooms = [("Fit", None), ("50%", Some(0.5)), ("72%", Some(0.72)), ("100%", Some(1.0)), ("150%", Some(1.5))];
+            if let Some(i) = action_menu(app, ui, rect, &zooms.map(|(label, _)| label)) {
+                // 调用 ui/mod.rs fit_zoom
+                app.zoom = zooms[i].1.unwrap_or_else(|| ui::fit_zoom(app));
+            }
+        }
         Popup::Help => help_popup(app, ui, rect),
         Popup::Color => color_popup(app, ui, rect),
         Popup::None => {}
@@ -101,7 +112,8 @@ fn menu(app: &mut App, ui: &mut egui::Ui, mut rect: Rect, items: &[(&str, Tool)]
     }
 }
 
-fn action_menu(app: &mut App, ui: &mut egui::Ui, mut rect: Rect, items: &[&str]) {
+/// Draws a list of commands. Returns the one clicked, with the list already closed.
+fn action_menu(app: &mut App, ui: &mut egui::Ui, mut rect: Rect, items: &[&str]) -> Option<usize> {
     rect.max.y = rect.min.y + items.len() as f32 * 28.0 + 8.0;
     if rect.bottom() > ui.max_rect().bottom() - 8.0 {
         let top = (app.anchor.unwrap().top() - rect.height() - 6.0).max(8.0);
@@ -112,48 +124,14 @@ fn action_menu(app: &mut App, ui: &mut egui::Ui, mut rect: Rect, items: &[&str])
     let mut chosen = None;
     for (i, label) in items.iter().enumerate() {
         let row = Rect::from_min_size(rect.min + Vec2::new(4.0, 4.0 + i as f32 * 28.0), Vec2::new(rect.width() - 8.0, 26.0));
-        if row_button(ui, row, label, app.popup == Popup::Theme && app.theme_mode == i as u8) {
-            chosen = Some(*label);
+        if row_button(ui, row, label, false) {
+            chosen = Some(i);
         }
     }
-    if let Some(label) = chosen {
+    if chosen.is_some() {
         app.popup = Popup::None;
-        match label {
-            "Align left" => app.perform("align-left"),
-            "Align center" => app.perform("align-center"),
-            "Align right" => app.perform("align-right"),
-            "Align top" => app.perform("align-top"),
-            "Align middle" => app.perform("align-middle"),
-            "Align bottom" => app.perform("align-bottom"),
-            "Distribute" => app.perform("distribute-h"),
-            "Bring forward" => app.perform("forward"),
-            "Send back" => app.perform("back"),
-            "To front" => app.perform("front"),
-            "To back" => app.perform("to-back"),
-            "Lock" => app.perform("lock"),
-            "Group" => app.perform("group"),
-            "Ungroup" => app.perform("ungroup"),
-            "Fit" => app.zoom = fit_zoom(app, ui.max_rect()),
-            "50%" => app.zoom = 0.5,
-            "72%" => app.zoom = 0.72,
-            "100%" => app.zoom = 1.0,
-            "150%" => app.zoom = 1.5,
-            "Border" => app.bake_effect("border"),
-            "Torn edge" => app.bake_effect("torn"),
-            "Grayscale" => app.bake_effect("gray"),
-            "Brighten" => app.bake_effect("bright"),
-            "System" => app.set_theme(0, "System"),
-            "Dark" => app.set_theme(1, "Dark"),
-            "Light" => app.set_theme(2, "Light"),
-            _ => {}
-        }
     }
-}
-
-fn fit_zoom(app: &App, screen: Rect) -> f32 {
-    let avail_w = (screen.width() - if app.show_panel { app.panel_w } else { 0.0 } - 40.0).max(40.0);
-    let avail_h = (screen.height() - ui::TITLE_H - ui::TOOLBAR_H - ui::STATUS_H - ui::TRAY_H - 40.0).max(40.0);
-    (avail_w / app.image.width() as f32).min(avail_h / app.image.height() as f32).clamp(0.1, 4.0)
+    chosen
 }
 
 fn help_popup(app: &mut App, ui: &mut egui::Ui, mut rect: Rect) {
@@ -432,10 +410,10 @@ fn window_label(shot: &crate::state::WindowShot) -> String {
 }
 
 fn shot_mode_menu(app: &mut App, ui: &mut egui::Ui, mut rect: Rect) {
-    let mut items = vec![(0u8, Icon::Region, crate::i18n::t(crate::i18n::Key::ModeRegion))];
+    let mut items = vec![(ShotMode::Region, Icon::Region, crate::i18n::t(crate::i18n::Key::ModeRegion))];
     if cfg!(target_os = "macos") {
-        items.push((1u8, Icon::Window, crate::i18n::t(crate::i18n::Key::Window)));
-        items.push((3u8, Icon::Scroll, crate::i18n::t(crate::i18n::Key::ModeScroll)));
+        items.push((ShotMode::Window, Icon::Window, crate::i18n::t(crate::i18n::Key::Window)));
+        items.push((ShotMode::Scrolling, Icon::Scroll, crate::i18n::t(crate::i18n::Key::ModeScroll)));
     }
     rect.max.y = rect.min.y + items.len() as f32 * 28.0 + 8.0;
     paint_menu_bg(ui, rect);
@@ -443,7 +421,7 @@ fn shot_mode_menu(app: &mut App, ui: &mut egui::Ui, mut rect: Rect) {
     for (i, (mode, icon, label)) in items.into_iter().enumerate() {
         let row = Rect::from_min_size(rect.min + Vec2::new(4.0, 4.0 + i as f32 * 28.0), Vec2::new(rect.width() - 8.0, 26.0));
         if menu_row(ui, row, label, app.caps.selection == mode, Some(icon)) {
-            if mode == 1 {
+            if mode == ShotMode::Window {
                 app.start_window_shot();
             } else {
                 app.set_shot_mode(mode);
@@ -455,8 +433,8 @@ fn shot_mode_menu(app: &mut App, ui: &mut egui::Ui, mut rect: Rect) {
 
 fn prefs_panel(app: &mut App, ui: &mut egui::Ui) {
     if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-        if app.cap_menu != 0 {
-            app.cap_menu = 0;
+        if app.cap_menu != CapMenu::None {
+            app.cap_menu = CapMenu::None;
         } else {
             app.prefs_open = false;
         }
@@ -466,7 +444,7 @@ fn prefs_panel(app: &mut App, ui: &mut egui::Ui) {
     ui.painter().text(rect.min + Vec2::new(16.0, 24.0), Align2::LEFT_CENTER, "Preferences", ui::strong(16.0), ui::text());
     let close = Rect::from_min_size(rect.right_top() + Vec2::new(-96.0, 12.0), Vec2::new(80.0, 28.0));
     if row_button(ui, close, "Close", false) {
-        app.cap_menu = 0;
+        app.cap_menu = CapMenu::None;
         app.prefs_open = false;
     }
     ui.painter().text(
