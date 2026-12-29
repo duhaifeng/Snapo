@@ -4,9 +4,10 @@
 //! menu starts a capture directly, as a single list, and can quit the app.
 //! Screenshot options live in Preferences.
 
+use std::cell::OnceCell;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use muda::accelerator::{Accelerator, Code, Modifiers};
@@ -214,12 +215,13 @@ fn register_hotkey(chord: &crate::shortcuts::Chord) -> Result<(), String> {
     LISTEN_DOUBLE.store(false, Ordering::Release);
     use global_hotkey::GlobalHotKeyManager;
     let hotkey = chord.to_global()?;
-    let manager = if let Some(manager) = MANAGER.get() {
+    let manager = if let Some(manager) = MANAGER.with(|cell| cell.get().copied()) {
         manager
     } else {
-        let created = GlobalHotKeyManager::new().map_err(|err| err.to_string())?;
-        let _ = MANAGER.set(created);
-        MANAGER.get().ok_or_else(|| "Global shortcut unavailable.".to_string())?
+        // It stays for the life of the process, like the menu and the status icon.
+        let created: &'static GlobalHotKeyManager = Box::leak(Box::new(GlobalHotKeyManager::new().map_err(|err| err.to_string())?));
+        let _ = MANAGER.with(|cell| cell.set(created));
+        created
     };
     let mut current = CURRENT.lock().map_err(|err| err.to_string())?;
     if let Some(prev) = *current {
@@ -238,14 +240,18 @@ fn register_hotkey(chord: &crate::shortcuts::Chord) -> Result<(), String> {
 fn unregister_combo() -> Result<(), String> {
     let mut current = CURRENT.lock().map_err(|err| err.to_string())?;
     if let Some(prev) = current.take() {
-        if let Some(manager) = MANAGER.get() {
+        if let Some(manager) = MANAGER.with(|cell| cell.get().copied()) {
             let _ = manager.unregister(prev);
         }
     }
     Ok(())
 }
 
-static MANAGER: OnceLock<global_hotkey::GlobalHotKeyManager> = OnceLock::new();
+thread_local! {
+    // On Windows the manager owns a window, which only the thread that made it may use.
+    // Every caller is on the UI thread.
+    static MANAGER: OnceCell<&'static global_hotkey::GlobalHotKeyManager> = const { OnceCell::new() };
+}
 static CURRENT: Mutex<Option<global_hotkey::hotkey::HotKey>> = Mutex::new(None);
 static LISTEN_DOUBLE: AtomicBool = AtomicBool::new(false);
 static HOTKEY_TRIED: Mutex<Option<Instant>> = Mutex::new(None);

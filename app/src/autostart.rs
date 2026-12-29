@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 #[cfg(target_os = "macos")]
 const LABEL: &str = "local.snapo.app";
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 const DESKTOP_NAME: &str = "snapo.desktop";
 
 #[cfg(test)]
