@@ -41,7 +41,8 @@ pub enum Drag {
     Marquee { origin: [f32; 2] },
     Pan { origin: Pos2, pan: Vec2 },
     Pen,
-    Eraser { last: [f32; 2] },
+    /// `saved` once this stroke has put its undo step down.
+    Eraser { last: [f32; 2], saved: bool },
 }
 
 pub struct Overlay {
@@ -212,6 +213,8 @@ pub struct App {
     marks_unsaved: bool,
     /// The picture itself changed since its PNG was last written.
     pixels_unsaved: bool,
+    /// Seconds before the last deleted picture leaves the trash for good.
+    trash_left: f32,
     pub close_prompt: bool,
     pub docs: Vec<crate::state::DocBuf>,
     pub doc_index: usize,
@@ -378,6 +381,7 @@ impl App {
             dirty: false,
             marks_unsaved: false,
             pixels_unsaved: false,
+            trash_left: 0.0,
             close_prompt: false,
             docs: Vec::new(),
             doc_index: 0,
@@ -756,6 +760,7 @@ impl App {
             dirty: false,
             marks_unsaved: false,
             pixels_unsaved: false,
+            trash_left: 0.0,
             close_prompt: false,
             docs: Vec::new(),
             doc_index: 0,
@@ -828,14 +833,19 @@ impl App {
         if self.toast_left > 0.0 {
             self.toast_left = (self.toast_left - dt).max(0.0);
             if self.toast_left <= 0.0 {
-                if self.message.starts_with("Deleted") {
-                    if let Some(item) = self.library.trashed.clone() {
-                        self.library.purge_trash(&item.id);
-                    }
-                }
                 self.message.clear();
             } else {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f32(self.toast_left.min(0.2)));
+            }
+        }
+        // Its own clock: another message may replace "Deleted - Undo" before it runs out.
+        if self.trash_left > 0.0 {
+            self.trash_left = (self.trash_left - dt).max(0.0);
+            if self.trash_left > 0.0 {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f32(self.trash_left.min(0.2)));
+            } else if let Some(item) = self.library.trashed.clone() {
+                // 调用 library/mod.rs purge_trash
+                self.library.purge_trash(&item.id);
             }
         }
         if self.copy_left > 0.0 {

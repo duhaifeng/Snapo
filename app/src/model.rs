@@ -469,6 +469,38 @@ fn box_points(rect: [f32; 4]) -> Vec<[f32; 2]> {
     }
 
     /// The box the handles sit on, without the stroke padding.
+    /// Mirror every point inside a picture `size` long on `axis` (0 is x, 1 is y).
+    /// Going through `edit_rect` instead would lose which end of a line is which.
+    pub fn mirror(&mut self, axis: usize, size: f32) {
+        let turn = |p: &mut [f32; 2]| p[axis] = size - p[axis];
+        let turn_rect = |r: &mut [f32; 4]| r[axis] = size - r[axis] - r[axis + 2];
+        match &mut self.kind {
+            MarkKind::Arrow { a, b, bend } => {
+                turn(a);
+                turn(b);
+                bend.iter_mut().for_each(turn);
+            }
+            MarkKind::Text { rect, .. }
+            | MarkKind::Stamp { rect, .. }
+            | MarkKind::Blur { rect, .. }
+            | MarkKind::Highlight { rect }
+            | MarkKind::Spotlight { rect }
+            | MarkKind::Magnify { rect, .. }
+            | MarkKind::Image { rect, .. } => turn_rect(rect),
+            MarkKind::Callout { rect, tail, .. } => {
+                turn_rect(rect);
+                turn(tail);
+            }
+            MarkKind::Shape { a, b, points, .. } => {
+                turn(a);
+                turn(b);
+                points.iter_mut().for_each(turn);
+            }
+            MarkKind::Step { center, .. } => turn(center),
+            MarkKind::Pen { pts } => pts.iter_mut().for_each(turn),
+        }
+    }
+
     pub fn edit_rect(&self) -> [f32; 4] {
         match &self.kind {
             MarkKind::Arrow { a, b, .. } | MarkKind::Shape { a, b, .. } => norm_rect(*a, *b),
@@ -705,6 +737,7 @@ impl History {
         Some(next)
     }
 
+    #[cfg(test)]
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }

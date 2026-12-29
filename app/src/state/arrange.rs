@@ -19,6 +19,8 @@ pub struct DocBuf {
     pub pan: Vec2,
     pub id: String,
     pub dirty: bool,
+    pub movie: Option<std::path::PathBuf>,
+    pub player: crate::video_edit::Player,
 }
 
 impl App {
@@ -65,17 +67,18 @@ impl App {
             if !ids.contains(&mark.id) {
                 continue;
             }
-            let mut r = mark.edit_rect();
-            match edge {
-                "left" => r[0] = min_x,
-                "right" => r[0] = max_r - r[2],
-                "center" => r[0] = (min_x + max_r) * 0.5 - r[2] * 0.5,
-                "top" => r[1] = min_y,
-                "bottom" => r[1] = max_b - r[3],
-                "middle" => r[1] = (min_y + max_b) * 0.5 - r[3] * 0.5,
-                _ => {}
-            }
-            mark.set_edit_rect(r);
+            let r = mark.edit_rect();
+            let (dx, dy) = match edge {
+                "left" => (min_x - r[0], 0.0),
+                "right" => (max_r - r[2] - r[0], 0.0),
+                "center" => ((min_x + max_r) * 0.5 - r[2] * 0.5 - r[0], 0.0),
+                "top" => (0.0, min_y - r[1]),
+                "bottom" => (0.0, max_b - r[3] - r[1]),
+                "middle" => (0.0, (min_y + max_b) * 0.5 - r[3] * 0.5 - r[1]),
+                _ => (0.0, 0.0),
+            };
+            // 调用 model.rs translate
+            mark.translate(dx, dy);
         }
         self.bump();
     }
@@ -110,15 +113,14 @@ impl App {
         self.push_undo();
         for (id, rect) in &rects {
             if let Some(mark) = self.marks.iter_mut().find(|m| m.id == *id) {
-                let mut r = *rect;
+                // 调用 model.rs translate
                 if horizontal {
-                    r[0] = cursor;
-                    cursor += r[2] + gap;
+                    mark.translate(cursor - rect[0], 0.0);
+                    cursor += rect[2] + gap;
                 } else {
-                    r[1] = cursor;
-                    cursor += r[3] + gap;
+                    mark.translate(0.0, cursor - rect[1]);
+                    cursor += rect[3] + gap;
                 }
-                mark.set_edit_rect(r);
             }
         }
         self.bump();
@@ -288,6 +290,8 @@ impl App {
             pan: self.pan,
             id: self.current_id.clone(),
             dirty: self.dirty,
+            movie: self.movie.clone(),
+            player: self.player.clone(),
         }
     }
 
@@ -300,6 +304,8 @@ impl App {
         self.pan = slot.pan;
         self.current_id = slot.id;
         self.dirty = slot.dirty;
+        self.movie = slot.movie;
+        self.player = slot.player;
         self.selected.clear();
         self.region_sel = None;
         self.note_image();
@@ -325,6 +331,11 @@ impl App {
         self.image = std::sync::Arc::new(image::RgbaImage::new(750, 600));
         self.marks.clear();
         self.selected.clear();
+        self.region_sel = None;
+        self.movie = None;
+        self.player = crate::video_edit::Player::idle();
+        // Undo must not bring the previous document into this one.
+        self.history.clear();
         self.scale = 2;
         self.zoom = 0.72;
         self.pan = egui::Vec2::ZERO;
@@ -384,15 +395,11 @@ impl App {
         } else {
             image::imageops::flip_vertical(&*self.image)
         };
-        let w = flipped.width() as f32;
-        let h = flipped.height() as f32;
+        let (axis, size) = if horizontal { (0, flipped.width()) } else { (1, flipped.height()) };
         self.image = std::sync::Arc::new(flipped);
         for mark in &mut self.marks {
-            if horizontal {
-                mirror_x(mark, w);
-            } else {
-                mirror_y(mark, h);
-            }
+            // 调用 model.rs mirror
+            mark.mirror(axis, size as f32);
             flip_image_pixels(mark, horizontal);
         }
         self.note_image();
@@ -484,18 +491,6 @@ impl App {
         self.bump();
         self.toast("Rotated the picture. Marks were cleared because the page size changed.");
     }
-}
-
-fn mirror_x(mark: &mut crate::model::Mark, w: f32) {
-    let mut r = mark.edit_rect();
-    r[0] = w - r[0] - r[2];
-    mark.set_edit_rect(r);
-}
-
-fn mirror_y(mark: &mut crate::model::Mark, h: f32) {
-    let mut r = mark.edit_rect();
-    r[1] = h - r[1] - r[3];
-    mark.set_edit_rect(r);
 }
 
 fn flip_image_pixels(mark: &mut crate::model::Mark, horizontal: bool) {

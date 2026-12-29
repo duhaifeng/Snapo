@@ -104,8 +104,8 @@ fn interact(app: &mut App, ui: &mut egui::Ui, canvas: Rect, view: &View) {
         // 橡皮擦按笔迹删控件。先于手柄判断，否则选中控件的手柄会把点击吃掉。
         if app.tool == Tool::Eraser {
             let from = view.to_image(aim);
-            erase_along(app, &[from, image_pt]);
-            app.drag = Some(Drag::Eraser { last: image_pt });
+            let saved = erase_along(app, &[from, image_pt], false);
+            app.drag = Some(Drag::Eraser { last: image_pt, saved });
         } else if let Some((id, handle, origin)) = mark_handle_hit(app, view, aim) {
             app.push_undo();
             app.drag = Some(Drag::ResizeMark { id, handle, origin });
@@ -226,7 +226,7 @@ fn interact(app: &mut App, ui: &mut egui::Ui, canvas: Rect, view: &View) {
                     }
                 }
             }
-            Some(Drag::Eraser { last }) => {
+            Some(Drag::Eraser { last, saved }) => {
                 let mut samples: Vec<[f32; 2]> = ui.input(|i| {
                     i.events
                         .iter()
@@ -242,9 +242,9 @@ fn interact(app: &mut App, ui: &mut egui::Ui, canvas: Rect, view: &View) {
                 let mut path = Vec::with_capacity(samples.len() + 1);
                 path.push(last);
                 path.extend(samples);
-                erase_along(app, &path);
+                let saved = erase_along(app, &path, saved);
                 let end = *path.last().unwrap_or(&image_pt);
-                app.drag = Some(Drag::Eraser { last: end });
+                app.drag = Some(Drag::Eraser { last: end, saved });
             }
             Some(Drag::Pan { .. }) | None => {}
         }
@@ -299,7 +299,7 @@ fn interact(app: &mut App, ui: &mut egui::Ui, canvas: Rect, view: &View) {
     }
 
     if response.clicked() && app.tool == Tool::Eraser {
-        erase_along(app, &[image_pt]);
+        erase_along(app, &[image_pt], false);
     }
 
     if response.clicked() && app.tool == Tool::Fill && !app.picking {
@@ -601,10 +601,11 @@ fn crop_by_edge(app: &mut App, canvas: Rect, pointer: Pos2) {
     app.bump();
 }
 
-/// 沿笔迹删除碰到的控件。容差按屏幕像素折算，和选中用的是同一套命中。
-fn erase_along(app: &mut App, pts: &[[f32; 2]]) {
+/// 沿笔迹删除碰到的控件，锁定的除外。容差按屏幕像素折算，和选中用的是同一套命中。
+/// 一笔只记一步撤销：`saved` 表示这一笔已经记过，返回值是擦完之后的状态。
+fn erase_along(app: &mut App, pts: &[[f32; 2]], saved: bool) -> bool {
     if pts.is_empty() {
-        return;
+        return saved;
     }
     let tol = 8.0 / app.zoom.max(0.1);
     let step = (tol * 0.5).max(0.5);
@@ -620,12 +621,19 @@ fn erase_along(app: &mut App, pts: &[[f32; 2]]) {
             ]);
         }
     }
-    let before = app.marks.len();
-    app.marks.retain(|m| !samples.iter().any(|p| mark_hit(m, *p, tol)));
-    if app.marks.len() != before {
-        app.selected.clear();
-        app.bump();
+    let hit = |m: &Mark| !m.locked && samples.iter().any(|p| mark_hit(m, *p, tol));
+    if !app.marks.iter().any(hit) {
+        return saved;
     }
+    if !saved {
+        app.push_undo();
+    }
+    app.marks.retain(|m| !hit(m));
+    app.selected.clear();
+    // 调用 state/arrange.rs renumber_steps
+    app.renumber_steps();
+    app.bump();
+    true
 }
 
 fn place_text(app: &mut App, p: [f32; 2]) {

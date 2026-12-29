@@ -168,6 +168,10 @@ impl Library {
     /// Move the picture aside so Undo can put it back. Nothing is deleted yet.
     pub fn move_to_trash(&mut self, id: &str) -> Option<Item> {
         let item = self.items.iter().find(|it| it.id == id)?.clone();
+        // Undo reaches one deletion back, so the one before it is final now.
+        if let Some(last) = self.trashed.clone() {
+            self.purge_trash(&last.id);
+        }
         let trash = self.dir.join("trash");
         let _ = std::fs::create_dir_all(&trash);
         let _ = std::fs::rename(self.image_path(id), trash.join(format!("{id}.png")));

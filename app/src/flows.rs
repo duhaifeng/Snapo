@@ -1127,7 +1127,8 @@ fn hello_export_matches_the_canvas_raster() {
     for y in 0..laid.image.height() {
         for x in 0..laid.image.width() {
             let dx = rect[0].round() as i32 + x as i32;
-            let dy = rect[1].round() as i32 + y as i32;
+            // Text sits on the vertical center of its box, on the canvas and in the export.
+            let dy = crate::text_draw::placed_origin(rect, &laid.image).1.round() as i32 + y as i32;
             if dx < 0 || dy < 0 || dx >= flat.width() as i32 || dy >= flat.height() as i32 {
                 continue;
             }
@@ -2327,5 +2328,137 @@ fn a_tray_thumbnail_shows_the_marks() {
     // epaint panics when unapplied deltas are dropped.
     delta.clear();
     assert!(marked, "the thumbnail lost the mark");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn put_mark(app: &mut App, kind: MarkKind) -> u64 {
+    let id = app.alloc_id();
+    app.marks.push(crate::model::Mark::make(id, kind, crate::model::Style::default()));
+    id
+}
+
+#[test]
+fn one_eraser_stroke_is_one_undo_step() {
+    let (ctx, mut app, mut clock) = fresh();
+    let bar = |x: f32| MarkKind::Shape { kind: ShapeKind::Rect, a: [x, 80.0], b: [x + 30.0, 200.0], points: Vec::new() };
+    put_mark(&mut app, bar(120.0));
+    let locked = put_mark(&mut app, bar(180.0));
+    app.marks[1].locked = true;
+    put_mark(&mut app, bar(240.0));
+    app.tool = Tool::Eraser;
+    click(&ctx, &mut app, &mut clock, at(400.0, 400.0));
+    assert!(!app.history.can_undo(), "a miss leaves no undo step");
+    drag(&ctx, &mut app, &mut clock, at(100.0, 140.0), at(300.0, 140.0));
+    assert_eq!(app.marks.iter().map(|m| m.id).collect::<Vec<_>>(), [locked], "a locked mark stays");
+    app.undo();
+    assert_eq!(app.marks.len(), 3, "one undo brings the whole stroke back");
+    assert!(!app.history.can_undo());
+}
+
+#[test]
+fn aligning_and_distributing_move_marks_without_reshaping_them() {
+    let mut app = App::for_test();
+    put_mark(&mut app, MarkKind::Arrow { a: [100.0, 100.0], b: [20.0, 40.0], bend: Some([60.0, 90.0]) });
+    put_mark(&mut app, MarkKind::Pen { pts: vec![[50.0, 10.0], [90.0, 30.0]] });
+    put_mark(&mut app, MarkKind::Stamp { kind: crate::model::StampKind::Check, rect: [300.0, 200.0, 40.0, 40.0] });
+    app.selected = app.marks.iter().map(|m| m.id).collect();
+    app.align_selected("left");
+    assert_eq!(app.marks[0].kind, MarkKind::Arrow { a: [100.0, 100.0], b: [20.0, 40.0], bend: Some([60.0, 90.0]) });
+    assert_eq!(app.marks[1].kind, MarkKind::Pen { pts: vec![[20.0, 10.0], [60.0, 30.0]] });
+    assert_eq!(app.marks[2].edit_rect()[0], 20.0);
+    app.distribute_selected(false);
+    // Tops 10, 40 and 200 with heights 20, 60 and 40 leave gaps of 55.
+    assert_eq!(app.marks[0].kind, MarkKind::Arrow { a: [100.0, 145.0], b: [20.0, 85.0], bend: Some([60.0, 135.0]) });
+}
+
+#[test]
+fn flipping_mirrors_every_point_of_a_mark() {
+    let mut app = App::for_test();
+    app.image = std::sync::Arc::new(image::RgbaImage::new(200, 100));
+    put_mark(&mut app, MarkKind::Arrow { a: [10.0, 10.0], b: [50.0, 40.0], bend: Some([20.0, 30.0]) });
+    put_mark(&mut app, MarkKind::Pen { pts: vec![[10.0, 10.0], [20.0, 25.0]] });
+    put_mark(&mut app, MarkKind::Callout { rect: [20.0, 20.0, 60.0, 30.0], tail: [30.0, 80.0], text: String::new() });
+    let before = app.marks.clone();
+    app.flip(true);
+    assert_eq!(app.marks[0].kind, MarkKind::Arrow { a: [190.0, 10.0], b: [150.0, 40.0], bend: Some([180.0, 30.0]) });
+    assert_eq!(app.marks[1].kind, MarkKind::Pen { pts: vec![[190.0, 10.0], [180.0, 25.0]] });
+    assert_eq!(app.marks[2].kind, MarkKind::Callout { rect: [120.0, 20.0, 60.0, 30.0], tail: [170.0, 80.0], text: String::new() });
+    app.flip(true);
+    app.flip(false);
+    assert_eq!(app.marks[0].kind, MarkKind::Arrow { a: [10.0, 90.0], b: [50.0, 60.0], bend: Some([20.0, 70.0]) });
+    app.flip(false);
+    assert!(app.marks.iter().zip(&before).all(|(m, b)| m.kind == b.kind), "flipping twice changes nothing");
+}
+
+#[test]
+fn the_undo_shortcut_restores_a_deleted_picture() {
+    let (mut app, dir) = shot_with_a_box("undo-key");
+    let ctx = Context::default();
+    let mut clock = 0.0;
+    put_shot(&mut app, "other", 20, [1, 2, 3, 255], (4, 4));
+    app.delete_item("other");
+    assert!(!app.history.can_undo());
+    key_press(&ctx, &mut app, &mut clock, Key::Z, true, false);
+    assert!(app.library.items.iter().any(|it| it.id == "other"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_deletion_expires_even_when_another_message_replaces_it() {
+    let (mut app, dir) = shot_with_a_box("trash-expiry");
+    let ctx = Context::default();
+    let mut clock = 0.0;
+    put_shot(&mut app, "other", 20, [1, 2, 3, 255], (4, 4));
+    app.delete_item("other");
+    app.toast("Something else.");
+    for _ in 0..80 {
+        frame_once(&ctx, &mut app, &mut clock);
+    }
+    assert!(app.message.is_empty());
+    app.push_undo();
+    app.marks.clear();
+    app.undo();
+    assert_eq!(app.marks.len(), 1, "undo takes back the edit, not the old deletion");
+    assert!(app.library.items.iter().all(|it| it.id != "other"));
+    assert_eq!(std::fs::read_dir(dir.join("trash")).unwrap().count(), 0, "the files are gone for good");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_second_deletion_leaves_nothing_behind_in_the_trash() {
+    let (mut app, dir) = shot_with_a_box("trash-two");
+    put_shot(&mut app, "a", 20, [1, 2, 3, 255], (4, 4));
+    put_shot(&mut app, "b", 30, [1, 2, 3, 255], (4, 4));
+    app.delete_item("a");
+    app.delete_item("b");
+    app.undo();
+    assert!(app.library.items.iter().any(|it| it.id == "b"));
+    assert_eq!(std::fs::read_dir(dir.join("trash")).unwrap().count(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_new_document_takes_nothing_from_the_last_one() {
+    let mut app = App::for_test();
+    app.image = std::sync::Arc::new(image::RgbaImage::new(33, 33));
+    app.push_undo();
+    app.region_sel = Some([1.0, 1.0, 20.0, 20.0]);
+    app.movie = Some("clip.mp4".into());
+    app.player.time = 1.5;
+    app.new_document();
+    assert!(app.movie.is_none() && app.region_sel.is_none());
+    app.undo();
+    assert_eq!(app.image.dimensions(), (750, 600), "undo stays inside the new document");
+    app.switch_doc(0);
+    assert_eq!(app.movie.as_deref(), Some(std::path::Path::new("clip.mp4")), "the video tab is still a video");
+    assert_eq!(app.player.time, 1.5);
+}
+
+#[test]
+fn opening_a_picture_drops_the_old_selection() {
+    let (mut app, dir) = shot_with_a_box("region-open");
+    app.region_sel = Some([1.0, 1.0, 20.0, 20.0]);
+    assert!(app.load_id("shot"));
+    assert!(app.region_sel.is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }

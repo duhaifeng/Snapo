@@ -341,6 +341,7 @@ impl App {
             self.marks.clear();
         }
         self.selected.clear();
+        self.region_sel = None;
         self.pan = Vec2::ZERO;
         self.note_image();
         self.pixels_unsaved = false;
@@ -384,6 +385,7 @@ impl App {
             }
         }
         self.toast("Deleted - Undo");
+        self.trash_left = self.toast_left;
         self.toast_left = 5.0;
     }
 

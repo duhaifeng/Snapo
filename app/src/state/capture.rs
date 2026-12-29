@@ -403,8 +403,9 @@ impl App {
             // A capture can start again while the editor is still parked. The first home stays,
             // or the parking spot itself would be remembered and the editor would never return.
             // A minimized window reports no position, so it comes back near the top left.
-            // Wayland never reports one and never moves the window (ui::windows_can_move).
-            let docked = corner.is_none() && crate::ui::windows_can_move();
+            // Native Wayland never reports one and never moves the window (ui::windows_can_move).
+            // With DISPLAY set, main.rs runs on X11, where the move below does happen.
+            let docked = corner.is_none() && (crate::ui::windows_can_move() || std::env::var_os("DISPLAY").is_some());
             if self.editor_home.is_none() && (corner.is_some() || docked) {
                 self.editor_home = Some(corner.filter(|p| p.x > -10000.0).unwrap_or(egui::pos2(120.0, 80.0)));
             }
@@ -947,7 +948,8 @@ impl App {
         let fired = self.taps.fired();
         if self.keys.hit(ctx, "redo", fired) && self.history.can_redo() {
             self.redo();
-        } else if self.keys.hit(ctx, "undo", fired) && self.history.can_undo() {
+        } else if self.keys.hit(ctx, "undo", fired) {
+            // Also with an empty history: a picture that was just deleted can still come back.
             self.undo();
         } else if self.keys.hit(ctx, "redo-y", fired) {
             self.redo();
