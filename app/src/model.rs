@@ -154,7 +154,7 @@ impl StampKind {
 }
 
 /// A field missing from an older file takes the value in `Style::default`.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Style {
     pub rgba: [u8; 4],
@@ -329,11 +329,11 @@ pub enum MarkKind {
     Image {
         rect: [f32; 4],
         #[serde(with = "png_b64")]
-        png: Vec<u8>,
+        png: Arc<[u8]>,
     },
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Mark {
     pub id: u64,
     pub kind: MarkKind,
@@ -581,14 +581,15 @@ fn box_points(rect: [f32; 4]) -> Vec<[f32; 2]> {
 
 mod png_b64 {
     use serde::{Deserialize, Deserializer, Serializer};
+    use std::sync::Arc;
 
-    pub fn serialize<S: Serializer>(bytes: &Vec<u8>, serializer: S) -> Result<S::Ok, S::Error> {
+    pub fn serialize<S: Serializer>(bytes: &Arc<[u8]>, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(&super::b64_encode(bytes))
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Arc<[u8]>, D::Error> {
         let text = String::deserialize(deserializer)?;
-        super::b64_decode(&text).ok_or_else(|| serde::de::Error::custom("png"))
+        super::b64_decode(&text).map(Arc::from).ok_or_else(|| serde::de::Error::custom("png"))
     }
 }
 

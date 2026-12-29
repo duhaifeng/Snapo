@@ -1240,7 +1240,7 @@ fn blur_on_noise_changes_only_the_inside() {
     let flat = app.flat();
     assert_ne!(flat.get_pixel(250, 200).0, app.image.get_pixel(250, 200).0);
     assert_eq!(flat.get_pixel(4, 4).0, outside);
-    let (patch, _) = crate::fx::patch(&app.image, &app.marks[0]).unwrap();
+    let (patch, _) = crate::fx::patch(&app.image, &app.marks[..1]).unwrap();
     assert_ne!(patch.get_pixel(patch.width() / 2, patch.height() / 2).0, app.image.get_pixel(250, 200).0);
     click(&ctx, &mut app, &mut clock, Pos2::new(809.5, 54.0));
     click(&ctx, &mut app, &mut clock, Pos2::new(858.0, 300.0));
@@ -2461,4 +2461,140 @@ fn opening_a_picture_drops_the_old_selection() {
     assert!(app.load_id("shot"));
     assert!(app.region_sel.is_none());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Positions of the wanted shapes in the frame, back to front.
+fn paint_order(shapes: &[egui::epaint::ClippedShape], wanted: impl Fn(&egui::Shape) -> bool) -> Vec<usize> {
+    shapes.iter().enumerate().filter(|(_, s)| wanted(&s.shape)).map(|(i, _)| i).collect()
+}
+
+#[test]
+fn an_effect_is_painted_between_the_marks_around_it() {
+    let (ctx, mut app, mut clock) = fresh();
+    sharp(&mut app);
+    let line = |y: f32| MarkKind::Shape { kind: ShapeKind::Line, a: [100.0, y], b: [300.0, y], points: Vec::new() };
+    put_mark(&mut app, line(150.0));
+    app.marks[0].style.rgba = [1, 200, 3, 255];
+    let blur = put_mark(&mut app, MarkKind::Blur { rect: [80.0, 100.0, 260.0, 100.0], pixelate: true });
+    put_mark(&mut app, line(170.0));
+    app.marks[2].style.rgba = [1, 3, 200, 255];
+    let shapes = painted_shapes(&ctx, &mut app, &mut clock);
+    let ink = |r, g, b| {
+        paint_order(&shapes, |s| matches!(s, egui::Shape::LineSegment { stroke, .. } if stroke.color == egui::Color32::from_rgb(r, g, b)))
+    };
+    let patch = paint_order(&shapes, |s| s.texture_id() == app.mark_tex[&blur].tex.id());
+    assert_eq!((ink(1, 200, 3).len(), patch.len(), ink(1, 3, 200).len()), (1, 1, 1));
+    assert!(ink(1, 200, 3)[0] < patch[0], "the blur covers the line drawn before it, as in the export");
+    assert!(patch[0] < ink(1, 3, 200)[0], "a line drawn later stays on top");
+}
+
+#[test]
+fn unchanged_marks_upload_nothing() {
+    let (ctx, mut app, mut clock) = fresh();
+    sharp(&mut app);
+    put_mark(&mut app, MarkKind::Text { rect: [40.0, 40.0, 200.0, 40.0], text: "Hello".into() });
+    put_mark(&mut app, MarkKind::Callout { rect: [40.0, 120.0, 200.0, 60.0], tail: [60.0, 220.0], text: "Hi".into() });
+    put_mark(&mut app, MarkKind::Step { center: [400.0, 100.0], n: 1, radius: 20.0 });
+    put_mark(&mut app, MarkKind::Blur { rect: [30.0, 30.0, 120.0, 60.0], pixelate: false });
+    let mut uploads = |app: &mut App| {
+        clock += 0.05;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1165.0, 699.0))),
+            time: Some(clock),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| crate::ui::show(app, ui));
+        let n = output.textures_delta.set.len();
+        output.textures_delta.clear();
+        n
+    };
+    for _ in 0..10 {
+        uploads(&mut app);
+    }
+    assert_eq!(uploads(&mut app), 0, "a still picture is not rasterised again");
+    if let MarkKind::Text { text, .. } = &mut app.marks[0].kind {
+        text.push('!');
+    }
+    assert_eq!(uploads(&mut app), 2, "the words and the blur over them are redrawn, nothing else");
+}
+
+#[test]
+fn a_flipped_picture_mark_shows_its_new_pixels() {
+    let (ctx, mut app, mut clock) = fresh();
+    sharp(&mut app);
+    let picture = |left: [u8; 4], right: [u8; 4]| {
+        crate::render::png_bytes(&image::RgbaImage::from_fn(2, 1, |x, _| Rgba(if x == 0 { left } else { right })))
+    };
+    let (red, blue) = ([255, 0, 0, 255], [0, 0, 255, 255]);
+    let (before, after) = (picture(red, blue), picture(blue, red));
+    assert_eq!(before.len(), after.len(), "the two files only differ inside");
+    put_mark(&mut app, MarkKind::Image { rect: [40.0, 40.0, 80.0, 40.0], png: before.into() });
+    let center = at(80.0, 60.0);
+    let mut texture = |app: &mut App| {
+        let shapes = painted_shapes(&ctx, app, &mut clock);
+        shapes
+            .iter()
+            .find(|s| s.shape.texture_id() != egui::TextureId::default() && (s.shape.visual_bounding_rect().center() - center).length() < 1.0)
+            .map(|s| s.shape.texture_id())
+            .expect("the picture mark is painted")
+    };
+    let first = texture(&mut app);
+    assert_eq!(texture(&mut app), first, "it is decoded once");
+    app.marks[0].kind = MarkKind::Image { rect: [40.0, 40.0, 80.0, 40.0], png: after.into() };
+    assert_ne!(texture(&mut app), first);
+}
+
+#[test]
+fn a_recording_follows_the_display_it_was_selected_on() {
+    let mut app = App::for_test();
+    app.capture_mode = CaptureMode::Video;
+    app.begin_capture();
+    let screen = |index: u32, x: f32| crate::capture::screen::DisplayGrab {
+        index,
+        origin: [x, 50.0 * (index - 1) as f32],
+        size_pts: [200.0, 100.0],
+        image: std::sync::Arc::new(image::RgbaImage::new(400, 200)),
+    };
+    app.receive_shot(vec![screen(1, 0.0), screen(2, 200.0)]);
+    app.overlay.mode = CaptureMode::Video;
+    app.overlay.active = 1;
+    app.overlay.selection = Some([40.0, 20.0, 120.0, 60.0]);
+    app.accept_overlay_selection();
+    assert_eq!(app.video_job.as_ref().unwrap().points, [220.0, 60.0, 60.0, 30.0]);
+}
+
+#[test]
+fn a_damaged_newest_picture_does_not_hide_the_others() {
+    let (mut app, dir) = shot_with_a_box("latest-bad");
+    put_shot(&mut app, "newest", 20, [1, 2, 3, 255], (40, 40));
+    let path = app.library.image_path("newest");
+    let bytes = std::fs::read(&path).unwrap();
+    // The header still reads fine. Only the pixels are cut off.
+    std::fs::write(&path, &bytes[..bytes.len() / 2]).unwrap();
+    app.library = crate::library::Library::in_dir(dir.clone());
+    assert!(app.open_latest_capture());
+    assert_eq!(app.current_id, "shot");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_effect_on_the_canvas_matches_the_export() {
+    let mut app = App::for_test();
+    sharp(&mut app);
+    put_mark(&mut app, MarkKind::Arrow { a: [60.0, 60.0], b: [260.0, 180.0], bend: None });
+    put_mark(&mut app, MarkKind::Text { rect: [90.0, 90.0, 200.0, 40.0], text: "secret".into() });
+    put_mark(&mut app, MarkKind::Blur { rect: [70.5, 70.0, 150.0, 90.0], pixelate: true });
+    put_mark(&mut app, MarkKind::Magnify { rect: [180.0, 100.0, 120.0, 90.0] });
+    put_mark(&mut app, MarkKind::Spotlight { rect: [100.0, 100.0, 90.0, 90.0] });
+    put_mark(&mut app, MarkKind::Highlight { rect: [120.0, 80.0, 200.0, 60.0] });
+    put_mark(&mut app, MarkKind::Blur { rect: [150.0, 110.0, 80.0, 50.0], pixelate: false });
+    put_mark(&mut app, MarkKind::Blur { rect: [-20.0, 560.0, 90.0, 80.0], pixelate: false });
+    for i in [2, 3, 5, 6, 7] {
+        // fx::stack, fx::patch
+        let (patch, rect) = crate::fx::patch(&app.image, &crate::fx::stack(&app.marks[..i], &app.marks[i])).unwrap();
+        let export = crate::tools::crop(&crate::render::flatten(&app.image, &app.marks[..=i]), rect);
+        assert_eq!(patch.dimensions(), export.dimensions(), "mark {i}");
+        let worst = patch.as_raw().iter().zip(export.as_raw()).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        assert!(worst <= 2, "mark {i} is off by {worst}");
+    }
 }

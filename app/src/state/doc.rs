@@ -297,10 +297,9 @@ impl App {
     /// The newest saved screenshot or recording becomes the open document.
     /// An empty library leaves the welcome picture in place.
     pub fn open_latest_capture(&mut self) -> bool {
-        let Some(id) = self.library.items.first().map(|it| it.id.clone()) else {
-            return false;
-        };
-        let opened = self.load_id(&id);
+        let ids: Vec<String> = self.library.items.iter().map(|it| it.id.clone()).collect();
+        // The list only checks file headers, so a damaged newest picture is passed over here.
+        let opened = ids.iter().any(|id| self.load_id(id));
         if opened {
             self.dirty = false;
         }
@@ -654,7 +653,7 @@ impl App {
             id,
             MarkKind::Image {
                 rect: hole,
-                png,
+                png: png.into(),
             },
             style,
         ));
@@ -737,7 +736,7 @@ impl App {
             id,
             MarkKind::Image {
                 rect: [x, y, image.width() as f32, image.height() as f32],
-                png,
+                png: png.into(),
             },
             style,
         ));

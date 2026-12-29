@@ -135,36 +135,25 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, canvas: Rect) {
         Stroke::new(1.0, ui::line()),
         egui::StrokeKind::Outside,
     );
-    paint_effects(app, &painter, &view, ui.ctx());
-    let drawn: Vec<Mark> = app.marks.clone();
-    for mark in &drawn {
-        if crate::fx::is_effect(&mark.kind) {
-            continue;
-        }
+    // Back to front, like render::flatten, so an effect covers the marks drawn before it.
+    for i in 0..app.marks.len() {
+        let mut mark = app.marks[i].clone();
         // The text field draws the glyphs while editing. The raster would sit
         // under it as a second, different copy.
-        let typing = app.editing == Some(mark.id);
-        if typing {
-            match &mark.kind {
+        if app.editing == Some(mark.id) {
+            match &mut mark.kind {
                 MarkKind::Text { .. } => continue,
-                MarkKind::Callout { .. } => {
-                    let mut ghost = mark.clone();
-                    if let MarkKind::Callout { text, .. } = &mut ghost.kind {
-                        text.clear();
-                    }
-                    paint_mark(&painter, &view, ui.ctx(), &ghost);
-                    continue;
-                }
+                MarkKind::Callout { text, .. } => text.clear(),
                 _ => {}
             }
         }
-        paint_mark(&painter, &view, ui.ctx(), mark);
+        paint_mark(app, &painter, &view, i, &mark);
     }
-    if let Some(mark) = &app.preview {
-        if !crate::fx::is_effect(&mark.kind) {
-            paint_mark(&painter, &view, ui.ctx(), mark);
-        }
+    if let Some(mark) = app.preview.clone() {
+        paint_mark(app, &painter, &view, app.marks.len(), &mark);
     }
+    let (marks, preview) = (&app.marks, &app.preview);
+    app.mark_tex.retain(|id, _| marks.iter().chain(preview).any(|m| m.id == *id));
     if let Some(rect) = app.crop_rect {
         let r = view.rect_screen(rect);
         painter.rect_stroke(r, 0.0, Stroke::new(1.0, ui::select()), egui::StrokeKind::Outside);
@@ -227,34 +216,58 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, canvas: Rect) {
 
 }
 
-fn paint_effects(app: &mut App, painter: &egui::Painter, view: &View, ctx: &egui::Context) {
-    let mut jobs: Vec<Mark> = app.marks.iter().filter(|m| crate::fx::is_effect(&m.kind)).cloned().collect();
-    jobs.extend(app.preview.iter().filter(|m| crate::fx::is_effect(&m.kind)).cloned());
-    for mark in jobs {
-        let id = mark.id;
-        // fx::signature, fx::patch
-        let sig = crate::fx::signature(&mark) ^ app.image_gen.rotate_left(8);
-        let stale = app.effect_cache.get(&id).map(|(s, _)| *s != sig).unwrap_or(true);
-        if stale {
-            if let Some((patch, _)) = crate::fx::patch(&app.image, &mark) {
-                let raw_max = ctx.input(|i| i.max_texture_side) as u32;
-                let max_side = if raw_max == 0 { 2048 } else { raw_max };
-                let image = crate::state::downsample_color(&patch, max_side);
-                // 马赛克要保住方块边缘。线性过滤会把格子抹开，看起来就像模糊。
-                let filter = if matches!(mark.kind, MarkKind::Blur { pixelate: true, .. }) {
-                    egui::TextureOptions::NEAREST
-                } else {
-                    egui::TextureOptions::LINEAR
-                };
-                let tex = ctx.load_texture(format!("fx-{id}"), image, filter);
-                app.effect_cache.insert(id, (sig, tex));
-            }
-        }
-        if let Some((_, tex)) = app.effect_cache.get(&id) {
-            let rect = crate::fx::bounds(&app.image, &mark.kind);
-            painter.image(tex.id(), view.rect_screen(rect), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
-        }
+/// The texture of a mark that is painted as pixels, and where it goes. `below` counts the marks under it.
+fn mark_texture(app: &mut App, ctx: &egui::Context, below: usize, mark: &Mark) -> Option<(egui::TextureId, [f32; 4])> {
+    let effect = crate::fx::is_effect(&mark.kind);
+    // 调用 fx.rs stack
+    let mut marks = if effect { crate::fx::stack(&app.marks[..below], mark) } else { vec![mark.clone()] };
+    let image_gen = if effect { app.image_gen } else { 0 };
+    // Moving, stretching or fading a picture does not change its pixels.
+    let placed = if let MarkKind::Image { rect, .. } = &mut marks[0].kind { Some(std::mem::take(rect)) } else { None };
+    if !effect && placed.is_some() {
+        marks[0].style = crate::model::Style::default();
     }
+    if let Some(hit) = app.mark_tex.get(&mark.id).filter(|t| t.image_gen == image_gen && t.marks == marks) {
+        return Some((hit.tex.id(), placed.unwrap_or(hit.rect)));
+    }
+    let at = |(origin, image): ([f32; 2], image::RgbaImage)| {
+        let rect = [origin[0], origin[1], image.width() as f32, image.height() as f32];
+        (image, rect)
+    };
+    let (image, rect) = match &mark.kind {
+        MarkKind::Text { rect, text } => {
+            let mut style = mark.style.clone();
+            style.align = 0;
+            let ink = crate::paint::with_alpha(style.rgba, style.opacity);
+            // 调用 text_draw.rs layout、placed_origin
+            let laid = crate::text_draw::layout(text, &style, rect[2].max(8.0), ink);
+            let (x, y) = crate::text_draw::placed_origin(*rect, &laid.image);
+            at(([x, y], laid.image))
+        }
+        // 调用 balloon.rs raster
+        MarkKind::Callout { .. } => at(crate::balloon::raster(mark)),
+        // 调用 render/step.rs raster
+        MarkKind::Step { .. } => at(crate::render::step::raster(mark)),
+        // 调用 render/mod.rs decode_png
+        MarkKind::Image { rect, png } => (crate::render::decode_png(png)?, *rect),
+        // 调用 fx.rs patch
+        _ => crate::fx::patch(&app.image, &marks)?,
+    };
+    if image.width() == 0 || image.height() == 0 {
+        return None;
+    }
+    let raw_max = ctx.input(|i| i.max_texture_side) as u32;
+    let max_side = if raw_max == 0 { 2048 } else { raw_max };
+    // 马赛克要保住方块边缘。线性过滤会把格子抹开，看起来就像模糊。
+    let filter = if matches!(mark.kind, MarkKind::Blur { pixelate: true, .. }) {
+        egui::TextureOptions::NEAREST
+    } else {
+        egui::TextureOptions::LINEAR
+    };
+    let tex = ctx.load_texture(format!("mark-{}", mark.id), crate::state::downsample_color(&image, max_side), filter);
+    let id = tex.id();
+    app.mark_tex.insert(mark.id, crate::state::MarkTex { marks, image_gen, rect, tex });
+    Some((id, rect))
 }
 
 /// 从尖端往回取一段，当作箭头方向。最后一段在弯曲后太短，不能用。
@@ -307,26 +320,6 @@ fn arrow_screen(view: &View, a: [f32; 2], b: [f32; 2], bend: Option<[f32; 2]>, c
     }
 }
 
-fn paint_raster(painter: &egui::Painter, view: &View, ctx: &egui::Context, key: &str, origin: [f32; 2], image: &image::RgbaImage) {
-    if image.width() == 0 || image.height() == 0 {
-        return;
-    }
-    let raw_max = ctx.input(|i| i.max_texture_side) as u32;
-    let max_side = if raw_max == 0 { 2048 } else { raw_max };
-    let color = crate::state::downsample_color(image, max_side);
-    let tex = ctx.load_texture(key, color, egui::TextureOptions::LINEAR);
-    let rect = Rect::from_min_size(
-        view.to_screen(origin),
-        Vec2::new(image.width() as f32, image.height() as f32) * view.zoom,
-    );
-    painter.image(
-        tex.id(),
-        rect,
-        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-        Color32::WHITE,
-    );
-}
-
 /// The transparency squares, as one repeated 2×2 texture. One rectangle per square was
 /// hundreds of thousands of shapes a frame on a tall capture.
 fn checker(painter: &egui::Painter, rect: Rect, zoom: f32) {
@@ -369,7 +362,7 @@ fn paint_eraser_cursor(ui: &egui::Ui, canvas: Rect) {
     painter.text(center, egui::Align2::CENTER_CENTER, glyph, font, Color32::from_rgb(36, 38, 42));
 }
 
-fn paint_mark(painter: &egui::Painter, view: &View, ctx: &egui::Context, mark: &Mark) {
+fn paint_mark(app: &mut App, painter: &egui::Painter, view: &View, below: usize, mark: &Mark) {
     let ink = crate::paint::with_alpha(mark.style.rgba, mark.style.opacity);
     let color = Color32::from_rgba_unmultiplied(ink[0], ink[1], ink[2], ink[3]);
     let stroke = Stroke::new((mark.style.width * view.zoom).max(1.0), color);
@@ -385,85 +378,45 @@ fn paint_mark(painter: &egui::Painter, view: &View, ctx: &egui::Context, mark: &
                 paint_arrow_head(painter, tip, dir, stroke, mark.style.end_size);
             }
         }
-        MarkKind::Text { rect, text } => {
-            let mut style = mark.style.clone();
-            style.align = 0;
-            let laid = crate::text_draw::layout(text, &style, rect[2].max(8.0), ink);
-            let (x, y) = crate::text_draw::placed_origin(*rect, &laid.image);
-            paint_raster(painter, view, ctx, &format!("glyph-{}", mark.id), [x, y], &laid.image);
-        }
-        MarkKind::Highlight { rect } => {
-            let mut fill = color;
-            fill = Color32::from_rgba_unmultiplied(fill.r(), fill.g(), fill.b(), 90);
-            painter.rect_filled(view.rect_screen(*rect), 1.0, fill);
-        }
-        MarkKind::Blur { rect, .. }
-        | MarkKind::Spotlight { rect }
-        | MarkKind::Magnify { rect, .. } => {
-            painter.rect_stroke(view.rect_screen(*rect), 2.0, stroke, egui::StrokeKind::Middle);
-        }
         MarkKind::Stamp { kind, rect } => ui::assets::stamp(painter, view.rect_screen(*rect), *kind, ink),
-        MarkKind::Callout { .. } => {
-            let (origin, image) = crate::balloon::raster(mark);
-            paint_raster(painter, view, ctx, &format!("balloon-{}", mark.id), origin, &image);
-        }
         MarkKind::Shape { kind, a, b, .. } => paint_shape(painter, view, mark, *kind, *a, *b, stroke),
-        MarkKind::Step { .. } => {
-            // render::step::raster
-            let (origin, image) = crate::render::step::raster(mark);
-            paint_raster(painter, view, ctx, &format!("step-{}", mark.id), origin, &image);
-        }
         MarkKind::Pen { pts } => {
             for pair in pts.windows(2) {
                 painter.line_segment([view.to_screen(pair[0]), view.to_screen(pair[1])], stroke);
             }
         }
-        MarkKind::Image { rect, png } => {
-            paint_image_mark(painter, view, ctx, mark.id, *rect, png, mark.style.opacity);
+        MarkKind::Spotlight { rect } => {
+            // Black at this strength is what fx::dim_outside does to every pixel outside the hole.
+            // A texture would be as large as the picture and rebuilt whenever a mark under it moves.
+            let dim = Color32::from_black_alpha((ink[3] as u32 * 170 / 255) as u8);
+            let all = view.image;
+            let hole = view.rect_screen([rect[0].floor(), rect[1].floor(), (rect[0] + rect[2]).ceil() - rect[0].floor(), (rect[1] + rect[3]).ceil() - rect[1].floor()]).intersect(all);
+            let mut mesh = egui::Mesh::default();
+            if hole.is_positive() {
+                mesh.add_colored_rect(Rect::from_min_max(all.min, Pos2::new(all.right(), hole.top())), dim);
+                mesh.add_colored_rect(Rect::from_min_max(Pos2::new(all.left(), hole.bottom()), all.max), dim);
+                mesh.add_colored_rect(Rect::from_min_max(Pos2::new(all.left(), hole.top()), hole.left_bottom()), dim);
+                mesh.add_colored_rect(Rect::from_min_max(hole.right_top(), Pos2::new(all.right(), hole.bottom())), dim);
+            } else {
+                mesh.add_colored_rect(all, dim);
+            }
+            painter.add(mesh);
+        }
+        _ => {
+            let Some((tex, rect)) = mark_texture(app, painter.ctx(), below, mark) else {
+                return;
+            };
+            let place = view.rect_screen(rect);
+            let mut tint = Color32::WHITE;
+            if matches!(mark.kind, MarkKind::Image { .. }) {
+                tint = Color32::from_white_alpha(((mark.style.opacity.clamp(0.0, 100.0) / 100.0) * 255.0).round() as u8);
+            } else if crate::fx::is_effect(&mark.kind) {
+                // The patch already holds the marks under it. On a see-through picture they would show twice.
+                checker(&painter.with_clip_rect(place.intersect(painter.clip_rect())), view.image, view.zoom);
+            }
+            painter.image(tex, place, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), tint);
         }
     }
-}
-
-fn paint_image_mark(
-    painter: &egui::Painter,
-    view: &View,
-    ctx: &egui::Context,
-    id: u64,
-    rect: [f32; 4],
-    png: &[u8],
-    opacity: f32,
-) {
-    let sig = png_sig(png);
-    let key = Id::unique(("pic-mark", id, sig));
-    let tex = ctx.data(|d| d.get_temp::<egui::TextureHandle>(key)).unwrap_or_else(|| {
-        let Some(image) = crate::render::decode_png(png) else {
-            return ctx.load_texture(format!("pic-empty-{id}"), egui::ColorImage::filled([1, 1], Color32::TRANSPARENT), egui::TextureOptions::LINEAR);
-        };
-        let raw_max = ctx.input(|i| i.max_texture_side) as u32;
-        let max_side = if raw_max == 0 { 2048 } else { raw_max };
-        let color = crate::state::downsample_color(&image, max_side);
-        let handle = ctx.load_texture(format!("pic-{id}-{sig}"), color, egui::TextureOptions::LINEAR);
-        ctx.data_mut(|d| d.insert_temp(key, handle.clone()));
-        handle
-    });
-    let alpha = ((opacity.clamp(0.0, 100.0) / 100.0) * 255.0).round() as u8;
-    painter.image(
-        tex.id(),
-        view.rect_screen(rect),
-        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-        Color32::from_rgba_unmultiplied(255, 255, 255, alpha),
-    );
-}
-
-fn png_sig(png: &[u8]) -> u64 {
-    let mut h = png.len() as u64;
-    if let Some(&b) = png.first() {
-        h = h.wrapping_mul(16777619) ^ u64::from(b);
-    }
-    if let Some(&b) = png.last() {
-        h = h.wrapping_mul(16777619) ^ u64::from(b);
-    }
-    h
 }
 
 /// A hollow dashed rectangle. The same outline is used while typing and after,

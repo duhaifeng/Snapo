@@ -132,6 +132,17 @@ pub struct WindowGallery {
     pub grab_path: PathBuf,
 }
 
+/// One mark as a texture. It is rebuilt when `marks` or `image_gen` no longer match.
+pub struct MarkTex {
+    /// What the pixels were made from: the mark, after the marks an effect covers.
+    pub marks: Vec<Mark>,
+    /// The picture under an effect. 0 for marks that do not read it.
+    pub image_gen: u64,
+    /// Where it goes, in picture pixels.
+    pub rect: [f32; 4],
+    pub tex: TextureHandle,
+}
+
 pub struct App {
     pub doc_name: String,
     pub image: Arc<RgbaImage>,
@@ -205,7 +216,8 @@ pub struct App {
     pub shift_key: bool,
     pub alt_key: bool,
     pub fill_tolerance: u8,
-    pub effect_cache: HashMap<u64, (u64, TextureHandle)>,
+    /// Textures of the marks that are painted as pictures, by mark id.
+    pub mark_tex: HashMap<u64, MarkTex>,
     /// The last selected shape and balloon. Their width, fill and alignment are not shared with other tools.
     pub outline: HashMap<Tool, Style>,
     pub dirty: bool,
@@ -376,7 +388,7 @@ impl App {
             shift_key: false,
             alt_key: false,
             fill_tolerance: 18,
-            effect_cache: HashMap::new(),
+            mark_tex: HashMap::new(),
             outline: HashMap::new(),
             dirty: false,
             marks_unsaved: false,
@@ -755,7 +767,7 @@ impl App {
             shift_key: false,
             alt_key: false,
             fill_tolerance: 18,
-            effect_cache: HashMap::new(),
+            mark_tex: HashMap::new(),
             outline: HashMap::new(),
             dirty: false,
             marks_unsaved: false,

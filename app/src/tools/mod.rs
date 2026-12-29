@@ -12,7 +12,7 @@ pub fn flood_fill(image: &mut RgbaImage, x: i32, y: i32, color: [u8; 4], toleran
         return;
     }
     let target = image.get_pixel(x as u32, y as u32).0;
-    if paint[3] >= 255 && target == color {
+    if paint[3] == 255 && target == color {
         return;
     }
     let w = image.width() as i32;
@@ -33,7 +33,7 @@ pub fn flood_fill(image: &mut RgbaImage, x: i32, y: i32, color: [u8; 4], toleran
         if !close(px, target, tolerance) {
             continue;
         }
-        if paint[3] >= 255 {
+        if paint[3] == 255 {
             image.put_pixel(cx as u32, cy as u32, Rgba(color));
         } else {
             crate::paint::blend(image, cx, cy, paint);

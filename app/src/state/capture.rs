@@ -598,9 +598,10 @@ impl App {
             }
             OverlayDone::Video(region, full) => {
                 let scale = self.overlay.shot_scale.max(1) as f32;
-                let origin = self.overlay.grabs.first().map(|g| g.origin).unwrap_or([0.0, 0.0]);
+                let grab = self.overlay.grabs.get(self.overlay.active).or_else(|| self.overlay.grabs.first());
+                let origin = grab.map(|g| g.origin).unwrap_or([0.0, 0.0]);
                 let points = if full {
-                    let size = self.overlay.grabs.first().map(|g| g.size_pts).unwrap_or([region[2], region[3]]);
+                    let size = grab.map(|g| g.size_pts).unwrap_or([region[2], region[3]]);
                     [origin[0], origin[1], size[0], size[1]]
                 } else {
                     [
@@ -853,11 +854,16 @@ impl App {
     }
 
     fn capture_still_region(&mut self, points: [f32; 4]) {
-        match crate::capture::screen::capture_screen(self.caps.cursor) {
-            Ok(shot) => {
-                let scale = self.overlay.shot_scale.max(1) as f32;
-                let region = [points[0] * scale, points[1] * scale, points[2] * scale, points[3] * scale];
-                let image = crate::tools::crop(&shot, region);
+        let scale = self.overlay.shot_scale.max(1) as f32;
+        // 调用 capture/screen.rs capture_displays — `points` spans every display, a picture only one.
+        match crate::capture::screen::capture_displays(self.caps.cursor, scale) {
+            Ok(grabs) => {
+                let on = |g: &&crate::capture::screen::DisplayGrab| (0..2).all(|i| points[i] >= g.origin[i] && points[i] < g.origin[i] + g.size_pts[i]);
+                let Some(grab) = grabs.iter().find(on).or(grabs.first()) else {
+                    return;
+                };
+                let region = [(points[0] - grab.origin[0]) * scale, (points[1] - grab.origin[1]) * scale, points[2] * scale, points[3] * scale];
+                let image = crate::tools::crop(&grab.image, region);
                 self.doc_name = local_name();
                 self.present_still(image, scale.round().max(1.0) as u32);
             }

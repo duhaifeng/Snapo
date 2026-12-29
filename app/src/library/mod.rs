@@ -86,10 +86,11 @@ impl Library {
             .collect();
         self.items.retain(|it| !missing.iter().any(|id| id == &it.id));
         // A picture that will not open leaves the list, but its files are never deleted here.
+        // The header is enough: decoding every picture held up the launch of a large library.
         let broken: Vec<String> = self
             .items
             .iter()
-            .filter(|it| image::open(self.image_path(&it.id)).is_err())
+            .filter(|it| image::image_dimensions(self.image_path(&it.id)).is_err())
             .map(|it| it.id.clone())
             .collect();
         self.items.retain(|it| !broken.contains(&it.id));

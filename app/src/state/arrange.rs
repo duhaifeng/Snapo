@@ -309,7 +309,7 @@ impl App {
         self.selected.clear();
         self.region_sel = None;
         self.note_image();
-        self.effect_cache.clear();
+        self.mark_tex.clear();
         self.history.clear();
     }
 
@@ -505,5 +505,5 @@ fn flip_image_pixels(mark: &mut crate::model::Mark, horizontal: bool) {
     } else {
         image::imageops::flip_vertical(&src)
     };
-    *png = crate::render::png_bytes(&flipped);
+    *png = crate::render::png_bytes(&flipped).into();
 }

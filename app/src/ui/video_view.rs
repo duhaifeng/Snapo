@@ -1,5 +1,6 @@
 //! The video document: preview, transport and a timeline.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -10,7 +11,8 @@ use crate::state::App;
 use crate::ui::{self, icons::Icon};
 
 static BUSY: AtomicBool = AtomicBool::new(false);
-static FRAME: Mutex<Option<(f64, Arc<RgbaImage>)>> = Mutex::new(None);
+/// The last decoded frame: which video, at what second, and its pixels.
+static FRAME: Mutex<Option<(PathBuf, f64, Arc<RgbaImage>)>> = Mutex::new(None);
 static EXPORT: AtomicU32 = AtomicU32::new(0);
 static EXPORT_NOTE: Mutex<String> = Mutex::new(String::new());
 
@@ -33,7 +35,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, area: Rect) {
     }
     if let Some(path) = app.movie.clone() {
         let want = app.player.timeline.source_time(app.player.time);
-        let stale = FRAME.lock().ok().and_then(|g| g.as_ref().map(|f| (f.0 - want).abs() > 0.08)).unwrap_or(true);
+        let stale = FRAME.lock().ok().and_then(|g| g.as_ref().map(|f| f.0 != path || (f.1 - want).abs() > 0.08)).unwrap_or(true);
         if stale && !BUSY.swap(true, Ordering::Relaxed) {
             let wake = ui.ctx().clone();
             std::thread::spawn(move || {
@@ -42,7 +44,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, area: Rect) {
                 if crate::capture::media::frame(&path, want, &png).is_ok() {
                     if let Ok(image) = image::open(&png) {
                         if let Ok(mut slot) = FRAME.lock() {
-                            *slot = Some((want, Arc::new(image.to_rgba8())));
+                            *slot = Some((path, want, Arc::new(image.to_rgba8())));
                             ready = true;
                         }
                     }
@@ -55,11 +57,21 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, area: Rect) {
             });
         }
     }
-    let frame = FRAME.lock().ok().and_then(|g| g.clone());
+    let frame = open_frame(app).map(|image| {
+        // Uploaded once per decoded frame, for the preview and the strip.
+        let key = Id::unique("video-frame");
+        let held = ui.ctx().data(|d| d.get_temp::<(Arc<RgbaImage>, egui::TextureHandle)>(key));
+        held.filter(|(shown, _)| Arc::ptr_eq(shown, &image)).map(|(_, tex)| tex).unwrap_or_else(|| {
+            let color = egui::ColorImage::from_rgba_unmultiplied([image.width() as usize, image.height() as usize], image.as_raw());
+            let tex = ui.ctx().load_texture("video-frame", color, egui::TextureOptions::LINEAR);
+            ui.ctx().data_mut(|d| d.insert_temp(key, (image, tex.clone())));
+            tex
+        })
+    });
     let preview = Rect::from_min_max(area.left_top(), Pos2::new(area.right(), area.bottom() - 196.0));
     ui.painter().rect_filled(preview, 0.0, ui::canvas());
-    if let Some((_, image)) = &frame {
-        paint_frame(ui, preview, image, app.player.fit);
+    if let Some(tex) = &frame {
+        paint_frame(ui, preview, tex, app.player.fit);
     } else {
         ui.painter().text(preview.center(), Align2::CENTER_CENTER, "Loading the frame…", FontId::new(ui::T15, egui::FontFamily::Proportional), ui::text_muted());
     }
@@ -70,18 +82,19 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, area: Rect) {
     keys(app, ui);
 }
 
-fn paint_frame(ui: &egui::Ui, preview: Rect, image: &RgbaImage, fit: bool) {
-    let color = egui::ColorImage::from_rgba_unmultiplied([image.width() as usize, image.height() as usize], image.as_raw());
-    let tex = ui.ctx().load_texture("video-frame", color, egui::TextureOptions::LINEAR);
-    let (w, h) = if fit {
-        let sx = (preview.width() - 24.0) / image.width() as f32;
-        let sy = (preview.height() - 24.0) / image.height() as f32;
-        let s = sx.min(sy).min(1.0);
-        (image.width() as f32 * s, image.height() as f32 * s)
-    } else {
-        (image.width() as f32, image.height() as f32)
-    };
-    let rect = Rect::from_center_size(preview.center(), Vec2::new(w, h));
+/// The decoded frame, only while it belongs to the video that is open.
+fn open_frame(app: &App) -> Option<Arc<RgbaImage>> {
+    let held = FRAME.lock().ok()?;
+    held.as_ref().filter(|f| Some(&f.0) == app.movie.as_ref()).map(|f| f.2.clone())
+}
+
+fn paint_frame(ui: &egui::Ui, preview: Rect, tex: &egui::TextureHandle, fit: bool) {
+    let mut size = tex.size_vec2();
+    if fit {
+        let room = preview.size() - Vec2::splat(24.0);
+        size *= (room.x / size.x).min(room.y / size.y).min(1.0);
+    }
+    let rect = Rect::from_center_size(preview.center(), size);
     ui.painter().image(tex.id(), rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
 }
 
@@ -141,7 +154,7 @@ fn transport_bar(app: &mut App, ui: &mut egui::Ui, bar: Rect) {
     }
 }
 
-fn timeline_bar(app: &mut App, ui: &mut egui::Ui, area: Rect, frame: &Option<(f64, Arc<RgbaImage>)>) {
+fn timeline_bar(app: &mut App, ui: &mut egui::Ui, area: Rect, frame: &Option<egui::TextureHandle>) {
     ui.painter().rect_filled(area, 0.0, ui::surface_0());
     let total = app.player.timeline.output_duration().max(0.01);
     let (win_a, win_b) = crate::video_edit::zoom_window(total, app.player.zoom, app.player.time);
@@ -156,9 +169,7 @@ fn timeline_bar(app: &mut App, ui: &mut egui::Ui, area: Rect, frame: &Option<(f6
     }
     let strip = Rect::from_min_size(Pos2::new(ruler.left(), ruler.bottom() + ui::S4), Vec2::new(ruler.width(), 56.0));
     ui.painter().rect_filled(strip, ui::R4, ui::surface_2());
-    if let Some((_, image)) = frame {
-        let color = egui::ColorImage::from_rgba_unmultiplied([image.width() as usize, image.height() as usize], image.as_raw());
-        let tex = ui.ctx().load_texture("video-thumb", color, egui::TextureOptions::LINEAR);
+    if let Some(tex) = frame {
         let mut x = strip.left();
         while x < strip.right() {
             let cell = Rect::from_min_size(Pos2::new(x, strip.top()), Vec2::new(48.0, strip.height()));
@@ -259,7 +270,7 @@ fn step(app: &mut App, dir: f64) {
 }
 
 fn snapshot(app: &mut App) {
-    let Some((_, image)) = FRAME.lock().ok().and_then(|g| g.clone()) else {
+    let Some(image) = open_frame(app) else {
         app.toast("The frame is not ready yet.");
         return;
     };
@@ -347,3 +358,22 @@ fn clock(t: f64) -> String {
     format!("{:02}:{:02}", (t as u32) / 60, (t as u32) % 60)
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_frame_of_another_video_is_never_used() {
+        let mut app = App::for_test();
+        let picture = Arc::new(RgbaImage::new(8, 8));
+        *FRAME.lock().unwrap() = Some(("old.mp4".into(), 0.0, picture));
+        app.movie = Some("new.mp4".into());
+        snapshot(&mut app);
+        assert!(app.movie.is_some(), "the new video stays open until its own frame is ready");
+        app.movie = Some("old.mp4".into());
+        snapshot(&mut app);
+        assert_eq!(app.image.dimensions(), (8, 8));
+        *FRAME.lock().unwrap() = None;
+    }
+}

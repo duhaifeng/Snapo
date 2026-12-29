@@ -41,7 +41,7 @@ pub fn replay(app: &mut App, steps: &[Step]) {
     // cannot be reused from this off-screen replay.
     app.tex.clear();
     app.thumbs.clear();
-    app.effect_cache.clear();
+    app.mark_tex.clear();
 }
 
 fn screen() -> Rect {
