@@ -1,0 +1,143 @@
+app/src/state/arrange.rs
+  s_785f9e4ada1f59::t_aead8249efcb1f 304
+  s_785f9e4ada1f59::t_a125fb8a77c453 416-419,421-422
+  s_785f9e4ada1f59::t_64fa282b1d42e4 500-514
+  s_785f9e4ada1f59::t_0d2ace7c2631af 396
+app/src/ui/canvas/interact.rs
+  s_785f9e4ada1f59::t_9dbf1d103fad85 128-137
+  s_785f9e4ada1f59::t_8e08456e700b94 8
+  s_785f9e4ada1f59::t_8afaa8a6d5bdec 179-185,226
+  s_785f9e4ada1f59::t_ee31f3c51593f5 220,224-225
+  s_785f9e4ada1f59::t_8271b221ee7916 278-280
+  s_785f9e4ada1f59::t_c74dec6cd606e5 386-387,389-391
+  s_785f9e4ada1f59::t_5c456dfb2ee49b 496
+app/src/ui/shell/panel.rs
+  s_5aa220c32de7e4::t_d5ab6fa2ffe8d3 392
+  s_3ada56e6eda45f::t_13319b4010ace4 330-331,333-348,351-354,356,381-382
+  s_3ada56e6eda45f::t_2f9adcae38c2ac 361
+  s_3ada56e6eda45f::t_3107bf622f4c34 384
+app/src/ui/canvas.rs
+  s_785f9e4ada1f59::t_3f90a2981ed17a 198
+  s_785f9e4ada1f59::t_b8fd093ecf80b1 421-464,466
+  s_21ee27ab5b8b49::t_22ebf83c66eaf7 94
+  s_785f9e4ada1f59::t_59fd7d36217ff1 516-563
+  s_21ee27ab5b8b49::t_34706517ff9e8c 93
+  s_785f9e4ada1f59::t_0dd914f18fe188 185
+  s_785f9e4ada1f59::t_d0108f3778d105 197
+app/src/model_tests.rs
+  s_785f9e4ada1f59::t_a89e8e5625505e 23,31
+app/src/ui/mod.rs
+  s_d00ffe5cca9b3f::t_025f247bfe3ec8 55-97
+app/src/ui/shell.rs
+  s_5aa220c32de7e4::t_e1cb2b29fc8eaa 85
+app/Cargo.toml
+  s_d00ffe5cca9b3f::t_f1fedbe34c6399 26
+app/src/flows.rs
+  s_5aa220c32de7e4::t_7a18ffdb063dc6 1359
+  s_21ee27ab5b8b49::t_092b17f39d49bf 976-979
+  s_785f9e4ada1f59::t_44fa535301e6b5 1363,1999,2140,2205-2241
+  s_3ada56e6eda45f::t_121cf2052a4133 1364-1420
+  s_785f9e4ada1f59::t_9a1ac2d71ca0f0 114
+  s_785f9e4ada1f59::t_1d2eb29a538531 2141-2158,2160-2180
+  s_785f9e4ada1f59::t_2f0add629fa3cf 2159
+  s_785f9e4ada1f59::t_673207d259fe76 2181-2204,2242-2243
+  s_5aa220c32de7e4::t_af261de579f407 1289-1358,1360-1362
+  s_d00ffe5cca9b3f::t_ff687dc897f46b 2000-2025
+app/src/model.rs
+  s_785f9e4ada1f59::t_acf17f09033404 610,646-652
+  s_785f9e4ada1f59::t_1f133314ca3d12 481-482
+  s_785f9e4ada1f59::t_396d6b4fa843a7 415-416
+  s_785f9e4ada1f59::t_0e3720afed0c5c 374-375
+  s_785f9e4ada1f59::t_96331bb9996359 329-333
+  s_785f9e4ada1f59::t_c25b973e0c0954 670
+  s_785f9e4ada1f59::t_fdab2bb2312cd3 503-504
+  s_785f9e4ada1f59::t_b72e110f0e20e2 545,550-609
+  s_785f9e4ada1f59::t_ed5f6eabed4213 611
+app/src/state/doc.rs
+  s_5aa220c32de7e4::t_0f6c247a0a32a1 352-353,357-372,384-385,389
+  s_785f9e4ada1f59::t_93d534b8de06aa 175
+  s_785f9e4ada1f59::t_f4e411570d736f 598-609
+  s_785f9e4ada1f59::t_df01d117ea0da5 563-570,572,579-585,649-672,679,689-730
+  s_785f9e4ada1f59::t_903a3adea8975f 535,537-539
+  s_5aa220c32de7e4::t_ac6a218fc93c0d 354-356
+  s_5aa220c32de7e4::t_cbf02a31e5e1f7 386-388
+  s_785f9e4ada1f59::t_7f0282f1b375f6 593-597,610-648
+  s_785f9e4ada1f59::t_c16875a4eea75f 731
+app/src/render/mod.rs
+  s_785f9e4ada1f59::t_ebed98e4e4ff27 76-98
+app/src/ui/shell/popups.rs
+  s_785f9e4ada1f59::t_5a5b29a983c40d 166
+app/src/state/capture.rs
+  s_d00ffe5cca9b3f::t_031a67589b9626 263-275
+  s_d00ffe5cca9b3f::t_de28149b9e0e82 359-366,369-371,377-390
+  s_785f9e4ada1f59::t_7c54a8cedc9306 966
+  s_785f9e4ada1f59::t_9b3a2548bc6d0f 957,959
+app/src/state.rs
+  s_d00ffe5cca9b3f::t_58a3f2cb76ea39 239-242
+  s_d00ffe5cca9b3f::t_36395fe0186ee9 397-398
+  s_3ada56e6eda45f::t_a992e7d2bcd6e9 747
+  s_d00ffe5cca9b3f::t_bc0a2574b1360e 773
+  s_785f9e4ada1f59::t_7e9d278e7b2a10 864
+  s_785f9e4ada1f59::t_e8434fb229402a 191-192
+  s_785f9e4ada1f59::t_e49559b7594fc4 164-165
+  s_d00ffe5cca9b3f::t_5431c9e5e34381 774-775
+  s_d00ffe5cca9b3f::t_77be2d627669ea 396
+  s_785f9e4ada1f59::t_285a8f5469f053 713
+  s_785f9e4ada1f59::t_1aab1ac4273a52 332
+  s_785f9e4ada1f59::t_86820079bb1b62 874
+  s_21ee27ab5b8b49::t_53f778d229588b 151
+  s_785f9e4ada1f59::t_b91664049ea2d5 361,738
+  s_3ada56e6eda45f::t_080e86401a5222 202-203
+  s_d00ffe5cca9b3f::t_3b309c6113461a 237-238
+  s_3ada56e6eda45f::t_d48bbaf0ffc909 370
+app/src/menu_bar.rs
+  s_d00ffe5cca9b3f::t_046de81e0ee7c3 263-264
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "8b7ae1ab40f1f92638899da7fea9643fabf71d2a",
+  "prompts": {},
+  "sessions": {
+    "s_21ee27ab5b8b49": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "2c9b3159-239a-4ed1-b889-8f7e67b1f51a",
+        "model": "grok-4.7"
+      },
+      "human_author": "duhaifeng <duhaifeng@jd.com>"
+    },
+    "s_3ada56e6eda45f": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "c253c759-4e08-4e21-ab59-d2c70c56d196",
+        "model": "grok-4.7"
+      },
+      "human_author": "duhaifeng <duhaifeng@jd.com>"
+    },
+    "s_5aa220c32de7e4": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "796a97a2-096d-4c72-accd-f786ad42cb7a",
+        "model": "grok-4.7"
+      },
+      "human_author": "duhaifeng <duhaifeng@jd.com>"
+    },
+    "s_785f9e4ada1f59": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "b43f9db2-8339-49dc-9ace-f22e9d4bcef8",
+        "model": "default"
+      },
+      "human_author": "duhaifeng <duhaifeng@jd.com>"
+    },
+    "s_d00ffe5cca9b3f": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "41e24f5e-1481-4307-8124-36fb19a71fe8",
+        "model": "grok-4.7"
+      },
+      "human_author": "duhaifeng <duhaifeng@jd.com>"
+    }
+  }
+}
