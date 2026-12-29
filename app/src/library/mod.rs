@@ -69,10 +69,14 @@ impl Library {
         if !path.is_file() {
             return;
         }
-        self.items = std::fs::read(&path)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        self.items = match read_index(&self.dir) {
+            Ok(items) => items,
+            Err(_) => {
+                // The next save writes a new index. Keep the damaged one so its records can be recovered.
+                let _ = std::fs::rename(&path, self.dir.join(format!("library.json.broken-{}", now_secs())));
+                Vec::new()
+            }
+        };
         let before = self.items.len();
         let missing: Vec<String> = self
             .items
@@ -81,18 +85,14 @@ impl Library {
             .map(|it| it.id.clone())
             .collect();
         self.items.retain(|it| !missing.iter().any(|id| id == &it.id));
+        // A picture that will not open leaves the list, but its files are never deleted here.
         let broken: Vec<String> = self
             .items
             .iter()
-            .filter(|it| {
-                let path = self.image_path(&it.id);
-                path.is_file() && image::open(&path).is_err()
-            })
+            .filter(|it| image::open(self.image_path(&it.id)).is_err())
             .map(|it| it.id.clone())
             .collect();
-        for id in broken {
-            self.remove(&id);
-        }
+        self.items.retain(|it| !broken.contains(&it.id));
         self.items.sort_by(|a, b| b.created.cmp(&a.created));
         if self.items.len() != before {
             self.save_index();
@@ -100,10 +100,7 @@ impl Library {
     }
 
     fn save_index(&self) {
-        if let Ok(text) = serde_json::to_string_pretty(&self.items) {
-            let _ = std::fs::create_dir_all(&self.dir);
-            let _ = std::fs::write(self.index_path(), text);
-        }
+        let _ = write_index(&self.dir, &self.items);
     }
 
     pub fn image_path(&self, id: &str) -> PathBuf {
@@ -122,7 +119,12 @@ impl Library {
         }
         self.items.sort_by(|a, b| b.created.cmp(&a.created));
         let _ = std::fs::create_dir_all(self.dir.join("images"));
-        let _ = std::fs::write(self.image_path(&item.id), png);
+        // Same temporary-file swap as the index: a crash must not leave half a picture.
+        let path = self.image_path(&item.id);
+        let tmp = path.with_extension("png.tmp");
+        if std::fs::write(&tmp, png).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        }
         let doc = DocumentFile {
             name: item.name.clone(),
             scale: item.scale,
@@ -161,13 +163,6 @@ impl Library {
             return false;
         }
         std::fs::rename(&tmp, &path).is_ok()
-    }
-
-    pub fn remove(&mut self, id: &str) {
-        self.items.retain(|it| it.id != id);
-        let _ = std::fs::remove_file(self.image_path(id));
-        let _ = std::fs::remove_file(self.doc_path(id));
-        self.save_index();
     }
 
     /// Move the picture aside so Undo can put it back. Nothing is deleted yet.
@@ -254,6 +249,16 @@ pub fn same_dir(a: &std::path::Path, b: &std::path::Path) -> bool {
     std::fs::canonicalize(b).is_ok_and(|b| a == b)
 }
 
+/// A folder without an index is an empty library. An index that cannot be read is an error.
+fn read_index(dir: &std::path::Path) -> Result<Vec<Item>, String> {
+    let path = dir.join("library.json");
+    if !path.is_file() {
+        return Ok(Vec::new());
+    }
+    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+    serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 fn write_index(dir: &std::path::Path, items: &[Item]) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let text = serde_json::to_string_pretty(items).map_err(|e| e.to_string())?;
@@ -275,14 +280,8 @@ pub fn move_records(
         on_step(0, 0);
         return Ok((0, 0));
     }
-    let source: Vec<Item> = std::fs::read(from.join("library.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
-    let mut dest: Vec<Item> = std::fs::read(to.join("library.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
+    let source = read_index(from)?;
+    let mut dest = read_index(to)?;
     let total = source.len();
     on_step(0, total);
     if total == 0 {
@@ -547,6 +546,54 @@ mod tests {
         let left: Vec<Item> = serde_json::from_slice(&std::fs::read(from.join("library.json")).unwrap()).unwrap();
         assert_eq!(left.len(), 1);
         assert_eq!(left[0].id, "a");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_damaged_index_is_set_aside_instead_of_overwritten() {
+        let root = std::env::temp_dir().join(format!("snapo-bad-index-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("library.json"), "[{\"id\": \"old\"").unwrap();
+        let mut lib = Library::in_dir(root.clone());
+        lib.upsert(sample("new", false), b"png", &[], &Style::default());
+        let kept = std::fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("library.json.broken-"))
+            .any(|e| std::fs::read_to_string(e.path()).unwrap().contains("old"));
+        assert!(kept, "the damaged index can still be recovered by hand");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_picture_that_will_not_open_stays_on_disk() {
+        let root = std::env::temp_dir().join(format!("snapo-bad-png-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let item = sample("a", false);
+        plant(&root, &item, b"not a png");
+        write_index(&root, &[item]).unwrap();
+        let lib = Library::in_dir(root.clone());
+        assert!(lib.items.is_empty(), "it leaves the list");
+        assert!(lib.image_path("a").is_file(), "the picture is not deleted");
+        assert!(lib.doc_path("a").is_file(), "the marks are not deleted");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn moving_records_stops_at_a_damaged_index() {
+        let root = std::env::temp_dir().join(format!("snapo-move-bad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let from = root.join("old");
+        let to = root.join("new");
+        let item = sample("a", false);
+        plant(&from, &item, b"one");
+        write_index(&from, &[item]).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::write(to.join("library.json"), "[{\"id\": ").unwrap();
+        assert!(move_records(&from, &to, &mut |_, _| {}).is_err());
+        assert!(from.join("images/a.png").is_file(), "nothing moved");
+        assert_eq!(std::fs::read_to_string(to.join("library.json")).unwrap(), "[{\"id\": ");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

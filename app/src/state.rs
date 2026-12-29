@@ -210,6 +210,8 @@ pub struct App {
     pub dirty: bool,
     /// Marks changed since the sidecar was last written.
     marks_unsaved: bool,
+    /// The picture itself changed since its PNG was last written.
+    pixels_unsaved: bool,
     pub close_prompt: bool,
     pub docs: Vec<crate::state::DocBuf>,
     pub doc_index: usize,
@@ -375,6 +377,7 @@ impl App {
             outline: HashMap::new(),
             dirty: false,
             marks_unsaved: false,
+            pixels_unsaved: false,
             close_prompt: false,
             docs: Vec::new(),
             doc_index: 0,
@@ -752,6 +755,7 @@ impl App {
             outline: HashMap::new(),
             dirty: false,
             marks_unsaved: false,
+            pixels_unsaved: false,
             close_prompt: false,
             docs: Vec::new(),
             doc_index: 0,
@@ -914,6 +918,7 @@ impl App {
 
     pub fn note_image(&mut self) {
         self.image_gen = self.image_gen.wrapping_add(1);
+        self.pixels_unsaved = true;
     }
 }
 

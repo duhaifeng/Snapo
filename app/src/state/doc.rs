@@ -199,8 +199,8 @@ impl App {
         if self.current_id.is_empty() {
             self.current_id = library::new_id();
         }
-        let flat = self.flat();
-        let bytes = crate::render::png_bytes(&flat);
+        // Marks go to the sidecar only. Drawing them into the PNG as well would show them twice.
+        let bytes = crate::render::png_bytes(&self.image);
         let item = Item {
             id: self.current_id.clone(),
             name: self.doc_name.clone(),
@@ -218,9 +218,11 @@ impl App {
             duration: self.library.items.iter().find(|it| it.id == self.current_id).map(|it| it.duration).unwrap_or(0.0),
             video: self.library.items.iter().find(|it| it.id == self.current_id).map(|it| it.video.clone()).unwrap_or_default(),
         };
+        // 调用 library/mod.rs upsert
         self.library.upsert(item, &bytes, &self.marks, &self.style);
         self.thumbs.remove(&self.current_id);
         self.marks_unsaved = false;
+        self.pixels_unsaved = false;
     }
 
     /// Write placed controls next to the open picture. Skips a drag that is still moving.
@@ -233,33 +235,42 @@ impl App {
         }
     }
 
-    /// Sidecar only, once this picture is already in the library. A new canvas is stored once, unflattened.
+    /// Sidecar only while the picture itself is unchanged. A new canvas, a crop or a flip also
+    /// writes the PNG, unflattened, so the marks and the pixels under them stay in step.
     fn write_open_doc(&mut self) -> bool {
-        let known = self.library.items.iter().any(|it| it.id == self.current_id);
-        if !known {
+        self.thumbs.remove(&self.current_id);
+        let known = self.library.items.iter().find(|it| it.id == self.current_id).cloned();
+        if known.is_some() && !self.pixels_unsaved {
+            // 调用 library/mod.rs write_doc
+            return self.library.write_doc(&self.current_id, &self.doc_name, self.scale, &self.marks, &self.style);
+        }
+        if known.is_none() {
             if self.marks.is_empty() {
                 return true;
             }
             if self.current_id.is_empty() || self.current_id == "current" {
                 self.current_id = library::new_id();
             }
-            let bytes = crate::render::png_bytes(&self.image);
-            let item = Item {
-                id: self.current_id.clone(),
-                name: self.doc_name.clone(),
-                created: library::now_secs(),
-                tags: Vec::new(),
-                width: self.image.width(),
-                height: self.image.height(),
-                scale: self.scale,
-                duration: 0.0,
-                video: String::new(),
-            };
-            self.library.upsert(item, &bytes, &self.marks, &self.style);
-            self.thumbs.remove(&self.current_id);
-            return self.library.doc_path(&self.current_id).is_file();
         }
-        self.library.write_doc(&self.current_id, &self.doc_name, self.scale, &self.marks, &self.style)
+        let (created, tags, duration, video) = known
+            .map(|it| (it.created, it.tags, it.duration, it.video))
+            .unwrap_or_else(|| (library::now_secs(), Vec::new(), 0.0, String::new()));
+        let bytes = crate::render::png_bytes(&self.image);
+        let item = Item {
+            id: self.current_id.clone(),
+            name: self.doc_name.clone(),
+            created,
+            tags,
+            width: self.image.width(),
+            height: self.image.height(),
+            scale: self.scale,
+            duration,
+            video,
+        };
+        // 调用 library/mod.rs upsert
+        self.library.upsert(item, &bytes, &self.marks, &self.style);
+        self.pixels_unsaved = false;
+        self.library.doc_path(&self.current_id).is_file()
     }
 
     /// Keep a captured picture in the library without replacing the open document.
@@ -332,6 +343,7 @@ impl App {
         self.selected.clear();
         self.pan = Vec2::ZERO;
         self.note_image();
+        self.pixels_unsaved = false;
         self.fit_pending = self.movie.is_none();
         // Edits belong to the picture that was open. Undo must not replace this screenshot.
         self.history.clear();
@@ -405,7 +417,11 @@ impl App {
             }
             return None;
         };
-        let rgba = image.to_rgba8();
+        let mut rgba = image.to_rgba8();
+        // The PNG holds no marks. 调用 library/mod.rs load_doc、render/mod.rs flatten
+        if let Some((_, _, marks, _)) = self.library.load_doc(id).filter(|doc| !doc.2.is_empty()) {
+            rgba = crate::render::flatten(&rgba, &marks);
+        }
         let max_side = (ctx.input(|i| i.max_texture_side) as u32).max(256).min(512);
         let color = downsample_color(&rgba, max_side);
         let tex = ctx.load_texture(format!("thumb-{id}"), color, egui::TextureOptions::LINEAR);

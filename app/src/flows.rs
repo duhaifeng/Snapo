@@ -2249,3 +2249,83 @@ fn eraser_uses_a_hidden_system_cursor_over_the_canvas() {
     let icon = hover_cursor(&ctx, &mut app, &mut clock, at(200.0, 180.0));
     assert_eq!(icon, egui::CursorIcon::None, "the eraser draws its own pointer over the canvas");
 }
+
+/// 图库里放一张 100×100 的白图并打开，再画一个矩形。
+fn shot_with_a_box(tag: &str) -> (App, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("snapo-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut app = App::for_test();
+    app.persist = true;
+    app.library = crate::library::Library::in_dir(dir.clone());
+    put_shot(&mut app, "shot", 10, [255, 255, 255, 255], (100, 100));
+    assert!(app.load_id("shot"));
+    let kind = MarkKind::Shape { kind: ShapeKind::Rect, a: [60.0, 60.0], b: [80.0, 80.0], points: Vec::new() };
+    app.marks.push(crate::model::Mark::make(1, kind, crate::model::Style::default()));
+    app.bump();
+    (app, dir)
+}
+
+#[test]
+fn saving_keeps_marks_out_of_the_stored_picture() {
+    let (mut app, dir) = shot_with_a_box("save-clean");
+    app.perform("save");
+    assert!(app.load_id("shot"));
+    assert_eq!(app.marks.len(), 1);
+    assert_eq!(app.image.get_pixel(60, 70).0, [255, 255, 255, 255], "the mark is baked into the picture");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_next_capture_keeps_marks_out_of_the_previous_picture() {
+    let (mut app, dir) = shot_with_a_box("next-clean");
+    let next = image::RgbaImage::from_pixel(50, 50, Rgba([200, 9, 9, 255]));
+    app.overlay.result = Some(crate::state::OverlayDone::Image(next));
+    app.finish_overlay_result();
+    assert!(app.load_id("shot"));
+    assert_eq!(app.marks.len(), 1);
+    assert_eq!(app.image.get_pixel(60, 70).0, [255, 255, 255, 255], "the mark is baked into the picture");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_crop_and_its_undo_are_both_stored() {
+    let (mut app, dir) = shot_with_a_box("crop-stored");
+    put_shot(&mut app, "newer", 20, [1, 2, 3, 255], (4, 4));
+    app.flush_marks();
+    app.tool = Tool::Crop;
+    app.crop_rect = Some([50.0, 50.0, 40.0, 40.0]);
+    crate::ui::commit_crop(&mut app);
+    app.flush_marks();
+    let mut again = App::for_test();
+    again.persist = true;
+    again.library = crate::library::Library::in_dir(dir.clone());
+    assert!(again.load_id("shot"));
+    assert_eq!(again.image.dimensions(), (40, 40), "the crop reaches the file");
+    assert_eq!(again.marks[0].edit_rect(), [10.0, 10.0, 20.0, 20.0]);
+    let item = again.library.items.iter().find(|it| it.id == "shot").unwrap();
+    assert_eq!((item.width, item.height), (40, 40));
+    assert_eq!(again.library.items[0].id, "newer", "an autosave does not reorder the tray");
+
+    app.undo();
+    app.flush_marks();
+    assert!(again.load_id("shot"));
+    assert_eq!(again.image.dimensions(), (100, 100), "undo reaches the file too");
+    assert_eq!(again.marks[0].edit_rect(), [60.0, 60.0, 20.0, 20.0]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_tray_thumbnail_shows_the_marks() {
+    let (mut app, dir) = shot_with_a_box("thumb-marks");
+    let ctx = Context::default();
+    assert!(app.thumb(&ctx, "shot").is_some());
+    app.flush_marks();
+    let tex = app.thumb(&ctx, "shot").unwrap();
+    let mut delta = ctx.tex_manager().write().take_delta();
+    let egui::ImageData::Color(shown) = &delta.set[&tex.id()].last().unwrap().image;
+    let marked = shown.pixels.iter().any(|p| *p != egui::Color32::WHITE);
+    // epaint panics when unapplied deltas are dropped.
+    delta.clear();
+    assert!(marked, "the thumbnail lost the mark");
+    let _ = std::fs::remove_dir_all(&dir);
+}
