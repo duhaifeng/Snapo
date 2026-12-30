@@ -2597,6 +2597,34 @@ fn a_damaged_newest_picture_does_not_hide_the_others() {
 }
 
 #[test]
+fn blur_on_a_pasted_region_stays_inside_the_blur() {
+    let (ctx, mut app, mut clock) = fresh();
+    sharp(&mut app);
+    let png: std::sync::Arc<[u8]> = crate::render::png_bytes(&crate::tools::crop(&app.image, [40.0, 40.0, 160.0, 120.0])).into();
+    let picture = [220.0, 80.0, 160.0, 120.0];
+    put_mark(&mut app, MarkKind::Image { rect: picture, png });
+    let blur_rect = [250.0, 100.0, 50.0, 40.0];
+    let blur = put_mark(&mut app, MarkKind::Blur { rect: blur_rect, pixelate: false });
+    painted_shapes(&ctx, &mut app, &mut clock);
+    let shapes = painted_shapes(&ctx, &mut app, &mut clock);
+    let dest = shapes
+        .iter()
+        .find(|s| s.shape.texture_id() == app.mark_tex[&blur].tex.id())
+        .map(|s| s.shape.visual_bounding_rect())
+        .expect("the blur is painted");
+    let expect = egui::Rect::from_min_max(at(blur_rect[0], blur_rect[1]), at(blur_rect[0] + blur_rect[2], blur_rect[1] + blur_rect[3]));
+    assert!((dest.width() - expect.width()).abs() < 2.0 && (dest.height() - expect.height()).abs() < 2.0, "blur drawn at {dest:?}, expected {expect:?}");
+    assert!((dest.center() - expect.center()).length() < 2.0, "blur drawn at {dest:?}, expected {expect:?}");
+
+    let flat = app.flat();
+    let inside = flat.get_pixel(270, 118).0;
+    let beside = flat.get_pixel(230, 90).0;
+    let copy = crate::tools::crop(&app.image, [40.0, 40.0, 160.0, 120.0]);
+    assert_ne!(inside, copy.get_pixel(50, 38).0, "the blur changes the pasted pixels");
+    assert_eq!(beside, copy.get_pixel(10, 10).0, "the rest of the copy stays sharp");
+}
+
+#[test]
 fn an_effect_on_the_canvas_matches_the_export() {
     let mut app = App::for_test();
     sharp(&mut app);

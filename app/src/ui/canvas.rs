@@ -222,9 +222,19 @@ fn mark_texture(app: &mut App, ctx: &egui::Context, below: usize, mark: &Mark) -
     // 调用 fx.rs stack
     let mut marks = if effect { crate::fx::stack(&app.marks[..below], mark) } else { vec![mark.clone()] };
     let image_gen = if effect { app.image_gen } else { 0 };
-    // Moving, stretching or fading a picture does not change its pixels.
-    let placed = if let MarkKind::Image { rect, .. } = &mut marks[0].kind { Some(std::mem::take(rect)) } else { None };
-    if !effect && placed.is_some() {
+    // Moving, stretching or fading a picture does not change its pixels. An effect still
+    // has to see where that picture sits, otherwise the patch is built from the wrong place
+    // and then stretched over the whole copy.
+    let placed = if !effect {
+        if let MarkKind::Image { rect, .. } = &mut marks[0].kind {
+            Some(std::mem::take(rect))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    if placed.is_some() {
         marks[0].style = crate::model::Style::default();
     }
     if let Some(hit) = app.mark_tex.get(&mark.id).filter(|t| t.image_gen == image_gen && t.marks == marks) {
