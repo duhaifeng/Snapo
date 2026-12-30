@@ -1,0 +1,23 @@
+app/src/flows.rs
+  s_785f9e4ada1f59::t_fe6f5ddef4759e 2608
+  s_785f9e4ada1f59::t_9c9f20287d0051 2600-2607,2609-2626
+  s_785f9e4ada1f59::t_4bd9aa2b2b8c52 2599
+app/src/ui/canvas.rs
+  s_785f9e4ada1f59::t_1bd1aee64b56a8 225-237
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "525fa596913eb9933e6967807b39eaa8c5333f39",
+  "prompts": {},
+  "sessions": {
+    "s_785f9e4ada1f59": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "b43f9db2-8339-49dc-9ace-f22e9d4bcef8",
+        "model": "default"
+      },
+      "human_author": "duhaifeng <duhaifeng@jd.com>"
+    }
+  }
+}
