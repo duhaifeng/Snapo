@@ -2,46 +2,34 @@
 
 use egui::{pos2, vec2, Align2, Color32, FontId, Id, Painter, Pos2, Rect, Sense, Stroke, Vec2};
 
-use super::{self as ui, icons::{self, Icon}};
+use super::{
+    self as ui, glass,
+    icons::{self, Icon},
+};
 use crate::state::App;
 
 pub fn show(app: &mut App, ui: &egui::Ui, p: &Painter, canvas: Rect) {
     let c = canvas.center();
-    let dots = ui::dot();
-    let cols = (canvas.width() / 48.0) as i32;
-    let rows = (canvas.height() / 48.0) as i32;
-    for i in -cols..=cols {
-        for j in -rows..=rows {
-            let offset = vec2(i as f32, j as f32) * 24.0;
-            let fade = ((offset.length() - 100.0) / 120.0).clamp(0.0, 1.0);
-            if fade > 0.0 {
-                p.circle_filled(c + offset, 0.9, dots.gamma_multiply(fade));
-            }
-        }
-    }
-    let picture = c - vec2(0.0, 72.0);
+    let picture = c - vec2(0.0, 74.0);
     illustration(p, picture);
-    p.text(c + vec2(0.0, 16.0), Align2::CENTER_CENTER, "Start with a capture", ui::strong(25.0), ui::text_strong());
+    p.text(c + vec2(0.0, 18.0), Align2::CENTER_CENTER, "Start with a capture", ui::strong(28.0), ui::text_strong());
     let shortcut = app.keys.get("shot").label();
-    p.text(c + vec2(0.0, 46.0), Align2::CENTER_CENTER, format!("Press {shortcut} or paste an image from the clipboard"),
-        FontId::proportional(14.0), ui::label());
+    p.text(
+        c + vec2(0.0, 49.0),
+        Align2::CENTER_CENTER,
+        format!("Press {shortcut} or paste an image from the clipboard"),
+        FontId::proportional(14.0),
+        ui::text(),
+    );
 
-    let capture = Rect::from_center_size(c + vec2(-55.0, 99.0), vec2(164.0, 40.0));
-    let paste = Rect::from_center_size(c + vec2(88.0, 99.0), vec2(98.0, 40.0));
-    for (r, primary, icon, label) in [
-        (capture, true, Icon::Camera, "New capture"),
-        (paste, false, Icon::Copy, "Paste"),
-    ] {
+    let capture = Rect::from_center_size(c + vec2(-59.0, 102.0), vec2(170.0, 44.0));
+    let paste = Rect::from_center_size(c + vec2(91.0, 102.0), vec2(106.0, 44.0));
+    for (r, primary, icon, label) in [(capture, true, Icon::Camera, "New capture"), (paste, false, Icon::Copy, "Paste")]
+    {
         let hit = ui.interact(r, Id::unique(("welcome", label)), Sense::click());
         hit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
         let ink = if primary { ui::on_accent() } else { ui::text() };
-        if primary {
-            ui::shadow(p, r, 10);
-            p.rect_filled(r, 10.0, if hit.hovered() { ui::accent_deep() } else { ui::accent() });
-        } else {
-            p.rect_filled(r, 10.0, if hit.hovered() { ui::button() } else { ui::header() });
-            p.rect_stroke(r, 10.0, Stroke::new(1.0, ui::line()), egui::StrokeKind::Inside);
-        }
+        glass::button(p, r, &hit, primary);
         let center = r.center() + vec2(0.0, if hit.is_pointer_button_down_on() { 1.0 } else { 0.0 });
         let glyph = center - vec2(if primary { 48.0 } else { 24.0 }, 0.0);
         icons::paint(p, Rect::from_center_size(glyph, Vec2::splat(18.0)), icon, ink);
@@ -53,93 +41,73 @@ pub fn show(app: &mut App, ui: &egui::Ui, p: &Painter, canvas: Rect) {
                 app.paste_image();
             }
         }
-        hit.on_hover_cursor(egui::CursorIcon::PointingHand);
     }
 }
 
-// A small landscape inside a viewfinder. Render once at high resolution so
-// the skyline and framing remain smooth at fractional display scales.
+// A polished camera lens inside Snapo's four viewfinder corners.
 fn illustration(p: &Painter, center: Pos2) {
-    let key = Id::unique("welcome-landscape");
+    let key = Id::unique("welcome-lens");
     let tex = p.ctx().data(|d| d.get_temp::<egui::TextureHandle>(key)).unwrap_or_else(|| {
-        let pixels = landscape();
-        let image = egui::ColorImage::from_rgba_premultiplied(
-            [pixels.width() as usize, pixels.height() as usize], pixels.data());
-        let tex = p.ctx().load_texture("landscape", image, egui::TextureOptions::LINEAR);
+        let tex = p.ctx().load_texture("lens", lens(), egui::TextureOptions::LINEAR);
         p.ctx().data_mut(|d| d.insert_temp(key, tex.clone()));
         tex
     });
-    let card = Rect::from_center_size(center, vec2(136.0, 94.0));
+    let card = Rect::from_center_size(center, Vec2::splat(116.0));
     let glow = egui::epaint::Shadow {
-        offset: [0, 5], spread: 4, blur: 60, color: ui::accent().gamma_multiply(0.24),
+        offset: [0, 8],
+        spread: 3,
+        blur: 58,
+        color: crate::brand::color_a().gamma_multiply(0.42),
     };
-    p.add(glow.as_shape(card, 22));
-    p.image(tex.id(), card, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
-    let frame = card.expand(9.0);
-    let stroke = Stroke::new(2.5, ui::select());
+    p.add(glow.as_shape(card, 32));
+    ui::shadow(p, card, 32);
+    let uv = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
+    p.add(egui::epaint::RectShape::filled(card, 32, Color32::WHITE).with_texture(tex.id(), uv));
+    glass::bevel(p, card, 32.0, 1.55);
+    let frame = card.shrink(19.0);
+    let stroke = Stroke::new(3.0, Color32::from_white_alpha(226));
     for (corner, dx, dy) in [
-        (frame.left_top(), 1.0, 1.0), (frame.right_top(), -1.0, 1.0),
-        (frame.left_bottom(), 1.0, -1.0), (frame.right_bottom(), -1.0, -1.0),
+        (frame.left_top(), 1.0, 1.0),
+        (frame.right_top(), -1.0, 1.0),
+        (frame.left_bottom(), 1.0, -1.0),
+        (frame.right_bottom(), -1.0, -1.0),
     ] {
-        p.add(egui::Shape::line(vec![
-            corner + vec2(dx * 17.0, 0.0), corner + vec2(dx * 6.0, 0.0),
-            corner + vec2(dx * 2.0, dy * 2.0), corner + vec2(0.0, dy * 6.0),
-            corner + vec2(0.0, dy * 17.0),
-        ], stroke));
+        let curve = egui::epaint::CubicBezierShape::from_points_stroke(
+            [corner + vec2(dx * 17., 0.), corner, corner, corner + vec2(0., dy * 17.)],
+            false,
+            Color32::TRANSPARENT,
+            stroke,
+        );
+        p.add(curve);
     }
-    for (x, y, r, color) in [
-        (-100.0, -18.0, 9.0, crate::brand::color_b()),
-        (-110.0, -34.0, 4.0, ui::select()),
-        (100.0, 10.0, 7.0, crate::brand::color_a()),
-    ] {
-        let at = center + vec2(x, y);
-        for axis in [Vec2::X, Vec2::Y] {
-            let side = axis.rot90() * (0.28 * r);
-            p.add(egui::Shape::convex_polygon(vec![at - axis * r, at + side, at + axis * r, at - side], color, Stroke::NONE));
-        }
-    }
+    glass::bevel(p, Rect::from_center_size(center, Vec2::splat(70.0)), 35.0, 1.55);
 }
 
-fn landscape() -> tiny_skia::Pixmap {
-    use tiny_skia::{Color, FillRule, GradientStop, LinearGradient, Paint, PathBuilder, Point, SpreadMode, Transform};
-    let mut image = tiny_skia::Pixmap::new(408, 282).unwrap();
-    let scale = Transform::from_scale(3.0, 3.0);
-    let mut paint = Paint::default();
-    let rgb = |r, g, b| Color::from_rgba8(r, g, b, 255);
-    let mut sky = PathBuilder::new();
-    sky.move_to(0.0, 64.0);
-    sky.line_to(0.0, 12.0);
-    sky.quad_to(0.0, 0.0, 12.0, 0.0);
-    sky.line_to(124.0, 0.0);
-    sky.quad_to(136.0, 0.0, 136.0, 12.0);
-    sky.line_to(136.0, 64.0);
-    sky.close();
-    paint.shader = LinearGradient::new(
-        Point::from_xy(52.0, 0.0), Point::from_xy(70.0, 66.0),
-        vec![GradientStop::new(0.0, rgb(107, 111, 253)), GradientStop::new(0.58, rgb(192, 162, 252)),
-             GradientStop::new(1.0, rgb(255, 196, 171))],
-        SpreadMode::Pad, Transform::identity()).unwrap();
-    image.fill_path(&sky.finish().unwrap(), &paint, FillRule::Winding, scale, None);
-    paint.set_color(rgb(255, 238, 194));
-    image.fill_path(&PathBuilder::from_circle(93.0, 30.0, 12.0).unwrap(), &paint, FillRule::Winding, scale, None);
-    for (color, start, points) in [
-        (rgb(125, 106, 228), 56.0, [(19., 46.), (38., 29.), (59., 47.), (76., 56.), (115., 37.), (136., 49.)]),
-        (rgb(85, 79, 201), 42.0, [(23., 51.), (45., 69.), (65., 65.), (85., 54.), (109., 60.), (136., 55.)]),
-        (rgb(49, 48, 139), 76.0, [(26., 57.), (44., 82.), (72., 73.), (98., 68.), (113., 46.), (136., 40.)]),
-    ] {
-        let mut ridge = PathBuilder::new();
-        ridge.move_to(0.0, start);
-        for chunk in points.chunks_exact(3) {
-            let [a, b, c] = chunk else { unreachable!() };
-            ridge.cubic_to(a.0, a.1, b.0, b.1, c.0, c.1);
-        }
-        ridge.line_to(136.0, 82.0);
-        ridge.quad_to(136.0, 94.0, 124.0, 94.0);
-        ridge.line_to(12.0, 94.0);
-        ridge.quad_to(0.0, 94.0, 0.0, 82.0);
-        ridge.close();
-        paint.set_color(color);
-        image.fill_path(&ridge.finish().unwrap(), &paint, FillRule::Winding, scale, None);
+fn lens() -> egui::ColorImage {
+    const SIDE: usize = 464;
+    let mut pixels = Vec::with_capacity(SIDE * SIDE);
+    for i in 0..SIDE * SIDE {
+        let xy = (vec2((i % SIDE) as f32, (i / SIDE) as f32) + Vec2::splat(0.5)) / 4. - Vec2::splat(58.);
+        let r = xy.length();
+        let (x, y) = (xy.x, xy.y);
+        let glow = |d: f32, width: f32| 1. / (1. + (d / width).powi(2));
+        let spot = |x, y, width| glow((xy - vec2(x, y)).length(), width);
+        let (red, green, blue) = if r > 35. {
+            let sky = spot(42., -46., 51.);
+            let iris = spot(-42., 30., 52.);
+            let shine = 96. * glow(y + 25. + x * 0.42, 17.) + 120. * glow(r - 35., 1.);
+            let shadow = 1. - 0.66 * glow((xy - vec2(0., 5.)).length() - 34., 7.);
+            ((32. + 108. * iris + shine) * shadow, (65. + 164. * sky + shine) * shadow, (236. + shine) * shadow)
+        } else if r > 29. {
+            let metal = ((x + y) / r).powi(2) * 83. + 100. * glow(r - 32., 0.8);
+            (42. + metal, 66. + metal, 137. + metal)
+        } else {
+            let cyan = 210. * spot(10., 17., 7.) + 120. * glow(r - 27., 0.65);
+            let violet = 192. * spot(-12., -16., 9.) + 98. * glow(r - 13., 1.2);
+            let white = 370. * spot(-9., -10., 2.6) + 155. * spot(15., 8., 1.6);
+            (5. + white + violet * 0.68, 10. + white + cyan, 33. + white + violet + cyan)
+        };
+        pixels.push(Color32::from_rgb(red as u8, green as u8, blue as u8));
     }
-    image
+    egui::ColorImage::new([SIDE, SIDE], pixels)
 }

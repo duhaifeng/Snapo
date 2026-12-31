@@ -293,6 +293,14 @@ pub struct App {
     pub previous_front_pid: Option<i32>,
     /// Front-app snapshot is already taken for the capture now running.
     capture_front_remembered: bool,
+    /// Frames left to settle the front app after the capture layers close.
+    overlay_raise_frames: u8,
+    /// After Esc, leave the previous app in front instead of raising Snapo.
+    overlay_yield: bool,
+    /// Previous app to put back in front after the capture layers close.
+    overlay_yield_pid: Option<i32>,
+    /// A finished shot should raise the editor, even if it started in the background.
+    shot_accepted: bool,
     pub caps: crate::capture_prefs::CapturePrefs,
     pub cap_menu: CapMenu,
     pub settings_open: bool,
@@ -712,6 +720,10 @@ impl App {
             editor_was_front: true,
             previous_front_pid: None,
             capture_front_remembered: false,
+            overlay_raise_frames: 0,
+            overlay_yield: false,
+            overlay_yield_pid: None,
+            shot_accepted: false,
             caps: crate::capture_prefs::CapturePrefs::default(),
             cap_menu: CapMenu::None,
             settings_open: false,

@@ -3,6 +3,7 @@
 mod assets;
 mod canvas;
 mod capture_panel;
+mod glass;
 pub mod icons;
 mod overlay;
 mod shell;
@@ -77,6 +78,34 @@ pub fn frontmost_app_pid() -> Option<i32> {
     {
         None
     }
+}
+
+/// Bring Snapo itself back to the front after the capture layers close.
+pub fn activate_self() {
+    #[cfg(all(not(test), target_os = "macos"))]
+    {
+        use objc2_app_kit::{NSApplication, NSApplicationActivationOptions, NSRunningApplication};
+        use objc2_foundation::MainThreadMarker;
+        // SAFETY: AppKit activation on the main thread that runs the editor.
+        if let Some(mtm) = MainThreadMarker::new() {
+            unsafe {
+                let app = NSApplication::sharedApplication(mtm);
+                app.activate();
+                NSRunningApplication::currentApplication().activateWithOptions(
+                    NSApplicationActivationOptions::NSApplicationActivateAllWindows,
+                );
+                for window in app.windows().iter() {
+                    if window.title().to_string() == "Snapo capture" {
+                        continue;
+                    }
+                    window.orderFrontRegardless();
+                    window.makeKeyAndOrderFront(None);
+                }
+            }
+        }
+    }
+    #[cfg(all(not(test), windows))]
+    crate::win::activate_pid(std::process::id());
 }
 
 /// Put `pid` back in front after a cancelled capture. Snapo itself is left alone.
@@ -173,11 +202,10 @@ pub fn accent_soft() -> Color32 {
     c(accent.soft_dark, accent.soft_light)
 }
 fn tint() -> Color32 { c([56, 54, 91], [232, 231, 255]) }
-fn dot() -> Color32 { c([48, 51, 66], [209, 215, 230]) }
 /// The window outline. Two lines, so it reads on a dark or a light desktop.
 pub fn frame_outer() -> Color32 { c([66, 69, 85], [174, 181, 201]) }
 pub fn frame_inner() -> Color32 { Color32::from_white_alpha(if lit() { 120 } else { 5 }) }
-pub const WINDOW_R: f32 = 13.0;
+pub const WINDOW_R: f32 = 19.0;
 pub fn record() -> Color32 { Color32::from_rgb(236, 74, 95) }
 pub fn text_strong() -> Color32 { c([246, 247, 255], [28, 31, 52]) }
 pub fn text_body() -> Color32 { c([223, 226, 241], [46, 50, 72]) }
@@ -193,7 +221,6 @@ pub fn popup() -> Color32 { c([39, 42, 55], [255, 255, 255]) }
 
 pub fn chrome() -> Color32 { surface_2() }
 pub fn canvas() -> Color32 { surface_0() }
-pub fn header() -> Color32 { surface_1() }
 pub fn button() -> Color32 { surface_3() }
 pub fn button_hover() -> Color32 { surface_4() }
 pub fn label() -> Color32 { text_muted() }
@@ -245,16 +272,19 @@ fn shadow(p: &egui::Painter, r: egui::Rect, radius: u8) {
 }
 
 fn control(p: &egui::Painter, r: egui::Rect, resp: &egui::Response, active: bool) {
-    let fill = if resp.is_pointer_button_down_on() {
-        surface_4()
-    } else if active {
-        tint()
-    } else if resp.hovered() || resp.has_focus() {
-        surface_3()
-    } else {
-        Color32::TRANSPARENT
-    };
-    p.rect_filled(r, R8, fill);
+    let down = resp.is_pointer_button_down_on();
+    if active || down || resp.hovered() || resp.has_focus() {
+        let radius = (r.height() * 0.4).min(14.0);
+        let fill = if active {
+            accent().gamma_multiply(if lit() { 0.16 } else { 0.32 })
+        } else if lit() {
+            Color32::from_white_alpha(165)
+        } else {
+            Color32::from_white_alpha(28)
+        };
+        p.rect_filled(r, radius, fill);
+        glass::bevel(p, r, radius, if down { 0.25 } else { 0.72 });
+    }
     if resp.hovered() {
         p.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }

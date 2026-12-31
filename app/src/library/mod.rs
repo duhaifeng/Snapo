@@ -454,6 +454,63 @@ pub fn now_secs() -> i64 {
         .as_secs() as i64
 }
 
+/// Local date and time of a saved capture, as `YYYY-MM-DD HH:MM:SS`.
+pub fn format_created(secs: i64) -> String {
+    #[cfg(windows)]
+    {
+        return crate::win::format_created(secs);
+    }
+    #[cfg(not(windows))]
+    unix_format_created(secs)
+}
+
+#[cfg(not(windows))]
+fn unix_format_created(secs: i64) -> String {
+    #[repr(C)]
+    struct Tm {
+        tm_sec: i32,
+        tm_min: i32,
+        tm_hour: i32,
+        tm_mday: i32,
+        tm_mon: i32,
+        tm_year: i32,
+        tm_wday: i32,
+        tm_yday: i32,
+        tm_isdst: i32,
+        tm_gmtoff: i64,
+        tm_zone: *const std::ffi::c_char,
+    }
+    extern "C" {
+        fn localtime_r(timep: *const i64, result: *mut Tm) -> *mut Tm;
+    }
+    let mut tm = Tm {
+        tm_sec: 0,
+        tm_min: 0,
+        tm_hour: 0,
+        tm_mday: 0,
+        tm_mon: 0,
+        tm_year: 0,
+        tm_wday: 0,
+        tm_yday: 0,
+        tm_isdst: 0,
+        tm_gmtoff: 0,
+        tm_zone: std::ptr::null(),
+    };
+    // SAFETY: `tm` is a C `tm` for this platform, and `secs` lives across the call.
+    if unsafe { localtime_r(&secs, &mut tm) }.is_null() {
+        return format!("{secs}");
+    }
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+        tm.tm_year + 1900,
+        tm.tm_mon + 1,
+        tm.tm_mday,
+        tm.tm_hour,
+        tm.tm_min,
+        tm.tm_sec
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -601,5 +658,15 @@ mod tests {
         assert!(from.join("images/a.png").is_file(), "nothing moved");
         assert_eq!(std::fs::read_to_string(to.join("library.json")).unwrap(), "[{\"id\": ");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn created_time_follows_the_local_clock() {
+        let stamp = format_created(now_secs());
+        let name = crate::state::local_name();
+        assert_eq!(stamp.len(), 19, "{stamp}");
+        // The file name uses the same clock: YYYY-MM-DD_HH-MM-SS.
+        let expect = format!("{} {}", &name[..10], name[11..].replace('-', ":"));
+        assert_eq!(&stamp[..16], &expect[..16], "stamp {stamp} vs name {name}");
     }
 }

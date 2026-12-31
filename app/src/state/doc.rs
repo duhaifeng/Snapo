@@ -204,7 +204,14 @@ impl App {
         let item = Item {
             id: self.current_id.clone(),
             name: self.doc_name.clone(),
-            created: library::now_secs(),
+            created: self
+                .library
+                .items
+                .iter()
+                .find(|it| it.id == self.current_id)
+                .map(|it| it.created)
+                .filter(|created| *created > 0)
+                .unwrap_or_else(library::now_secs),
             tags: self
                 .library
                 .items

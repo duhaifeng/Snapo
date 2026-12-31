@@ -8,11 +8,12 @@ use std::ptr::{null, null_mut};
 
 use image::RgbaImage;
 use windows_sys::core::BOOL;
-use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT, SYSTEMTIME};
+use windows_sys::Win32::Foundation::{FILETIME, HWND, LPARAM, RECT, SYSTEMTIME};
 use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::Registry::*;
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+use windows_sys::Win32::System::Time::{FileTimeToLocalFileTime, FileTimeToSystemTime};
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -245,6 +246,26 @@ pub fn local_stamp() -> String {
     // SAFETY: fills the struct it is given.
     unsafe { GetLocalTime(&mut t) };
     format!("{:04}-{:02}-{:02}_{:02}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
+}
+
+/// Local date and time of a saved capture, as `YYYY-MM-DD HH:MM:SS`.
+pub fn format_created(secs: i64) -> String {
+    // FILETIME counts 100 ns ticks from 1601-01-01. Unix time starts in 1970.
+    let ticks = (secs + 11_644_473_600).saturating_mul(10_000_000) as u64;
+    let utc = FILETIME {
+        dwLowDateTime: ticks as u32,
+        dwHighDateTime: (ticks >> 32) as u32,
+    };
+    let mut local = FILETIME::default();
+    let mut t = SYSTEMTIME::default();
+    // SAFETY: both conversions write only the structs they are given.
+    let ok = unsafe {
+        FileTimeToLocalFileTime(&utc, &mut local) != 0 && FileTimeToSystemTime(&local, &mut t) != 0
+    };
+    if !ok {
+        return format!("{secs}");
+    }
+    format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
 }
 
 /// Display language of Windows, as a tag for i18n.rs lang_from_tags.

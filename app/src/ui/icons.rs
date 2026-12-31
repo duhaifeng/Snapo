@@ -35,7 +35,7 @@ pub fn install(ctx: &egui::Context) {
     if let Some((bytes, index)) = crate::text_draw::cjk_for_ui() {
         let data = egui::FontData::from_blob(Arc::new(bytes.to_vec()), index);
         fonts.font_data.insert("CJK".into(), Arc::new(data));
-        for family in [FontFamily::Proportional, FontFamily::Monospace] {
+        for family in [FontFamily::Proportional, FontFamily::Monospace, FontFamily::Name("heading".into())] {
             if let Some(list) = fonts.families.get_mut(&family) {
                 list.push("CJK".into());
             }
@@ -91,6 +91,8 @@ pub enum Icon {
     #[allow(dead_code)] // The icon-font test still checks this glyph.
     Effects,
     Zoom,
+    ZoomIn,
+    ZoomOut,
     Chevron,
     Reset,
     Camera,
@@ -196,6 +198,8 @@ impl Icon {
             Icon::Recent => '\u{e1f5}',
             Icon::Effects => '\u{e412}',
             Icon::Zoom => '\u{e151}',
+            Icon::ZoomIn => '\u{e1b6}',
+            Icon::ZoomOut => '\u{e1b7}',
             Icon::Chevron => '\u{e06d}',
             Icon::Reset => '\u{e148}',
             Icon::Camera => '\u{e064}',
@@ -276,7 +280,7 @@ mod tests {
             Icon::Selection, Icon::Blur, Icon::More, Icon::Step, Icon::Magnify, Icon::Spotlight,
             Icon::Marker, Icon::Pen, Icon::Eraser, Icon::Crop, Icon::CutOut, Icon::Pixelate, Icon::Copy,
             Icon::Export, Icon::Help, Icon::Gear, Icon::GearSix, Icon::Sliders, Icon::Tag, Icon::Recent,
-            Icon::Effects, Icon::Zoom, Icon::Chevron, Icon::Reset, Icon::Camera, Icon::Video,
+            Icon::Effects, Icon::Zoom, Icon::ZoomIn, Icon::ZoomOut, Icon::Chevron, Icon::Reset, Icon::Camera, Icon::Video,
             Icon::Pencil, Icon::ArrowUp, Icon::Command, Icon::Pause, Icon::Play, Icon::Stop, Icon::Trash,
             Icon::Mic, Icon::Speaker, Icon::SpeakerOff, Icon::Close, Icon::Check, Icon::CheckCircle,
             Icon::PreviousFrame, Icon::NextFrame, Icon::Region, Icon::Window, Icon::Scroll, Icon::Heart,

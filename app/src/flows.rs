@@ -882,12 +882,15 @@ fn the_settings_button_opens_the_panel() {
     let gear_x = if cfg!(target_os = "macos") { 1146.0 } else { 1064.0 };
     click(&ctx, &mut app, &mut clock, Pos2::new(gear_x, 17.0));
     assert!(app.settings_open, "the gear opens settings");
+    let shapes = painted_shapes(&ctx, &mut app, &mut clock);
+    let version = format!("{} {}", crate::brand::NAME, env!("CARGO_PKG_VERSION"));
+    assert!(painted_text(&shapes).iter().any(|(_, text, _)| text == &version),
+        "the settings header shows the current build version");
     app.shortcut_edit = Some("shot".into());
     key_press(&ctx, &mut app, &mut clock, Key::J, true, false);
     assert!(app.shortcut_edit.is_none());
     let shot = app.keys.get("shot");
     assert!(shot.command && !shot.shift && shot.key == "J");
-    assert_eq!(crate::brand::VERSION, "0.1.7");
 }
 
 #[test]
@@ -2023,6 +2026,111 @@ fn escape_cancel_does_not_raise_a_background_editor() {
         !commands.contains(&egui::ViewportCommand::Focus),
         "esc must not bring a background editor to the front: {commands:?}"
     );
+    let later_output = window_pass(&ctx, &mut app, &mut clock, Some(home));
+    let later = root_commands(&later_output);
+    assert!(
+        !later.contains(&egui::ViewportCommand::Focus),
+        "closing the overlay must not raise a background editor: {later:?}"
+    );
+}
+
+fn one_display_shot() -> crate::capture::screen::DisplayGrab {
+    crate::capture::screen::DisplayGrab {
+        index: 1,
+        origin: [0.0, 0.0],
+        size_pts: [200.0, 100.0],
+        image: std::sync::Arc::new(image::RgbaImage::from_pixel(40, 20, Rgba([20, 40, 60, 255]))),
+    }
+}
+
+#[test]
+fn escape_keeps_a_front_editor_in_front_after_the_overlay_closes() {
+    let (ctx, mut app, mut clock) = fresh();
+    app.frames = 100;
+    app.persist = true;
+    app.library.dir = std::env::temp_dir().join(format!("snapo-esc-front-{}", std::process::id()));
+    let home = Pos2::new(200.0, 100.0);
+    let parked = Pos2::new(-12000.0, -12000.0);
+    app.begin_capture();
+    window_pass(&ctx, &mut app, &mut clock, Some(home));
+    app.shoot_wait = 1_000;
+    window_pass(&ctx, &mut app, &mut clock, Some(parked));
+    app.editor_was_front = true;
+    app.receive_shot(vec![one_display_shot()]);
+    window_pass(&ctx, &mut app, &mut clock, Some(parked));
+    key_press(&ctx, &mut app, &mut clock, Key::Escape, false, false);
+    assert!(!app.overlay.open, "esc leaves the screenshot");
+    window_pass(&ctx, &mut app, &mut clock, Some(parked));
+    // Closing the capture layers can drop Snapo behind the next window. The
+    // following frame has to raise the editor again when it started in front.
+    let output = window_pass(&ctx, &mut app, &mut clock, Some(home));
+    let commands = root_commands(&output);
+    assert!(
+        commands.contains(&egui::ViewportCommand::Focus),
+        "esc must keep a front editor in front after the overlay closes: {commands:?}"
+    );
+}
+
+#[test]
+fn finishing_a_capture_keeps_the_editor_in_front_after_the_overlay_closes() {
+    let (ctx, mut app, mut clock) = fresh();
+    app.frames = 100;
+    app.persist = true;
+    app.library.dir = std::env::temp_dir().join(format!("snapo-done-front-{}", std::process::id()));
+    let home = Pos2::new(200.0, 100.0);
+    let parked = Pos2::new(-12000.0, -12000.0);
+    app.begin_capture();
+    window_pass(&ctx, &mut app, &mut clock, Some(home));
+    app.shoot_wait = 1_000;
+    window_pass(&ctx, &mut app, &mut clock, Some(parked));
+    app.editor_was_front = true;
+    app.receive_shot(vec![one_display_shot()]);
+    window_pass(&ctx, &mut app, &mut clock, Some(parked));
+    app.overlay.selection = Some([4.0, 4.0, 20.0, 10.0]);
+    app.accept_overlay_selection();
+    assert!(!app.overlay.open, "the selection finishes the screenshot");
+    window_pass(&ctx, &mut app, &mut clock, Some(parked));
+    let output = window_pass(&ctx, &mut app, &mut clock, Some(home));
+    let commands = root_commands(&output);
+    assert!(
+        commands.contains(&egui::ViewportCommand::Focus),
+        "a finished capture must keep the editor in front after the overlay closes: {commands:?}"
+    );
+}
+
+#[test]
+fn finishing_a_capture_raises_a_background_editor() {
+    let (ctx, mut app, mut clock) = fresh();
+    app.frames = 100;
+    app.persist = true;
+    app.library.dir = std::env::temp_dir().join(format!("snapo-done-back-{}", std::process::id()));
+    let home = Pos2::new(200.0, 100.0);
+    let parked = Pos2::new(-12000.0, -12000.0);
+    app.begin_capture();
+    window_pass(&ctx, &mut app, &mut clock, Some(home));
+    app.shoot_wait = 1_000;
+    window_pass(&ctx, &mut app, &mut clock, Some(parked));
+    // The shot started while another app was in front.
+    app.editor_was_front = false;
+    app.receive_shot(vec![one_display_shot()]);
+    window_pass(&ctx, &mut app, &mut clock, Some(parked));
+    app.overlay.selection = Some([4.0, 4.0, 20.0, 10.0]);
+    app.accept_overlay_selection();
+    assert!(!app.overlay.open, "the selection finishes the screenshot");
+    let output = window_pass(&ctx, &mut app, &mut clock, Some(parked));
+    let commands = root_commands(&output);
+    let back = commands.iter().any(|c| *c == egui::ViewportCommand::OuterPosition(home));
+    assert!(back, "the editor returns to its place: {commands:?}");
+    assert!(
+        commands.contains(&egui::ViewportCommand::Focus),
+        "a finished capture must bring a background editor to the front: {commands:?}"
+    );
+    let later_output = window_pass(&ctx, &mut app, &mut clock, Some(home));
+    let later = root_commands(&later_output);
+    assert!(
+        later.contains(&egui::ViewportCommand::Focus),
+        "the overlay close must not leave a finished capture behind: {later:?}"
+    );
 }
 
 #[test]
@@ -2644,4 +2752,35 @@ fn an_effect_on_the_canvas_matches_the_export() {
         let worst = patch.as_raw().iter().zip(export.as_raw()).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
         assert!(worst <= 2, "mark {i} is off by {worst}");
     }
+}
+
+#[test]
+fn status_zoom_buttons_step_and_the_shot_time_is_shown() {
+    let (ctx, mut app, mut clock) = fresh();
+    crate::ui::icons::install(&ctx);
+    let created = 1_704_067_200;
+    put_shot(&mut app, "shot-now", created, [10, 20, 30, 255], (80, 40));
+    app.current_id = "shot-now".into();
+    app.image = std::sync::Arc::new(image::RgbaImage::from_pixel(80, 40, Rgba([10, 20, 30, 255])));
+    app.scale = 2;
+    let zoom = app.zoom;
+    // Status bar sits above the tray. Zoom-out is left of the percent button, zoom-in is right of it.
+    click(&ctx, &mut app, &mut clock, Pos2::new(585.5, 567.0));
+    assert!(app.zoom > zoom, "the plus button zooms in, zoom {}", app.zoom);
+    let zoomed = app.zoom;
+    click(&ctx, &mut app, &mut clock, Pos2::new(455.5, 567.0));
+    assert!(app.zoom < zoomed, "the minus button zooms out, zoom {}", app.zoom);
+
+    let mut shapes = Vec::new();
+    for _ in 0..3 {
+        shapes = painted_shapes(&ctx, &mut app, &mut clock);
+    }
+    let texts = painted_text(&shapes);
+    let stamp = crate::library::format_created(created);
+    let info = format!("80 × 40  ·  @2x  ·  {stamp}");
+    assert!(
+        texts.iter().any(|(_, text, _)| text == &info),
+        "status info should include the shot time, painted {:?}",
+        texts.iter().map(|(_, text, _)| text).collect::<Vec<_>>()
+    );
 }

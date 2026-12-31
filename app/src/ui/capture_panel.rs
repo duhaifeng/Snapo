@@ -5,7 +5,7 @@ use egui::{Align2, FontId, Id, Pos2, Rect, Sense, Stroke, Vec2};
 
 use crate::capture_prefs::{selection_for_os, CapturePrefs, OpenIn, ShareTo, ShotEffect, ShotMode};
 use crate::state::{App, CapMenu};
-use crate::ui::{self, icons::Icon};
+use crate::ui::{self, glass, icons::Icon};
 
 const ROW: f32 = 32.0;
 const DELAYS: [u32; 3] = [3, 5, 10];
@@ -93,7 +93,7 @@ fn field(ui: &mut egui::Ui, row: Rect, [label, value]: [&str; 2], id: CapMenu, m
         Vec2::new((row.width() - 76.0 - ui::S12 - gear_w).max(64.0), 26.0),
     );
     let hit = ui.interact(box_r, Id::unique(("cap-field", id)), Sense::click());
-    ui.painter().rect_filled(box_r, ui::R8, if hit.hovered() { ui::surface_4() } else { ui::surface_3() });
+    glass::button(ui.painter(), box_r, &hit, false);
     ui.painter().text(
         box_r.left_center() + Vec2::new(ui::S8, 0.0),
         Align2::LEFT_CENTER,
@@ -113,7 +113,7 @@ fn field(ui: &mut egui::Ui, row: Rect, [label, value]: [&str; 2], id: CapMenu, m
     if id == CapMenu::Selection {
         let gear = Rect::from_min_size(Pos2::new(row.right() - 26.0, y), Vec2::splat(26.0));
         let ghit = ui.interact(gear, Id::unique("cap-sel-gear"), Sense::click());
-        ui.painter().rect_filled(gear, ui::R8, if ghit.hovered() { ui::surface_4() } else { ui::surface_3() });
+        glass::button(ui.painter(), gear, &ghit, false);
         crate::ui::icons::paint(ui.painter(), gear.shrink(6.0), Icon::Gear, ui::text_body());
         ghit.clone().on_hover_text("Selection options");
         if ghit.clicked() {
@@ -144,9 +144,7 @@ fn toggle_row(ui: &mut egui::Ui, row: Rect, label: &str, on: Result<&mut bool, &
     } else {
         ui::track_off()
     };
-    ui.painter().rect_filled(track, 10.0, track_color);
-    let knob_x = track.left() + 10.0 + t * 14.0;
-    ui.painter().circle_filled(Pos2::new(knob_x, track.center().y), 8.0, ui::knob());
+    glass::toggle(ui.painter(), track, t, track_color);
     match on {
         Ok(on) if hit.clicked() => *on = !*on,
         Ok(_) => {}
@@ -196,9 +194,7 @@ fn paint_menu(ui: &mut egui::Ui, caps: &mut CapturePrefs, menu: &mut CapMenu, an
     if rect.right() > ui.max_rect().right() - 8.0 {
         rect = rect.translate(Vec2::new(ui.max_rect().right() - 8.0 - rect.right(), 0.0));
     }
-    ui::shadow(ui.painter(), rect, 8);
-    ui.painter().rect_filled(rect, ui::R8, ui::popup());
-    ui.painter().rect_stroke(rect, ui::R8, Stroke::new(1.0, ui::line()), egui::StrokeKind::Inside);
+    glass::panel(ui.painter(), rect, 12.0);
     if items.is_empty() {
         ui.painter().text(
             rect.center(),

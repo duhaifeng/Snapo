@@ -470,9 +470,7 @@ fn prefs_panel(app: &mut App, ui: &mut egui::Ui) {
 }
 
 fn paint_menu_bg(ui: &egui::Ui, rect: Rect) {
-    ui::shadow(ui.painter(), rect, 12);
-    ui.painter().rect_filled(rect, ui::R12, ui::popup());
-    ui.painter().rect_stroke(rect, ui::R12, Stroke::new(1.0, ui::line()), egui::StrokeKind::Inside);
+    glass::panel(ui.painter(), rect, 14.0);
 }
 
 fn row_button(ui: &egui::Ui, rect: Rect, label: &str, on: bool) -> bool {

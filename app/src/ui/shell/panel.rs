@@ -5,9 +5,9 @@ const SWATCHES: [[u8; 4]; 8] = [
 
 fn draw_panel(app: &mut App, ui: &mut egui::Ui, panel: Rect) {
     let p = ui.painter();
-    p.rect_filled(panel, 0.0, ui::header());
-    p.vline(panel.left(), panel.y_range(), Stroke::new(1.0, ui::line()));
-    let inset = panel.shrink2(Vec2::new(18.0, 0.0));
+    let pane = panel.shrink2(vec2(7.0, 2.0));
+    glass::panel(p, pane, 20.0);
+    let inset = panel.shrink2(Vec2::new(22.0, 0.0));
     let left = inset.left();
     let right = inset.right();
     // Tighten the gaps on small displays without shrinking the hit targets.
@@ -16,9 +16,10 @@ fn draw_panel(app: &mut App, ui: &mut egui::Ui, panel: Rect) {
     let row = |offset, h| Rect::from_center_size(Pos2::new(panel.center().x, y(offset)), Vec2::new(inset.width(), h));
     let title = row(26.0, 22.0);
     ax_label(&ui.interact(title, Id::unique("Tool Properties"), Sense::hover()), "Tool Properties");
-    icons::paint(p, Rect::from_center_size(title.left_center() + Vec2::new(9.0, 0.0), Vec2::splat(16.0)), Icon::Sliders, ui::label());
+    icons::paint(p, Rect::from_center_size(title.left_center() + Vec2::new(9.0, 0.0), Vec2::splat(16.0)), Icon::Sliders, ui::select());
     p.text(title.left_center() + Vec2::new(26.0, 0.0), Align2::LEFT_CENTER, "Tool Properties", ui::strong(14.0), ui::text_strong());
     p.text(Pos2::new(right, y(26.0)), Align2::RIGHT_CENTER, app.tool.label(), FontId::proportional(12.0), ui::select());
+    p.hline(inset.x_range(), y(44.0), Stroke::new(1.0, ui::text().gamma_multiply(0.14)));
     // The shape picker sits right under the title, so everything below it moves down.
     let shaping = app.tool == Tool::Shape
         || app.selected.iter().any(|id| {
@@ -33,7 +34,7 @@ fn draw_panel(app: &mut App, ui: &mut egui::Ui, panel: Rect) {
     let field = Rect::from_min_size(color.right_top() - Vec2::new(116.0, 0.0), Vec2::new(116.0, 28.0));
     let hit = ui.interact(field, Id::unique("color-well"), Sense::click());
     ax_button(&hit, "Color and advanced properties");
-    p.rect_filled(field, 7.0, if hit.hovered() { ui::button_hover() } else { ui::button() });
+    glass::button(p, field, &hit, false);
     let [r, g, b, _] = app.style.rgba;
     p.rect_filled(Rect::from_center_size(field.left_center() + Vec2::new(15.0, 0.0), Vec2::splat(15.0)), 4.0, Color32::from_rgb(r, g, b));
     p.text(field.left_center() + Vec2::new(30.0, 0.0), Align2::LEFT_CENTER, format!("#{r:02X}{g:02X}{b:02X}"), FontId::monospace(12.0), ui::text());
@@ -55,7 +56,9 @@ fn draw_panel(app: &mut App, ui: &mut egui::Ui, panel: Rect) {
         let at = Pos2::new(left + 12.0 + i as f32 * (inset.width() - 24.0) / 7.0, y(107.0 + shift));
         let hit = ui.interact(Rect::from_center_size(at, Vec2::splat(26.0)), Id::unique(("ink", i)), Sense::click());
         let color = Color32::from_rgb(ink[0], ink[1], ink[2]);
-        p.circle_filled(at, if hit.hovered() { 11.0 } else { 9.5 }, color);
+        let radius = if hit.hovered() { 11.0 } else { 9.5 };
+        p.circle_filled(at, radius, color);
+        glass::bevel(p, Rect::from_center_size(at, Vec2::splat(radius * 2.0)), radius, 0.95);
         if app.style.rgba == ink {
             p.circle_stroke(at, 12.5, Stroke::new(1.5, color));
         }
@@ -98,7 +101,7 @@ fn draw_panel(app: &mut App, ui: &mut egui::Ui, panel: Rect) {
     let resp = ui.interact(button, Id::unique("select-all"), Sense::click());
     let label = format!("Select All ({})", app.tool.label());
     ax_button(&resp, &label);
-    p.rect_filled(button, ui::R8, if resp.hovered() { ui::button_hover() } else { ui::button() });
+    glass::button(p, button, &resp, false);
     p.text(button.center(), Align2::CENTER_CENTER, label, FontId::proportional(13.0), ui::text());
     if resp.clicked() {
         app.select_all_family();
@@ -136,9 +139,9 @@ fn shape_choices(app: &mut App, ui: &egui::Ui, area: Rect) {
         let hit = ui.interact(rect, Id::unique(("shape-kind", kind.label())), Sense::click());
         ax_check(&hit, kind.label(), chosen == kind);
         let on = chosen == kind;
-        p.rect_filled(rect, ui::R8, if on { ui::tint() } else if hit.hovered() { ui::button_hover() } else { ui::button() });
+        glass::button(p, rect, &hit, on);
         // A small drawing of the shape instead of its name. The name is the hover tip.
-        let ink = if on { ui::select() } else { ui::text() };
+        let ink = if on { ui::on_accent() } else { ui::text() };
         let stroke = Stroke::new(1.8, ink);
         let art = Rect::from_center_size(rect.center(), Vec2::new(w - 16.0, area.height() - 14.0).min(Vec2::new(30.0, 20.0)));
         match kind {
@@ -271,35 +274,35 @@ fn property_slider(app: &mut App, ui: &egui::Ui, row: Rect, kind: Prop) {
     hit.widget_info(|| egui::WidgetInfo::slider(true, value as f64, label));
     let at = Pos2::new(egui::remap_clamp(value, min..=max, track.x_range()), row.center().y);
     p.text(row.left_center(), Align2::LEFT_CENTER, label, FontId::proportional(13.0), ui::label());
-    p.line_segment([track.left_center(), track.right_center()], Stroke::new(4.0, ui::surface_4()));
-    p.line_segment([track.left_center(), at], Stroke::new(4.0, ui::accent()));
-    p.circle_filled(at, if hit.hovered() || hit.dragged() { 7.5 } else { 6.0 }, ui::knob());
-    p.circle_stroke(at, 6.0, Stroke::new(1.5, ui::accent()));
+    p.line_segment([track.left_center(), track.right_center()], Stroke::new(5.0, ui::text().gamma_multiply(0.18)));
+    p.line_segment([track.left_center(), at], Stroke::new(5.0, ui::accent()));
+    glass::knob(p, at, if hit.hovered() || hit.dragged() { 9.0 } else { 7.5 });
     let box_r = Rect::from_center_size(row.right_center() - Vec2::new(22.0, 0.0), Vec2::new(44.0, 25.0));
-    p.rect_filled(box_r, 6.0, ui::button());
+    p.rect_filled(box_r, 8.0, Color32::from_black_alpha(if ui::lit() { 14 } else { 40 }));
     p.text(box_r.center(), Align2::CENTER_CENTER, shown, FontId::proportional(12.0), ui::text());
 }
 
 fn draw_status(app: &mut App, ui: &mut egui::Ui, bar: Rect) {
     let p = ui.painter();
-    p.rect_filled(bar, 0.0, ui::header());
-    p.hline(bar.x_range(), bar.top(), Stroke::new(1.0, ui::line()));
+    let bar = bar.translate(vec2(0.0, 5.0));
     let shots = crate::i18n::t(crate::i18n::Key::ScreenshotList);
-    let text_w = p.layout_no_wrap(shots.to_owned(), FontId::proportional(12.0), ui::select()).size().x;
+    let text_w = p.layout_no_wrap(shots.to_owned(), ui::strong(13.0), ui::text_strong()).size().x;
     let recent = Rect::from_min_size(
-        Pos2::new(bar.left() + 18.0, bar.top()),
+        Pos2::new(bar.left() + 25.0, bar.top()),
         Vec2::new(22.0 + text_w + 8.0, bar.height()),
     );
-    crate::brand::gradient_band(p, Rect::from_min_size(recent.left_bottom() - Vec2::new(0.0, 2.0), Vec2::new(recent.width(), 2.0)));
     icons::paint(p, Rect::from_center_size(Pos2::new(recent.left() + 10.0, recent.center().y), Vec2::splat(14.0)), Icon::Camera, ui::select());
-    p.text(Pos2::new(recent.left() + 22.0, recent.center().y), Align2::LEFT_CENTER, shots, FontId::proportional(12.0), ui::select());
+    p.text(Pos2::new(recent.left() + 22.0, recent.center().y), Align2::LEFT_CENTER, shots, ui::strong(13.0), ui::text_strong());
     let recent_r = ui.interact(recent, Id::unique("tray-shots"), Sense::hover());
     ax_label(&recent_r, shots);
 
     let mid = bar.center();
     let percent = Rect::from_center_size(mid - Vec2::new(62.0, 0.0), Vec2::new(90.0, 28.0));
+    let zoom_out = Rect::from_center_size(Pos2::new(percent.left() - 20.0, percent.center().y), Vec2::splat(28.0));
+    let zoom_in = Rect::from_center_size(Pos2::new(percent.right() + 20.0, percent.center().y), Vec2::splat(28.0));
+    zoom_step(app, ui, zoom_out, "zoom-out", Icon::ZoomOut, crate::i18n::Key::ZoomOut);
     let zoom_r = ui.interact(percent, Id::unique("zoom"), Sense::click());
-    p.rect_filled(percent, 7.0, if zoom_r.hovered() { ui::button() } else { ui::chrome() });
+    glass::button(p, percent, &zoom_r, false);
     icons::search(p, Rect::from_center_size(percent.left_center() + Vec2::new(15.0, 0.0), Vec2::splat(14.0)), ui::label());
     p.text(percent.center(), Align2::CENTER_CENTER, format!("{:.0}%", app.zoom * 100.0), FontId::proportional(12.0), ui::text());
     icons::chevron(p, Rect::from_center_size(percent.right_center() - Vec2::new(14.0, 0.0), Vec2::splat(14.0)), ui::label());
@@ -307,25 +310,48 @@ fn draw_status(app: &mut App, ui: &mut egui::Ui, bar: Rect) {
     if zoom_r.clicked() {
         app.open_popup(Popup::Zoom, percent);
     }
-    let size = format!("{} × {}  ·  @{}x", app.image.width(), app.image.height(), app.scale.max(1));
-    p.text(mid, Align2::LEFT_CENTER, size, FontId::proportional(12.0), ui::label());
+    zoom_step(app, ui, zoom_in, "zoom-in", Icon::ZoomIn, crate::i18n::Key::ZoomIn);
+    let mut size = format!("{} × {}  ·  @{}x", app.image.width(), app.image.height(), app.scale.max(1));
+    if let Some(created) = app
+        .library
+        .items
+        .iter()
+        .find(|it| it.id == app.current_id)
+        .map(|it| it.created)
+        .filter(|created| *created > 0)
+    {
+        size.push_str("  ·  ");
+        size.push_str(&crate::library::format_created(created));
+    }
+    p.text(Pos2::new(zoom_in.right() + 10.0, mid.y), Align2::LEFT_CENTER, size, FontId::proportional(12.0), ui::label());
+}
+
+fn zoom_step(app: &mut App, ui: &egui::Ui, rect: Rect, id: &str, icon: Icon, tip: crate::i18n::Key) {
+    let p = ui.painter();
+    let hit = ui.interact(rect, Id::unique(id), Sense::click());
+    let label = crate::i18n::t(tip);
+    ax_button(&hit, label);
+    glass::button(p, rect, &hit, false);
+    icons::paint(p, Rect::from_center_size(rect.center(), Vec2::splat(14.0)), icon, ui::label());
+    if hit.on_hover_text(label).clicked() {
+        app.perform(id);
+    }
 }
 
 fn draw_tray(app: &mut App, ui: &mut egui::Ui, tray: Rect) {
     let p = ui.painter();
-    p.rect_filled(tray, ui::window_corners(false, true), ui::chrome());
     let mut ids = app.recent_ids();
     if canvas::is_start(app) {
         ids.retain(|id| id != "current");
     }
     if ids.is_empty() {
-        icons::paint(p, Rect::from_center_size(tray.center() - Vec2::new(0.0, 13.0), Vec2::splat(24.0)), Icon::Camera, ui::muted());
+        icons::paint(p, Rect::from_center_size(tray.center() - Vec2::new(0.0, 13.0), Vec2::splat(24.0)), Icon::Camera, ui::label());
         p.text(
             tray.center() + Vec2::new(0.0, 13.0),
             Align2::CENTER_CENTER,
             crate::i18n::t(crate::i18n::Key::ScreenshotsEmpty),
             FontId::proportional(13.0),
-            ui::muted(),
+            ui::label(),
         );
         app.tray_scroll = 0.0;
         return;
@@ -344,17 +370,19 @@ fn draw_tray(app: &mut App, ui: &mut egui::Ui, tray: Rect) {
         }
     }
     app.tray_scroll = app.tray_scroll.clamp(0.0, max_scroll);
-    let p = ui.painter().with_clip_rect(tray);
+    let clip = tray.shrink2(vec2(12.0, 0.0));
+    let p = ui.painter().with_clip_rect(clip);
     let mut x = tray.left() + 16.0 - app.tray_scroll;
     for id in ids {
         let rect = Rect::from_min_size(Pos2::new(x, tray.top() + 14.0), Vec2::new(140.0, 87.0));
         x += 148.0;
-        if !rect.intersects(tray) {
+        if !rect.intersects(clip) {
             continue;
         }
         let selected = id == app.current_id || (app.current_id.is_empty() && id == "current");
-        let hit = ui.interact(rect.intersect(tray), Id::unique(("recent", &id)), Sense::click());
-        p.rect_filled(rect, ui::R8, ui::canvas());
+        let hit = ui.interact(rect.intersect(clip), Id::unique(("recent", &id)), Sense::click());
+        p.rect_filled(rect, ui::R12, ui::canvas().gamma_multiply(0.68));
+        glass::bevel(&p, rect, ui::R12, 0.7);
         let tex = if selected { app.live_thumb(ui.ctx()) } else { app.thumb(ui.ctx(), &id) };
         if let Some(tex) = tex {
             let bounds = ui::thumbnail_bounds(&tex, rect.shrink(5.0));
@@ -369,17 +397,15 @@ fn draw_tray(app: &mut App, ui: &mut egui::Ui, tray: Rect) {
                 p.text(badge.center(), Align2::CENTER_CENTER, format!("{:02}:{:02}", secs / 60, secs % 60), FontId::proportional(10.0), Color32::WHITE);
             }
         }
-        p.rect_stroke(
-            rect,
-            ui::R8,
-            Stroke::new(if selected { 2.0 } else { 1.0 }, if selected || hit.hovered() { ui::select() } else { ui::line() }),
-            egui::StrokeKind::Inside,
-        );
+        if selected || hit.hovered() {
+            let stroke = Stroke::new(if selected { 2.0 } else { 1.0 }, ui::select());
+            p.rect_stroke(rect, ui::R12, stroke, egui::StrokeKind::Inside);
+        }
         let can_delete = app.persist && app.library.items.iter().any(|it| it.id == id);
         let del = Rect::from_min_size(rect.right_top() + Vec2::new(-24.0, 4.0), Vec2::splat(20.0));
         let mut trashed = false;
-        if can_delete && del.intersects(tray) {
-            let del_hit = ui.interact(del.intersect(tray), Id::unique(("shot-trash", &id)), Sense::click());
+        if can_delete && del.intersects(clip) {
+            let del_hit = ui.interact(del.intersect(clip), Id::unique(("shot-trash", &id)), Sense::click());
             p.rect_filled(del, 5.0, if del_hit.hovered() { ui::record() } else { Color32::from_black_alpha(170) });
             icons::paint(&p, del.shrink(3.0), Icon::Trash, Color32::WHITE);
             if del_hit

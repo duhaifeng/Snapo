@@ -74,6 +74,11 @@ pub(super) fn is_start(app: &App) -> bool {
     app.image_gen == 1 && app.marks.is_empty() && app.movie.is_none() && app.docs.is_empty()
 }
 
+pub(super) fn shows_welcome(app: &App) -> bool {
+    is_start(app) && app.tool == Tool::Arrow && app.drag.is_none() && app.preview.is_none()
+        && !app.picking && app.pan == Vec2::ZERO && (app.zoom - 0.72).abs() < 0.001
+}
+
 pub fn show(app: &mut App, ui: &mut egui::Ui, canvas: Rect) {
     if app.fit_pending {
         let margin = 12.0;
@@ -98,7 +103,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, canvas: Rect) {
     }
     clamp_pan(app, canvas);
     let painter = ui.painter().with_clip_rect(canvas);
-    painter.rect_filled(canvas, 0.0, ui::canvas());
     let view = View::new(
         canvas,
         app.image.width() as f32,
@@ -106,13 +110,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, canvas: Rect) {
         app.zoom,
         app.pan,
     );
-    if is_start(app) && app.tool == Tool::Arrow && app.drag.is_none() && app.preview.is_none()
-        && !app.picking && app.pan == Vec2::ZERO && (app.zoom - 0.72).abs() < 0.001
-    {
+    if shows_welcome(app) {
         interact(app, ui, canvas, &view);
         ui::welcome::show(app, ui, &painter, canvas);
         return;
     }
+    painter.rect_filled(canvas, 0.0, ui::canvas());
     app.ensure_tex(ui.ctx());
     ui::shadow(&painter, view.image, 0);
     checker(&painter, view.image, view.zoom);

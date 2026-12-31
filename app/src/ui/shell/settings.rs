@@ -7,14 +7,13 @@ const SETTINGS_W: f32 = 600.0;
 const SETTINGS_H: f32 = 580.0;
 const ROW_H: f32 = 42.0;
 
-/// Fill for the inset cards. A touch darker than the dialog in dark mode.
 fn card_fill() -> Color32 {
-    if ui::lit() { ui::surface_2() } else { ui::surface_1() }
+    if ui::lit() { Color32::from_white_alpha(138) } else { Color32::from_black_alpha(44) }
 }
 
 fn card(p: &egui::Painter, r: Rect, radius: f32) {
     p.rect_filled(r, radius, card_fill());
-    p.rect_stroke(r, radius, Stroke::new(1.0, ui::line()), egui::StrokeKind::Inside);
+    p.rect_stroke(r, radius, Stroke::new(1.0, ui::text().gamma_multiply(0.1)), egui::StrokeKind::Inside);
 }
 
 fn settings_panel(app: &mut App, ui: &mut egui::Ui) {
@@ -33,13 +32,12 @@ fn settings_panel(app: &mut App, ui: &mut egui::Ui) {
         return;
     }
 
-    ui::shadow(&p, rect, 16);
-    p.rect_filled(rect, 16.0, ui::popup());
-    p.rect_stroke(rect, 16.0, Stroke::new(1.0, ui::line()), egui::StrokeKind::Inside);
+    glass::panel(&p, rect, 24.0);
 
     // Header: icon tile, title, version line, close button.
     let tile = Rect::from_min_size(rect.min + vec2(24.0, 20.0), Vec2::splat(40.0));
     p.rect_filled(tile, 12.0, ui::accent());
+    glass::bevel(&p, tile, 12.0, 1.1);
     icons::paint(&p, tile.shrink(10.0), icons::Icon::GearSix, ui::on_accent());
     p.text(
         pos2(tile.right() + 14.0, tile.center().y - 9.0),
@@ -57,7 +55,7 @@ fn settings_panel(app: &mut App, ui: &mut egui::Ui) {
     );
     let close = Rect::from_min_size(pos2(rect.right() - 24.0 - 30.0, rect.top() + 25.0), Vec2::splat(30.0));
     let close_hit = ui.interact(close, Id::unique("settings-close"), Sense::click());
-    ui::control(&p, close, &close_hit, false);
+    glass::button(&p, close, &close_hit, false);
     icons::paint(&p, close.shrink(7.0), icons::Icon::Close, ui::label());
     if close_hit.clicked() {
         app.settings_open = false;
@@ -72,19 +70,15 @@ fn settings_panel(app: &mut App, ui: &mut egui::Ui) {
         (SettingsTab::About, icons::Icon::Help, Txt::AboutTab),
     ];
     let seg = Rect::from_center_size(pos2(rect.center().x, rect.top() + 100.0), vec2(352.0, 38.0));
-    card(&p, seg, 12.0);
+    card(&p, seg, 19.0);
     for (i, (tab, icon, key)) in tabs.into_iter().enumerate() {
         let cell = Rect::from_min_size(seg.min + vec2(4.0 + i as f32 * 114.0, 4.0), vec2(112.0, 30.0));
         let hit = ui.interact(cell, Id::unique(("settings-tab", i)), Sense::click());
         let on = app.settings_tab == tab;
         if on {
-            p.rect_filled(cell, 9.0, if ui::lit() { ui::popup() } else { ui::surface_3() });
-            p.rect_stroke(cell, 9.0, Stroke::new(1.0, ui::line()), egui::StrokeKind::Inside);
-        } else if hit.hovered() {
-            p.rect_filled(cell, 9.0, ui::surface_3().gamma_multiply(0.5));
-        }
-        if hit.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            glass::button(&p, cell, &hit, false);
+        } else {
+            ui::control(&p, cell, &hit, false);
         }
         let color = if on { ui::select() } else { ui::label() };
         let text_color = if on { ui::text_strong() } else { ui::label() };
@@ -121,17 +115,6 @@ fn settings_panel(app: &mut App, ui: &mut egui::Ui) {
                         SettingsTab::About => about_tab(ui),
                     }
                 });
-            // Fade the bottom edge so a row is never cut off hard.
-            let fade = Rect::from_min_max(pos2(rect.left() + 1.0, body.bottom() - 26.0), pos2(rect.right() - 1.0, rect.bottom() - 1.0));
-            let (clear, solid) = (ui::popup().gamma_multiply(0.0), ui::popup());
-            let mut mesh = egui::Mesh::default();
-            mesh.colored_vertex(fade.left_top(), clear);
-            mesh.colored_vertex(fade.right_top(), clear);
-            mesh.colored_vertex(fade.right_bottom(), solid);
-            mesh.colored_vertex(fade.left_bottom(), solid);
-            mesh.add_triangle(0, 1, 2);
-            mesh.add_triangle(0, 2, 3);
-            ui.painter().add(egui::Shape::mesh(mesh));
         });
 }
 
@@ -238,8 +221,7 @@ fn shortcuts_tab(app: &mut App, ui: &mut egui::Ui) {
     let (foot, _) = ui.allocate_exact_size(vec2(w, 64.0), Sense::hover());
     let button = Rect::from_center_size(foot.center(), vec2(176.0, 34.0));
     let hit = ui.interact(button, Id::unique("shortcut-reset"), Sense::click());
-    ui::control(&p, button, &hit, false);
-    p.rect_stroke(button, ui::R8, Stroke::new(1.0, ui::line()), egui::StrokeKind::Inside);
+    glass::button(&p, button, &hit, false);
     let galley = p.layout_no_wrap(tr(Txt::ResetDefaults).to_string(), FontId::proportional(13.0), ui::text());
     let x = button.center().x - (16.0 + 6.0 + galley.size().x) * 0.5;
     icons::paint(&p, Rect::from_center_size(pos2(x + 8.0, button.center().y), Vec2::splat(16.0)), icons::Icon::Reset, ui::label());
@@ -294,9 +276,7 @@ fn appearance_tab(app: &mut App, ui: &mut egui::Ui) {
     // autostart::enabled — the login item on disk is the source of truth.
     let on = crate::autostart::enabled();
     let track = Rect::from_min_size(pos2(row.right() - 18.0 - 36.0, row.center().y - 10.0), vec2(36.0, 20.0));
-    p.rect_filled(track, 10.0, if on { ui::accent() } else { ui::track_off() });
-    let knob_x = if on { track.right() - 10.0 } else { track.left() + 10.0 };
-    p.circle_filled(pos2(knob_x, track.center().y), 7.5, ui::knob());
+    glass::toggle(&p, track, f32::from(on), if on { ui::accent() } else { ui::track_off() });
     if hit.clicked() && app.persist {
         // autostart::set — register or remove the macOS LaunchAgent / Linux autostart entry.
         if crate::autostart::set(!on).is_err() {
@@ -369,7 +349,9 @@ fn appearance_tab(app: &mut App, ui: &mut egui::Ui) {
         if hit.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
-        p.circle_filled(c, if hit.hovered() { 15.0 } else { 14.0 }, color);
+        let radius = if hit.hovered() { 15.0 } else { 14.0 };
+        p.circle_filled(c, radius, color);
+        glass::bevel(&p, Rect::from_center_size(c, Vec2::splat(radius * 2.0)), radius, 0.9);
         if on {
             p.circle_stroke(c, 19.0, Stroke::new(2.0, color));
             icons::paint(&p, Rect::from_center_size(c, Vec2::splat(18.0)), icons::Icon::Check, Color32::WHITE);
@@ -382,17 +364,16 @@ fn appearance_tab(app: &mut App, ui: &mut egui::Ui) {
     let y = panel.bottom() - 30.0;
     p.hline(panel.left() + 16.0..=panel.right() - 16.0, panel.bottom() - 58.0, Stroke::new(1.0, ui::line()));
     let button = Rect::from_min_size(pos2(panel.left() + 18.0, y - 13.0), vec2(96.0, 26.0));
-    p.rect_filled(button, ui::R8, ui::accent());
+    p.rect_filled(button, 13.0, ui::accent());
+    glass::bevel(&p, button, 13.0, 1.0);
     p.text(button.center(), Align2::CENTER_CENTER, tr(Txt::Shot), FontId::proportional(12.0), ui::on_accent());
     let track = Rect::from_min_size(pos2(button.right() + 22.0, y - 10.0), vec2(36.0, 20.0));
-    p.rect_filled(track, 10.0, ui::accent());
-    p.circle_filled(pos2(track.right() - 10.0, track.center().y), 7.5, ui::knob());
+    glass::toggle(&p, track, 1.0, ui::accent());
     let bar = Rect::from_min_max(pos2(track.right() + 26.0, y - 2.0), pos2(panel.right() - 22.0, y + 2.0));
     p.rect_filled(bar, 2.0, ui::surface_4());
     let filled = Rect::from_min_max(bar.min, pos2(bar.left() + bar.width() * 0.62, bar.bottom()));
     p.rect_filled(filled, 2.0, ui::accent());
-    p.circle_filled(pos2(filled.right(), bar.center().y), 7.0, ui::knob());
-    p.circle_stroke(pos2(filled.right(), bar.center().y), 7.0, Stroke::new(1.0, ui::line()));
+    glass::knob(&p, pos2(filled.right(), bar.center().y), 7.0);
 
     section_title(ui, tr(Txt::Shot));
     let (row, _) = ui.allocate_exact_size(vec2(w, 58.0), Sense::hover());
@@ -405,9 +386,7 @@ fn appearance_tab(app: &mut App, ui: &mut egui::Ui) {
     p.text(row.left_center() + vec2(18.0, 10.0), Align2::LEFT_CENTER, tr(Txt::MagnifierHint), FontId::proportional(12.0), ui::muted());
     let on = app.caps.magnifier;
     let track = Rect::from_min_size(pos2(row.right() - 18.0 - 36.0, row.center().y - 10.0), vec2(36.0, 20.0));
-    p.rect_filled(track, 10.0, if on { ui::accent() } else { ui::track_off() });
-    let knob_x = if on { track.right() - 10.0 } else { track.left() + 10.0 };
-    p.circle_filled(pos2(knob_x, track.center().y), 7.5, ui::knob());
+    glass::toggle(&p, track, f32::from(on), if on { ui::accent() } else { ui::track_off() });
     if hit.clicked() {
         app.caps.magnifier = !on;
         app.caps.save();
@@ -443,8 +422,7 @@ fn appearance_tab(app: &mut App, ui: &mut egui::Ui) {
     if let Some(btn) = default_rect {
         let hit = ui.interact(btn, Id::unique("settings-save-dir-default"), Sense::click());
         ax_button(&hit, tr(Txt::SavePathDefault));
-        ui::control(&p, btn, &hit, false);
-        p.rect_stroke(btn, ui::R8, Stroke::new(1.0, ui::line()), egui::StrokeKind::Inside);
+        glass::button(&p, btn, &hit, false);
         p.text(btn.center(), Align2::CENTER_CENTER, tr(Txt::SavePathDefault), FontId::proportional(13.0), ui::text());
         if hit.clicked() && app.save_move.is_none() {
             app.use_save_dir(crate::library::data_dir());
@@ -452,8 +430,7 @@ fn appearance_tab(app: &mut App, ui: &mut egui::Ui) {
     }
     let hit = ui.interact(change_rect, Id::unique("settings-save-dir"), Sense::click());
     ax_button(&hit, &change);
-    ui::control(&p, change_rect, &hit, false);
-    p.rect_stroke(change_rect, ui::R8, Stroke::new(1.0, ui::line()), egui::StrokeKind::Inside);
+    glass::button(&p, change_rect, &hit, false);
     p.text(change_rect.center(), Align2::CENTER_CENTER, change, FontId::proportional(13.0), ui::text());
     if hit.clicked() && app.save_move.is_none() {
         // state::doc::ask_save_dir
@@ -533,9 +510,7 @@ fn paint_move_ask(ui: &mut egui::Ui, card: Rect, wrapped: &egui::Galley, no: (&s
     let ((no, no_hit), (yes, yes_hit)) = (no, yes);
     let p = ui.painter();
     p.rect_filled(ui.max_rect(), 0.0, Color32::from_black_alpha(120));
-    ui::shadow(p, card, 16);
-    p.rect_filled(card, 16.0, ui::popup());
-    p.rect_stroke(card, 16.0, Stroke::new(1.0, ui::line()), egui::StrokeKind::Inside);
+    glass::panel(p, card, 20.0);
     p.text(
         card.left_top() + vec2(24.0, 28.0),
         Align2::LEFT_CENTER,
@@ -544,10 +519,9 @@ fn paint_move_ask(ui: &mut egui::Ui, card: Rect, wrapped: &egui::Galley, no: (&s
         ui::text_strong(),
     );
     p.galley(pos2(card.left() + 24.0, card.top() + 48.0), wrapped.clone().into(), ui::text());
-    ui::control(p, no_hit.rect, no_hit, false);
-    p.rect_stroke(no_hit.rect, ui::R8, Stroke::new(1.0, ui::line()), egui::StrokeKind::Inside);
+    glass::button(p, no_hit.rect, no_hit, false);
     p.text(no_hit.rect.center(), Align2::CENTER_CENTER, no, FontId::proportional(13.0), ui::text());
-    p.rect_filled(yes_hit.rect, ui::R8, ui::accent());
+    glass::button(p, yes_hit.rect, yes_hit, true);
     p.text(yes_hit.rect.center(), Align2::CENTER_CENTER, yes, FontId::proportional(13.0), ui::on_accent());
     if yes_hit.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -561,9 +535,7 @@ fn paint_move_progress(ui: &mut egui::Ui, screen: Rect, done: usize, total: usiz
     let card = Rect::from_center_size(screen.center(), vec2(420.0, 118.0));
     let p = ui.painter();
     p.rect_filled(screen, 0.0, Color32::from_black_alpha(120));
-    ui::shadow(p, card, 16);
-    p.rect_filled(card, 16.0, ui::popup());
-    p.rect_stroke(card, 16.0, Stroke::new(1.0, ui::line()), egui::StrokeKind::Inside);
+    glass::panel(p, card, 20.0);
     p.text(
         card.left_top() + vec2(22.0, 32.0),
         Align2::LEFT_CENTER,

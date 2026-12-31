@@ -61,7 +61,7 @@ impl eframe::App for App {
         // `ui` is skipped while the window is covered, minimized or parked off the screen, but a
         // capture is started and the editor is brought back there (tick_armed_capture). Asking
         // from here, which always runs, means one missed frame cannot strand the window.
-        if self.arm_capture || self.overlay.open || self.editor_hidden {
+        if self.arm_capture || self.overlay.open || self.editor_hidden || self.overlay_raise_frames > 0 {
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
         }
     }

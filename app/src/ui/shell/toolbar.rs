@@ -2,13 +2,15 @@ use icons::Icon;
 
 fn draw_toolbar(app: &mut App, ui: &mut egui::Ui, bar: Rect) {
     let p = ui.painter();
-    p.rect_filled(bar, 0.0, ui::header());
     let center = bar.center().y;
     let slot = |x, width| Rect::from_center_size(Pos2::new(x, center), Vec2::new(width, 47.0));
-    let divider = |x| p.vline(x, center - 15.0..=center + 15.0, Stroke::new(1.0, ui::line()));
     // The tool row stays on its old coordinates. On a 1024-wide window those
     // tools begin near x = 284, so this cluster has to finish before that.
     let shot = slot(bar.left() + 36.0, 40.0);
+    let record = slot(shot.center().x + 60.0, 40.0);
+    let cursor = slot(record.center().x + 56.0, 52.0);
+    glass::panel(p, shot.union(cursor).expand2(vec2(8.0, 2.5)), 20.0);
+    p.vline(record.right() + 5.0, center - 12.0..=center + 12.0, Stroke::new(1.0, ui::text().gamma_multiply(0.2)));
     let shot_label = crate::i18n::shot_button_label(app.caps.selection);
     let shot_hit = toolbar_item(ui, shot, shot_label, Icon::Camera, false, false);
     if shot_hit.clicked() {
@@ -29,14 +31,11 @@ fn draw_toolbar(app: &mut App, ui: &mut egui::Ui, bar: Rect) {
         }
     }
     caret_hit.on_hover_text(crate::i18n::t(crate::i18n::Key::ShotModeTip));
-    let record = slot(shot.center().x + 60.0, 40.0);
     let record_hit = toolbar_item(ui, record, crate::i18n::t(crate::i18n::Key::Video), Icon::Video, false, false);
     if record_hit.clicked() {
         app.start_video();
     }
     record_hit.on_hover_text(crate::i18n::t(crate::i18n::Key::RecordTip));
-    // Sits with the capture buttons. The drawing tools still start near x = 284.
-    let cursor = slot(record.center().x + 56.0, 52.0);
     let cursor_hit = cursor_switch(ui, cursor, app.caps.cursor);
     if cursor_hit.clicked() {
         app.caps.cursor = !app.caps.cursor;
@@ -45,7 +44,6 @@ fn draw_toolbar(app: &mut App, ui: &mut egui::Ui, bar: Rect) {
         }
     }
     cursor_hit.on_hover_text(crate::i18n::t(crate::i18n::Key::CursorTip));
-    divider(cursor.right() + 8.0);
 
     let copy_width = if bar.width() < 1100.0 { 36.0 } else { 94.0 };
     let mut copy = Rect::from_min_size(Pos2::new(bar.right() - copy_width - 16.0, center - 16.5), Vec2::new(copy_width, 33.0));
@@ -62,6 +60,8 @@ fn draw_toolbar(app: &mut App, ui: &mut egui::Ui, bar: Rect) {
     let extra = 9.0;
     let step = ((right - left - extra) / slots).min(47.0);
     let mut x = (left + right - step * slots - extra) * 0.5;
+    let strip = slot((left + right) * 0.5, step * slots + extra);
+    glass::panel(p, strip.expand2(vec2(6.0, 2.5)), 20.0);
     for tool in tools {
         let w = step + if matches!(tool, Tool::Selection) { extra } else { 0.0 };
         let rect = slot(x + w * 0.5, w - 1.0);
@@ -103,11 +103,10 @@ fn draw_toolbar(app: &mut App, ui: &mut egui::Ui, bar: Rect) {
         copy.min.x = copy.max.x - 108.0;
     }
     ax_button(&hit, if copied { "Copied!" } else { "Copy All" });
+    glass::button(p, copy, &hit, false);
     if copied {
         paint_copied(p, copy);
     } else {
-        ui::control(p, copy, &hit, false);
-        p.rect_stroke(copy, ui::R8, Stroke::new(1.0, ui::line()), egui::StrokeKind::Inside);
         let icon = copy.left_center() + Vec2::new(18.0, 0.0);
         icons::copy(p, Rect::from_center_size(icon, Vec2::splat(16.0)), ui::text());
         if copy_width > 36.0 {
@@ -132,17 +131,25 @@ fn toolbar_item(ui: &egui::Ui, rect: Rect, label: &str, icon: Icon, active: bool
         ax_button(&hit, label);
     }
     let p = ui.painter();
-    ui::control(p, rect, &hit, active);
+    let face = rect.shrink(1.0);
+    if active {
+        p.rect_filled(face, 15.0, ui::accent());
+        glass::bevel(p, face, 15.0, 1.0);
+    } else {
+        ui::control(p, face, &hit, false);
+    }
     let color = if active {
-        ui::select()
-    } else if matches!(icon, Icon::Camera | Icon::Video) {
+        ui::on_accent()
+    } else if icon == Icon::Video {
         ui::rec()
+    } else if icon == Icon::Camera {
+        ui::select()
     } else {
         ui::text()
     };
     icons::paint(p, Rect::from_center_size(rect.center() - Vec2::new(0.0, 8.0), Vec2::splat(20.0)), icon, color);
     p.text(rect.center() + Vec2::new(0.0, 11.0), Align2::CENTER_CENTER, label,
-        FontId::proportional(ui::T11), if active { ui::select() } else { ui::label() });
+        FontId::proportional(ui::T11), if active { ui::on_accent() } else { ui::text() });
     hit
 }
 
@@ -151,11 +158,10 @@ fn cursor_switch(ui: &egui::Ui, rect: Rect, on: bool) -> egui::Response {
     let hit = ui.interact(rect, Id::unique("shot-cursor"), Sense::click());
     ax_check(&hit, label, on);
     let p = ui.painter();
-    ui::control(p, rect, &hit, on);
+    ui::control(p, rect.shrink(1.0), &hit, false);
     let track = Rect::from_center_size(rect.center() - Vec2::new(0.0, 8.0), Vec2::new(34.0, 20.0));
     let t = ui.ctx().animate_bool_with_time(Id::unique("shot-cursor-anim"), on, 0.15);
-    p.rect_filled(track, 10.0, if t > 0.5 { ui::accent() } else { ui::track_off() });
-    p.circle_filled(Pos2::new(track.left() + 10.0 + t * 14.0, track.center().y), 8.0, ui::knob());
+    glass::toggle(p, track, t, if t > 0.5 { ui::accent() } else { ui::track_off() });
     p.text(
         rect.center() + Vec2::new(0.0, 11.0),
         Align2::CENTER_CENTER,

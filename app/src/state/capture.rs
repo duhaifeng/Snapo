@@ -258,6 +258,7 @@ impl App {
         self.shoot_wait = 0;
         self.shoot_rx = None;
         self.editor_hidden = false;
+        self.shot_accepted = false;
         // ui::frontmost_app_pid — remember who was in front before the overlay takes over.
         self.remember_capture_front();
     }
@@ -359,6 +360,7 @@ impl App {
                 let returning = self.editor_home.is_some() || self.editor_hidden;
                 let stay_behind = returning
                     && self.overlay.result.is_none()
+                    && !self.shot_accepted
                     && self.video_job.is_none()
                     && self.scroll_job.is_none()
                     && !self.editor_was_front;
@@ -381,13 +383,27 @@ impl App {
                         // ui::activate_app_pid — give the previous app the front again.
                         crate::ui::activate_app_pid(pid);
                     }
+                } else if returning {
+                    // ui::activate_self — Focus alone can lose to the overlay closing.
+                    crate::ui::activate_self();
                 }
                 if returning {
+                    // Closing the capture layers happens after this restore and
+                    // can drop Snapo behind the next window. Hold the front
+                    // until those windows are gone, so Esc and a finished shot
+                    // stay put.
+                    self.overlay_raise_frames = 20;
+                    self.overlay_yield = stay_behind;
+                    self.overlay_yield_pid = if stay_behind { self.previous_front_pid } else { None };
                     self.editor_was_front = true;
                     self.previous_front_pid = None;
                     self.capture_front_remembered = false;
+                    self.shot_accepted = false;
                 }
                 self.editor_hidden = false;
+            }
+            if !park {
+                self.hold_capture_front(ctx);
             }
             return;
         }
@@ -486,6 +502,29 @@ impl App {
         self.note_shot();
     }
 
+    /// Keep the front app stable while the capture layers finish closing.
+    fn hold_capture_front(&mut self, ctx: &egui::Context) {
+        if self.overlay.open || self.arm_capture || self.overlay_raise_frames == 0 {
+            return;
+        }
+        self.overlay_raise_frames -= 1;
+        if self.overlay_yield {
+            if let Some(pid) = self.overlay_yield_pid {
+                // ui::activate_app_pid — overlay close must not raise a background editor.
+                crate::ui::activate_app_pid(pid);
+            }
+            if self.overlay_raise_frames == 0 {
+                self.overlay_yield = false;
+                self.overlay_yield_pid = None;
+            }
+        } else {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            // ui::activate_self — bring Snapo back if the overlay close deactivated it.
+            crate::ui::activate_self();
+        }
+        ctx.request_repaint();
+    }
+
     fn note_shot(&mut self) {
         let Some(grab) = self.overlay.grabs.first().cloned() else {
             return;
@@ -538,6 +577,7 @@ impl App {
             return;
         };
         self.overlay.open = false;
+        self.shot_accepted = true;
         match result {
             OverlayDone::Image(image) => {
                 if crate::tools::looks_blank(&image) {
