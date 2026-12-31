@@ -236,6 +236,7 @@ fn linux_conn() -> Result<&'static x11rb::rust_connection::RustConnection, Strin
 
 #[cfg(all(not(test), target_os = "linux"))]
 fn linux_sym_down(sym: u32) -> bool {
+    use x11rb::connection::Connection;
     use x11rb::protocol::xproto::ConnectionExt;
 
     let Ok(conn) = linux_conn() else {
