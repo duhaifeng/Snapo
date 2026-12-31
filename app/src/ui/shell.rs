@@ -33,7 +33,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::MousePassthrough(ghost));
     }
     if ghost {
-        crate::ui::overlay::show(app, ui);
+        if !app.overlay_drawn {
+            crate::ui::overlay::show(app, ui);
+        }
+        app.overlay_drawn = false;
         return;
     }
     let screen = ui.max_rect();
@@ -88,7 +91,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
 
     draw_popups(app, ui);
-    crate::ui::overlay::show(app, ui);
+    if !app.overlay_drawn {
+        crate::ui::overlay::show(app, ui);
+    }
+    app.overlay_drawn = false;
     crate::ui::video_chrome::show(app, ui);
     crate::ui::video_chrome::show_scroll(app, ui);
     window_frame(ui, screen, maximized || fullscreen);

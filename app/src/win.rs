@@ -144,6 +144,7 @@ pub fn cover_screens() {
             if (have.left, have.top, have.right - have.left, have.bottom - have.top) != (m.left, m.top, m.width, m.height) {
                 SetWindowPos(window, null_mut(), m.left, m.top, m.width, m.height, SWP_NOZORDER | SWP_NOACTIVATE);
             }
+            ShowWindow(window, SW_SHOWNOACTIVATE);
         }
     }
 }

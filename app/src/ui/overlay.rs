@@ -9,8 +9,15 @@ use crate::state::{App, Overlay, OverlayDone};
 
 /// The capture layers were on screen in the last frame.
 static SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The previous app was already put back after these capture layers opened.
+static RESTORED_FRONT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
+    show_ctx(app, ui.ctx());
+}
+
+/// Draw the capture layers from `logic` as well: a background editor may never get `ui`.
+pub fn show_ctx(app: &mut App, ctx: &egui::Context) {
     let open = app.overlay.open && app.screenshot.is_none();
     let shown = SHOWN.swap(open, std::sync::atomic::Ordering::Relaxed);
     if !open {
@@ -19,21 +26,26 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             return;
         }
         for index in 0..4 {
-            ui.ctx().send_viewport_cmd_to(
+            ctx.send_viewport_cmd_to(
                 ViewportId::from_hash_of(("snapo-overlay", index as u32)),
                 egui::ViewportCommand::Close,
             );
         }
+        RESTORED_FRONT.store(false, std::sync::atomic::Ordering::Relaxed);
         return;
     }
     let mut overlay = std::mem::take(&mut app.overlay);
-    let ctx = ui.ctx().clone();
+    let ctx = ctx.clone();
+    // A shot started from the background must not activate Snapo, or the
+    // window that was in front loses focus as soon as the shortcut fires.
+    let steal_focus = app.editor_was_front;
     if overlay.grabs.is_empty() {
         let builder = egui::ViewportBuilder::default()
             .with_title("Snapo capture")
             .with_inner_size([420.0, 120.0])
             .with_always_on_top()
-            .with_decorations(false);
+            .with_decorations(false)
+            .with_active(steal_focus);
         ctx.show_viewport_immediate(ViewportId::from_hash_of("snapo-overlay-error"), builder, |ui, _| {
             ui.painter().text(
                 ui.max_rect().center(),
@@ -67,16 +79,22 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             // On Windows the shadow adds a border, and the layer would miss the screen edge.
             .with_has_shadow(!cfg!(windows))
             .with_resizable(false)
-            .with_active(index == overlay.active);
+            .with_active(steal_focus && index == overlay.active);
         let id = ViewportId::from_hash_of(("snapo-overlay", grab.index));
         ctx.show_viewport_immediate(id, builder, |ui, _| {
-            paint_display(ui, &mut overlay, index, &grab);
+            paint_display(ui, &mut overlay, index, &grab, steal_focus);
         });
         if overlay.result.is_some() {
             break;
         }
     }
     cover_screens();
+    if !steal_focus && !RESTORED_FRONT.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        if let Some(pid) = app.previous_front_pid {
+            // ui::activate_app_pid — opening the capture layers must not take the front app's focus.
+            crate::ui::activate_app_pid(pid);
+        }
+    }
     app.overlay = overlay;
 }
 
@@ -111,6 +129,8 @@ fn cover_screens() {
                     window.setFrame_display(want, true);
                 }
             }
+            // Show the layer without making Snapo the active app.
+            window.orderFrontRegardless();
         }
     }
 }
@@ -121,7 +141,7 @@ use crate::win::cover_screens;
 #[cfg(not(any(target_os = "macos", windows)))]
 fn cover_screens() {}
 
-fn paint_display(ui: &mut egui::Ui, overlay: &mut Overlay, index: usize, grab: &DisplayGrab) {
+fn paint_display(ui: &mut egui::Ui, overlay: &mut Overlay, index: usize, grab: &DisplayGrab, steal_focus: bool) {
     ui.ctx().request_repaint();
     // Checked before a drag can commit, and on every display, not only the active one.
     if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -132,7 +152,7 @@ fn paint_display(ui: &mut egui::Ui, overlay: &mut Overlay, index: usize, grab: &
         overlay.resize = None;
         return;
     }
-    if overlay.active == index {
+    if steal_focus && overlay.active == index {
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
     }
     let screen = ui.max_rect();

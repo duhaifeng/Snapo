@@ -301,6 +301,12 @@ pub struct App {
     overlay_yield_pid: Option<i32>,
     /// A finished shot should raise the editor, even if it started in the background.
     shot_accepted: bool,
+    /// Overlay layers were already drawn from `logic` this pass.
+    pub(crate) overlay_drawn: bool,
+    /// Escape was down on the previous background poll.
+    overlay_esc_held: bool,
+    /// Enter was down on the previous background poll.
+    overlay_enter_held: bool,
     pub caps: crate::capture_prefs::CapturePrefs,
     pub cap_menu: CapMenu,
     pub settings_open: bool,
@@ -724,6 +730,9 @@ impl App {
             overlay_yield: false,
             overlay_yield_pid: None,
             shot_accepted: false,
+            overlay_drawn: false,
+            overlay_esc_held: false,
+            overlay_enter_held: false,
             caps: crate::capture_prefs::CapturePrefs::default(),
             cap_menu: CapMenu::None,
             settings_open: false,

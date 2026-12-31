@@ -952,18 +952,73 @@ impl App {
         self.toast_left = 6.0;
     }
 
+    /// Esc cancels a shot that is armed or on the selection layer.
+    pub(crate) fn cancel_overlay_shot(&mut self) {
+        self.arm_capture = false;
+        self.shoot_wait = 0;
+        self.shoot_rx = None;
+        self.overlay.open = false;
+        self.overlay.result = None;
+        self.overlay.drag_from = None;
+        self.overlay.moving = false;
+        self.overlay.resize = None;
+    }
+
+    /// Enter accepts the current selection while the previous app keeps focus.
+    fn confirm_overlay_shot(&mut self) {
+        if !self.overlay.open || self.overlay.result.is_some() {
+            return;
+        }
+        let active = self.overlay.active;
+        let Some(grab) = self.overlay.grabs.get(active).cloned() else {
+            return;
+        };
+        let region = self.overlay.selection.unwrap_or([
+            0.0,
+            0.0,
+            grab.image.width() as f32,
+            grab.image.height() as f32,
+        ]);
+        let cropped = crate::tools::crop(&grab.image, region);
+        let scale = if grab.size_pts[0] > 1.0 {
+            (grab.image.width() as f32 / grab.size_pts[0]).round().max(1.0) as u32
+        } else {
+            1
+        };
+        self.overlay.shot_scale = scale;
+        self.overlay.result = Some(match self.overlay.mode {
+            CaptureMode::Video => OverlayDone::Video(region, self.overlay.selection.is_none()),
+            CaptureMode::Scroll => OverlayDone::Scroll(region, cropped),
+            _ => OverlayDone::Image(cropped),
+        });
+        self.overlay.open = false;
+    }
+
+    /// When Snapo is not the front app, the overlay never becomes key, so Esc
+    /// and Enter are read from the hardware instead of from egui input.
+    pub(crate) fn poll_background_overlay_keys(&mut self) {
+        if self.editor_was_front || !(self.overlay.open || self.arm_capture) {
+            self.overlay_esc_held = false;
+            self.overlay_enter_held = false;
+            return;
+        }
+        let esc = crate::mod_listen::escape_down();
+        let enter = crate::mod_listen::enter_down();
+        if esc && !self.overlay_esc_held {
+            self.cancel_overlay_shot();
+        } else if enter && !self.overlay_enter_held {
+            self.confirm_overlay_shot();
+        }
+        self.overlay_esc_held = esc;
+        self.overlay_enter_held = enter;
+    }
+
     pub fn handle_keys(&mut self, ctx: &Context) {
         // The selection layer is a second window and often is not the key
         // window, so Esc still arrives here while a shot is armed or on screen.
         if self.overlay.open || self.arm_capture {
             if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-                self.arm_capture = false;
-                self.shoot_wait = 0;
-                self.overlay.open = false;
-                self.overlay.result = None;
-                self.overlay.drag_from = None;
-                self.overlay.moving = false;
-                self.overlay.resize = None;
+                self.cancel_overlay_shot();
                 ctx.request_repaint();
             }
             return;

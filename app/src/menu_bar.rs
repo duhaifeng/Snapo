@@ -81,9 +81,7 @@ pub fn poll(app: &mut App, ctx: &egui::Context) {
     }
     while let Ok(event) = global_hotkey::GlobalHotKeyEvent::receiver().try_recv() {
         if event.state == global_hotkey::HotKeyState::Pressed {
-            app.start_still();
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            start_shot_from_shortcut(app, ctx);
         }
     }
     poll_double_shot(app, ctx);
@@ -199,10 +197,24 @@ fn poll_double_shot(app: &mut App, ctx: &egui::Context) {
     }
     // mod_listen::take_fired — the worker already saw the double tap.
     if crate::mod_listen::take_fired() {
-        app.start_still();
-        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        start_shot_from_shortcut(app, ctx);
     }
+}
+
+/// Start the screenshot shortcut. If another app is in front, leave that
+/// window focused: raising Snapo would deactivate it before the picture is taken.
+pub(crate) fn start_shot_from_shortcut(app: &mut App, ctx: &egui::Context) {
+    // state::capture::remember_capture_front — snapshot the front app before any Focus.
+    app.remember_capture_front();
+    let stay_behind = !app.editor_was_front;
+    app.start_still();
+    ctx.request_repaint();
+    // The window gallery is Snapo's own picker, so that path still comes forward.
+    if stay_behind && app.gallery.is_none() {
+        return;
+    }
+    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
 }
 
 fn register_hotkey(chord: &crate::shortcuts::Chord) -> Result<(), String> {

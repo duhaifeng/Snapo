@@ -53,11 +53,22 @@ fn lit() -> bool {
     LIGHT.load(Ordering::Relaxed)
 }
 
+#[cfg(test)]
+thread_local! {
+    static TEST_FRONT_PID: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
+}
+
+/// Tests pretend another app is in front. `None` keeps the old "unknown, treat as Snapo" path.
+#[cfg(test)]
+pub fn set_test_front_pid(pid: Option<i32>) {
+    TEST_FRONT_PID.with(|slot| slot.set(pid));
+}
+
 /// Process id of the app that owns the front window, if the system reports one.
 pub fn frontmost_app_pid() -> Option<i32> {
     #[cfg(test)]
     {
-        None
+        TEST_FRONT_PID.with(|slot| slot.get())
     }
     #[cfg(all(not(test), target_os = "macos"))]
     {
@@ -309,6 +320,11 @@ fn sync_theme(ctx: &egui::Context, light: bool) {
     v.selection.stroke.color = select();
     v.hyperlink_color = select();
     ctx.set_visuals(v);
+}
+
+/// Open or close the capture layers even when the editor itself is not painted.
+pub(crate) fn show_capture_layers(app: &mut crate::state::App, ctx: &egui::Context) {
+    overlay::show_ctx(app, ctx);
 }
 
 pub fn show(app: &mut crate::state::App, ui: &mut egui::Ui) {

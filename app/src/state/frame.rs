@@ -54,6 +54,14 @@ impl eframe::App for App {
         let dt = ctx.input(|i| i.unstable_dt).min(0.25);
         self.tick_armed_capture(ctx, dt);
         self.capture_ticked = true;
+        // Esc and Enter still have to work when the previous app keeps focus.
+        self.poll_background_overlay_keys();
+        // A background editor may never get `ui`, so the capture layers are
+        // opened here as well (ui::overlay::show_ctx).
+        if self.overlay.open || self.editor_hidden || self.arm_capture {
+            crate::ui::show_capture_layers(self, ctx);
+            self.overlay_drawn = true;
+        }
         // The overlay writes its result from a child window. A covered editor
         // may only run logic, so the still has to be accepted here as well
         // (state::capture::finish_overlay_result).

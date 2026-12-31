@@ -2134,6 +2134,64 @@ fn finishing_a_capture_raises_a_background_editor() {
 }
 
 #[test]
+fn a_background_shortcut_does_not_focus_the_editor() {
+    let (ctx, mut app, _) = fresh();
+    app.persist = true;
+    crate::ui::set_test_front_pid(Some(1));
+    let output = ctx.run_logic(
+        &egui::RawInput {
+            time: Some(1.0),
+            predicted_dt: 0.05,
+            ..Default::default()
+        },
+        |ctx| crate::menu_bar::start_shot_from_shortcut(&mut app, ctx),
+    );
+    crate::ui::set_test_front_pid(None);
+    let commands = output
+        .viewport_commands
+        .get(&egui::ViewportId::ROOT)
+        .cloned()
+        .unwrap_or_default();
+    let armed = app.arm_capture;
+    let was_front = app.editor_was_front;
+    app.arm_capture = false;
+    app.shoot_rx = None;
+    assert!(armed, "the shortcut still starts the shot");
+    assert!(!was_front, "another app was in front");
+    assert!(
+        !commands.contains(&egui::ViewportCommand::Focus),
+        "a background shortcut must not take focus from the front window: {commands:?}"
+    );
+}
+
+#[test]
+fn a_front_shortcut_still_focuses_the_editor() {
+    let (ctx, mut app, _) = fresh();
+    app.persist = true;
+    crate::ui::set_test_front_pid(Some(std::process::id() as i32));
+    let output = ctx.run_logic(
+        &egui::RawInput {
+            time: Some(1.0),
+            predicted_dt: 0.05,
+            ..Default::default()
+        },
+        |ctx| crate::menu_bar::start_shot_from_shortcut(&mut app, ctx),
+    );
+    crate::ui::set_test_front_pid(None);
+    let commands = output
+        .viewport_commands
+        .get(&egui::ViewportId::ROOT)
+        .cloned()
+        .unwrap_or_default();
+    app.arm_capture = false;
+    app.shoot_rx = None;
+    assert!(
+        commands.contains(&egui::ViewportCommand::Focus),
+        "a shortcut while Snapo is in front still focuses the editor: {commands:?}"
+    );
+}
+
+#[test]
 fn a_file_dialog_does_not_block_the_window() {
     let (ctx, mut app, mut clock) = fresh();
     app.frames = 100;

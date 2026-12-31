@@ -21,6 +21,62 @@ static THREAD: OnceLock<()> = OnceLock::new();
 static SNAPSHOT: Mutex<()> = Mutex::new(());
 static UI_FRONT: AtomicBool = AtomicBool::new(true);
 
+/// True while Escape is held, even if another app is in front.
+pub fn escape_down() -> bool {
+    hid_down_escape()
+}
+
+/// True while Enter is held, even if another app is in front.
+pub fn enter_down() -> bool {
+    hid_down_enter()
+}
+
+fn hid_down_escape() -> bool {
+    #[cfg(test)]
+    {
+        false
+    }
+    #[cfg(all(not(test), target_os = "macos"))]
+    {
+        mac_down(0x35)
+    }
+    #[cfg(all(not(test), windows))]
+    {
+        unsafe { GetAsyncKeyState(0x1B) < 0 }
+    }
+    #[cfg(all(not(test), target_os = "linux"))]
+    {
+        linux_sym_down(0xff1b)
+    }
+    #[cfg(all(not(test), not(any(target_os = "macos", windows, target_os = "linux"))))]
+    {
+        false
+    }
+}
+
+fn hid_down_enter() -> bool {
+    #[cfg(test)]
+    {
+        false
+    }
+    #[cfg(all(not(test), target_os = "macos"))]
+    {
+        mac_down(0x24) || mac_down(0x4C)
+    }
+    #[cfg(all(not(test), windows))]
+    {
+        unsafe { GetAsyncKeyState(0x0D) < 0 }
+    }
+    #[cfg(all(not(test), target_os = "linux"))]
+    {
+        linux_sym_down(0xff0d) || linux_sym_down(0xff8d)
+    }
+    #[cfg(all(not(test), not(any(target_os = "macos", windows, target_os = "linux"))))]
+    {
+        false
+    }
+}
+
 /// Current modifier keys, and whether any other key is down.
 pub fn snapshot() -> Result<(ModsDown, bool), String> {
     let _guard = SNAPSHOT.lock().unwrap_or_else(|err| err.into_inner());
@@ -46,6 +102,9 @@ fn snapshot_locked() -> Result<(ModsDown, bool), String> {
         Ok(crate::win::keys_down())
     }
 }
+
+#[cfg(all(not(test), windows))]
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 
 /// Keep a background sampler running while the screenshot shortcut is a double tap.
 pub fn sync_background(listen: bool, want: &str, ctx: &egui::Context) {
@@ -173,6 +232,39 @@ fn linux_conn() -> Result<&'static x11rb::rust_connection::RustConnection, Strin
         let _ = LINUX_CONN.set(conn);
     }
     LINUX_CONN.get().ok_or_else(|| "X11 keyboard unavailable.".to_string())
+}
+
+#[cfg(all(not(test), target_os = "linux"))]
+fn linux_sym_down(sym: u32) -> bool {
+    use x11rb::protocol::xproto::ConnectionExt;
+
+    let Ok(conn) = linux_conn() else {
+        return false;
+    };
+    let setup = conn.setup();
+    let min = setup.min_keycode;
+    let max = setup.max_keycode;
+    let Ok(mapping) = conn.get_keyboard_mapping(min, max - min + 1) else {
+        return false;
+    };
+    let Ok(mapping) = mapping.reply() else {
+        return false;
+    };
+    let Ok(keymap) = conn.query_keymap() else {
+        return false;
+    };
+    let Ok(keymap) = keymap.reply() else {
+        return false;
+    };
+    let per = mapping.keysyms_per_keycode as usize;
+    for keycode in min..=max {
+        let start = (keycode - min) as usize * per;
+        if mapping.keysyms[start..start + per].contains(&sym) {
+            let code = keycode as usize;
+            return keymap.keys[code / 8] & (1 << (code % 8)) != 0;
+        }
+    }
+    false
 }
 
 #[cfg(all(not(test), target_os = "linux"))]
