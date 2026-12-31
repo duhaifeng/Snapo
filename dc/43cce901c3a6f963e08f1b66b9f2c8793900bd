@@ -1,0 +1,110 @@
+app/src/ui/capture_panel.rs
+  s_db92781dd90060::t_4bb2dab051d2fe 8,96,116,147,197
+app/src/win.rs
+  s_9cc35a68c93a0e::t_4a41a5e1f8c86f 16
+  s_9cc35a68c93a0e::t_bd65bf83e966db 251-270
+  s_9cc35a68c93a0e::t_8d551a0dcedc7d 11
+app/src/state/capture.rs
+  s_0699782661d9fc::t_f52c20dc01aa4e 505-510,516,518-527
+  s_0699782661d9fc::t_895cc833c58cc0 392-395
+  s_0699782661d9fc::t_e99d33132da302 405-407
+  s_0699782661d9fc::t_5643edbbc4ac7b 401
+  s_0699782661d9fc::t_0892f404d05b0c 396
+  s_0699782661d9fc::t_d483815027ef3f 363
+  s_0699782661d9fc::t_630eb950ee9bdf 386-388,391,397
+  s_0699782661d9fc::t_eff7f32c3f4aef 580
+  s_0699782661d9fc::t_05ce2b8f4f6f22 511-515,517
+  s_0699782661d9fc::t_85baf1ee6759e7 261
+app/src/ui/icons.rs
+  s_db92781dd90060::t_766f3e6464e802 38
+  s_9cc35a68c93a0e::t_e3d65804a2e2c6 283
+  s_9cc35a68c93a0e::t_de403e668f04c8 94-95
+  s_9cc35a68c93a0e::t_bc019fac579126 201-202
+app/src/state/frame.rs
+  s_0699782661d9fc::t_8f6bf75c06c41d 64
+app/src/ui/canvas.rs
+  s_db92781dd90060::t_8d2bae4b481ab0 77-81,113,118
+app/src/ui/mod.rs
+  s_0699782661d9fc::t_cacaa59d588550 83-86,88-91,104-110
+  s_0699782661d9fc::t_e9e5b7d2a8ca90 87,92-93,97-100,102-103
+  s_0699782661d9fc::t_a15cebdb912a12 94-96,101
+  s_db92781dd90060::t_75d2e37459ba83 6,208,275-287
+app/src/ui/glass.rs
+  s_db92781dd90060::t_02d2928c4be9b8 1-12,16-27,32,34,37,39,43-72,77,83,99-107,113-117,121-125,127-128,133-159,161-175,181-186,199-205,207-218
+  s_db92781dd90060::t_5eb54c1f704478 131-132,176-180,187-198,206
+  s_db92781dd90060::t_c2cb0f8cad5363 73-76,92,118-120
+  s_db92781dd90060::t_981215476680a5 13-15,28-31,33,35-36,38,40-42,78-82,84-91,93-98,108-112,126,129-130,160
+app/src/ui/shell/panel.rs
+  s_db92781dd90060::t_54fb777872f474 8-10,19,22,37,59-61,104,142,144,277-279,281,287,291,295,305,384-385
+  s_9cc35a68c93a0e::t_9c15d717b7580d 329
+  s_db92781dd90060::t_8750dc019e0157 289,348,354,373-374,379,383,400-403,407-408
+  s_9cc35a68c93a0e::t_d7923a989e40a7 301-303,313-328,330-338
+app/src/ui/shell.rs
+  s_db92781dd90060::t_b0a5b957201834 8,44,72-73,126,145,147,149,151
+  s_db92781dd90060::t_872300150b19b4 146,148
+app/src/state.rs
+  s_0699782661d9fc::t_2e22e5ab90cf30 296,298-299
+  s_0699782661d9fc::t_ab3bbf0a64a4b1 723,725
+  s_0699782661d9fc::t_327a6dd2c79628 724
+  s_0699782661d9fc::t_9222021ed64d9d 302-303
+  s_0699782661d9fc::t_2a956030119635 297,300-301
+  s_0699782661d9fc::t_f7dbfd4b5c7462 726
+app/src/state/doc.rs
+  s_9cc35a68c93a0e::t_936bbb24b18a46 207-214
+app/src/ui/welcome.rs
+  s_db92781dd90060::t_82b62a735489c6 13,15,25-26,32,47,49,51,55,62-68,75-76,80-81,83,86-110,112
+  s_db92781dd90060::t_5eb54c1f704478 5-8,17-23,27-28,57-60,70-73,77-79
+app/src/ui/shell/popups.rs
+  s_db92781dd90060::t_2e40accbfe1319 473
+app/src/ui/shell/settings.rs
+  s_db92781dd90060::t_f72983f7d4c8a9 11,16,35,40,58,73,79-81,224,279,352-354,367-368,371,376,389,425,433,513,522,524,538
+app/Cargo.toml
+  s_9cc35a68c93a0e::t_a3f6bd6adffd44 36
+app/src/library/mod.rs
+  s_9cc35a68c93a0e::t_5fcfecfcfbdb3a 668-670
+  s_9cc35a68c93a0e::t_9ce46cbf4d3309 457-513
+  s_9cc35a68c93a0e::t_59dc450c107738 662-667,671
+app/src/ui/shell/toolbar.rs
+  s_db92781dd90060::t_1d1dd8ade9c7d6 10-13,63-64,106,134-140,142-143,145-146,152,161,164
+app/src/flows.rs
+  s_0699782661d9fc::t_34bf6f7bc878bf 2102-2133
+  s_0699782661d9fc::t_8acf121299d084 2029-2030
+  s_0699782661d9fc::t_feb8c91731acb5 2031-2065,2068-2092,2095-2098
+  s_0699782661d9fc::t_828eb5c35f5646 2066-2067
+  s_9cc35a68c93a0e::t_3f8695e81c5cf5 2099,2101,2756-2786
+  s_0699782661d9fc::t_bc1afe799de3f4 2093-2094
+  s_db92781dd90060::t_1c8e7450ab3a31 885-888
+  s_9cc35a68c93a0e::t_2479be44e8b765 2100
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "dc43cce901c3a6f963e08f1b66b9f2c8793900bd",
+  "prompts": {},
+  "sessions": {
+    "s_0699782661d9fc": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "36e63f00-01e7-47b1-8c10-cfb33d4e64d5",
+        "model": "grok-4.7"
+      },
+      "human_author": "duhaifeng <duhaifeng@jd.com>"
+    },
+    "s_9cc35a68c93a0e": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "a959040f-76ef-4fbb-9b45-2e0c4c7aa16f",
+        "model": "grok-4.7"
+      },
+      "human_author": "duhaifeng <duhaifeng@jd.com>"
+    },
+    "s_db92781dd90060": {
+      "agent_id": {
+        "tool": "cursor",
+        "id": "4eb08748-64c6-4982-b3ec-7feea039a99d",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "duhaifeng <duhaifeng@jd.com>"
+    }
+  }
+}
